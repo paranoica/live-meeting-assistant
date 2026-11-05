@@ -1,0 +1,199 @@
+//! LMA, the Linux Meeting Assistant: live subtitles of a meeting (microphone plus system
+//! audio), and on a hotkey an answer from an LLM streamed into an overlay and a phone page.
+
+mod app;
+mod audio;
+mod config;
+mod control;
+mod hub;
+mod llm;
+mod overlay;
+mod portal;
+mod stt;
+mod transcript;
+mod web;
+mod x11;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use config::Config;
+use control::Command;
+
+const HELP: &str = "\
+lma — Linux Meeting Assistant
+
+USAGE:
+    lma run [--config PATH] [--no-overlay] [--no-web]
+    lma ask | toggle | clear | url | status | quit
+    lma init-config [--force]
+    lma check-config [--config PATH]
+    lma setup
+
+COMMANDS:
+    run           start listening; Ctrl+C or `lma quit` stops it
+    ask           send the transcript (and a screenshot) to the LLM now
+    toggle        show or hide the overlay
+    clear         clear the current answer
+    url           print the phone page address
+    status        one-line state of the running instance
+    quit          stop the running instance
+    init-config   write the example config to ~/.config/lma/config.toml
+    check-config  parse the config and list the providers that have keys
+    setup         once per user: install the desktop entry the portals need and allow
+                  LMA to take screenshots without a dialog
+
+ENVIRONMENT:
+    ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY  (as named in the config)
+    RUST_LOG      log filter, default `lma=info`
+";
+
+fn main() -> ExitCode {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info"));
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match dispatch(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lma: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn dispatch(args: &[String]) -> anyhow::Result<()> {
+    let (cmd, rest) = args.split_first().map_or(("help", &[][..]), |(c, r)| (c.as_str(), r));
+    match cmd {
+        "run" => {
+            let flags = Flags::parse(rest, &["--no-overlay", "--no-web"])?;
+            let config = Config::load(&flags.config_path())?;
+            app::run(app::Options {
+                config,
+                overlay: !flags.has("--no-overlay"),
+                web: !flags.has("--no-web"),
+            })
+        }
+        "init-config" => {
+            let flags = Flags::parse(rest, &["--force"])?;
+            let path = flags.config_path();
+            anyhow::ensure!(
+                flags.has("--force") || !path.exists(),
+                "{} exists; pass --force to overwrite",
+                path.display()
+            );
+            std::fs::create_dir_all(path.parent().expect("config has a parent"))?;
+            std::fs::write(&path, config::EXAMPLE)?;
+            println!("wrote {}", path.display());
+            Ok(())
+        }
+        "check-config" => {
+            let flags = Flags::parse(rest, &[])?;
+            let path = flags.config_path();
+            let cfg = Config::load(&path)?;
+            println!("{}: ok (audio: {:?})", path.display(), cfg.audio.mode);
+            for p in cfg.ordered_providers()? {
+                let key = match llm::resolve_key(&p) {
+                    Ok(Some(_)) => "key set".to_owned(),
+                    Ok(None) => "no key needed".to_owned(),
+                    Err(e) => format!("skipped: {e}"),
+                };
+                println!("  {:<10} {:?} {:<28} images={} {key}", p.name, p.kind, p.model, p.images);
+            }
+            Ok(())
+        }
+        "setup" => {
+            anyhow::ensure!(rest.is_empty(), "`lma setup` takes no arguments");
+            let desktop = portal::ensure_desktop_file()?;
+            println!("desktop entry: {}", desktop.display());
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            rt.block_on(portal::grant_screenshot())?;
+            println!("screenshot permission granted to {}", portal::APP_ID);
+            println!(
+                "to undo: gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
+                 --object-path /org/freedesktop/impl/portal/PermissionStore \
+                 --method org.freedesktop.impl.portal.PermissionStore.DeletePermission \
+                 screenshot screenshot {}",
+                portal::APP_ID
+            );
+            Ok(())
+        }
+        "help" | "--help" | "-h" => {
+            print!("{HELP}");
+            Ok(())
+        }
+        "--version" | "-V" => {
+            println!("lma {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        other => {
+            let command = Command::parse(other)
+                .ok_or_else(|| anyhow::anyhow!("unknown command {other:?}; see `lma help`"))?;
+            anyhow::ensure!(rest.is_empty(), "`lma {other}` takes no arguments");
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let reply = rt.block_on(control::send(&control::socket_path()?, command))?;
+            println!("{reply}");
+            anyhow::ensure!(!reply.starts_with("err"), "the running instance refused");
+            Ok(())
+        }
+    }
+}
+
+struct Flags {
+    config: Option<PathBuf>,
+    set: Vec<String>,
+}
+
+impl Flags {
+    fn parse(args: &[String], known: &[&str]) -> anyhow::Result<Self> {
+        let mut config = None;
+        let mut set = Vec::new();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            if a == "--config" {
+                let p = it.next().ok_or_else(|| anyhow::anyhow!("--config needs a path"))?;
+                config = Some(PathBuf::from(p));
+            } else if known.contains(&a.as_str()) {
+                set.push(a.clone());
+            } else {
+                anyhow::bail!("unknown option {a:?}");
+            }
+        }
+        Ok(Self { config, set })
+    }
+
+    fn has(&self, flag: &str) -> bool {
+        self.set.iter().any(|f| f == flag)
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.config.clone().unwrap_or_else(Config::default_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| (*x).to_owned()).collect()
+    }
+
+    #[test]
+    fn flags_accept_known_and_reject_unknown() {
+        let f = Flags::parse(&s(&["--no-web", "--config", "/tmp/x.toml"]), &["--no-web"]).unwrap();
+        assert!(f.has("--no-web"));
+        assert!(!f.has("--no-overlay"));
+        assert_eq!(f.config_path(), PathBuf::from("/tmp/x.toml"));
+        assert!(Flags::parse(&s(&["--bogus"]), &["--no-web"]).is_err());
+        assert!(Flags::parse(&s(&["--config"]), &[]).is_err());
+    }
+
+    #[test]
+    fn unknown_command_is_an_error_and_help_is_not() {
+        assert!(dispatch(&s(&["frobnicate"])).is_err());
+        assert!(dispatch(&s(&["help"])).is_ok());
+        assert!(dispatch(&s(&["ask", "extra"])).is_err());
+    }
+}

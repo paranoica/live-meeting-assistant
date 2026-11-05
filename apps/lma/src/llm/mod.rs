@@ -1,0 +1,595 @@
+//! Provider-neutral streaming LLM client with ordered fallback.
+
+pub mod anthropic;
+pub mod gemini;
+pub mod openai;
+pub mod sse;
+
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+use sse::{SseEvent, SseParser};
+
+/// What one ask sends to a model.
+#[derive(Debug, Clone)]
+pub struct Prompt {
+    pub system: String,
+    pub text: String,
+    pub image_png: Option<Vec<u8>>,
+}
+
+/// Wire dialect of a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    Anthropic,
+    /// OpenAI Chat Completions and everything that speaks it: OpenAI, DeepSeek, OpenRouter,
+    /// Ollama, LM Studio, vLLM.
+    Openai,
+    Gemini,
+}
+
+/// One provider entry of the config file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConfig {
+    pub name: String,
+    pub kind: Kind,
+    pub model: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// Environment variable holding the key; the key itself never lives in the file.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default = "default_true")]
+    pub images: bool,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    /// Anthropic `output_config.effort`.
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// Anthropic server-side refusal fallbacks (`fallbacks: "default"`).
+    #[serde(default = "default_true")]
+    pub fallbacks: bool,
+    /// Merged into the JSON body as-is, for provider-specific knobs.
+    #[serde(default)]
+    pub extra_body: Option<toml::Table>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// A built HTTP request, independent of the transport.
+#[derive(Debug)]
+pub struct HttpRequest {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Value,
+}
+
+/// What one SSE event means to the caller.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Parsed {
+    Delta(String),
+    Done,
+    Ignore,
+    Error(String),
+}
+
+/// Everything that differs between providers: building the request and reading events.
+pub trait Dialect: Send + Sync {
+    fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest;
+    fn parse(&self, event: &SseEvent) -> Parsed;
+}
+
+fn dialect(kind: Kind) -> &'static dyn Dialect {
+    match kind {
+        Kind::Anthropic => &anthropic::Anthropic,
+        Kind::Openai => &openai::OpenAi,
+        Kind::Gemini => &gemini::Gemini,
+    }
+}
+
+/// Merges `extra_body` into a request body; nested tables replace whole keys.
+pub(crate) fn merge_extra(body: &mut Value, extra: Option<&toml::Table>) {
+    let (Some(extra), Value::Object(map)) = (extra, body) else {
+        return;
+    };
+    for (k, v) in extra {
+        if let Ok(json) = serde_json::to_value(v) {
+            map.insert(k.clone(), json);
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LlmError {
+    #[error("no provider is usable: {0}")]
+    NoProvider(String),
+    #[error("{provider}: {message}")]
+    Provider { provider: String, message: String },
+}
+
+/// Events streamed to the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LlmEvent {
+    /// A provider began answering; carries its name and whether it saw the image.
+    Started {
+        provider: String,
+        image_sent: bool,
+    },
+    Delta(String),
+    /// A provider failed before producing text; the next one is being tried.
+    Skipped {
+        provider: String,
+        reason: String,
+    },
+}
+
+/// Timeouts for one streamed answer.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    pub connect: Duration,
+    pub first_byte: Duration,
+    pub idle: Duration,
+    pub total: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(10),
+            first_byte: Duration::from_secs(90),
+            idle: Duration::from_secs(60),
+            total: Duration::from_secs(300),
+        }
+    }
+}
+
+/// Ordered list of providers; the first that answers wins.
+pub struct Router {
+    client: reqwest::Client,
+    providers: Vec<ProviderConfig>,
+    timeouts: Timeouts,
+}
+
+impl Router {
+    /// Builds a router over the providers, in the given order.
+    ///
+    /// # Errors
+    /// Fails when the HTTP client cannot be built (TLS backend).
+    pub fn new(providers: Vec<ProviderConfig>, timeouts: Timeouts) -> anyhow::Result<Self> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(timeouts.connect)
+            // Key headers (x-api-key, x-goog-api-key) would survive a cross-host redirect.
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("lma/", env!("CARGO_PKG_VERSION")))
+            .build()?;
+        Ok(Self { client, providers, timeouts })
+    }
+
+    /// Whether any provider in the chain can take an image.
+    pub fn wants_image(&self) -> bool {
+        self.providers.iter().any(|p| p.images && resolve_key(p).is_ok())
+    }
+
+    /// Streams one answer, falling back to the next provider on any failure before the first
+    /// token. A failure after text has started is returned as is: a half answer from one model
+    /// glued to another's would be worse than an error.
+    ///
+    /// # Errors
+    /// `NoProvider` when every provider was skipped, `Provider` for a mid-answer failure.
+    pub async fn ask(&self, prompt: &Prompt, tx: mpsc::Sender<LlmEvent>) -> Result<(), LlmError> {
+        let mut reasons = Vec::new();
+        for cfg in &self.providers {
+            let key = match resolve_key(cfg) {
+                Ok(key) => key,
+                Err(reason) => {
+                    reasons.push(format!("{}: {reason}", cfg.name));
+                    continue;
+                }
+            };
+            let mut prompt = prompt.clone();
+            if !cfg.images {
+                prompt.image_png = None;
+            }
+            match self.stream_one(cfg, key.as_deref(), &prompt, &tx).await {
+                Ok(()) => return Ok(()),
+                Err(Failure::BeforeText(reason)) => {
+                    tracing::warn!(provider = %cfg.name, %reason, "provider failed, trying next");
+                    let _ = tx
+                        .send(LlmEvent::Skipped {
+                            provider: cfg.name.clone(),
+                            reason: reason.clone(),
+                        })
+                        .await;
+                    reasons.push(format!("{}: {reason}", cfg.name));
+                }
+                Err(Failure::AfterText(message)) => {
+                    return Err(LlmError::Provider { provider: cfg.name.clone(), message });
+                }
+            }
+        }
+        Err(LlmError::NoProvider(if reasons.is_empty() {
+            "no providers configured".into()
+        } else {
+            reasons.join("; ")
+        }))
+    }
+
+    async fn stream_one(
+        &self,
+        cfg: &ProviderConfig,
+        key: Option<&str>,
+        prompt: &Prompt,
+        tx: &mpsc::Sender<LlmEvent>,
+    ) -> Result<(), Failure> {
+        let d = dialect(cfg.kind);
+        let req = d.build(cfg, key, prompt);
+        if key.is_some() && !key_transport_ok(&req.url) {
+            return Err(Failure::BeforeText(
+                "refusing to send an API key over plain http to a non-local host".into(),
+            ));
+        }
+        let mut builder = self.client.post(&req.url).json(&req.body);
+        for (k, v) in &req.headers {
+            builder = builder.header(k, v);
+        }
+        let started = tokio::time::Instant::now();
+        let response = tokio::time::timeout(self.timeouts.first_byte, builder.send())
+            .await
+            .map_err(|_| Failure::BeforeText("timed out waiting for the response".into()))?
+            .map_err(|e| Failure::BeforeText(redact(&e.to_string())))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = tokio::time::timeout(Duration::from_secs(10), response.text())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            return Err(Failure::BeforeText(format!("HTTP {status}: {}", error_message(&body))));
+        }
+        let _ = tx
+            .send(LlmEvent::Started {
+                provider: cfg.name.clone(),
+                image_sent: prompt.image_png.is_some(),
+            })
+            .await;
+
+        let mut parser = SseParser::new();
+        let mut body = response.bytes_stream();
+        let mut got_text = false;
+        let fail = |got_text: bool, msg: String| {
+            if got_text { Failure::AfterText(msg) } else { Failure::BeforeText(msg) }
+        };
+        let deadline = started + self.timeouts.total;
+        loop {
+            let idle_deadline = tokio::time::Instant::now() + self.timeouts.idle;
+            let next = tokio::time::timeout_at(idle_deadline.min(deadline), body.next())
+                .await
+                .map_err(|_| {
+                    if tokio::time::Instant::now() >= deadline {
+                        fail(got_text, "answer took longer than the total timeout".into())
+                    } else {
+                        fail(got_text, "stream went silent".into())
+                    }
+                })?;
+            let events = match next {
+                Some(Ok(chunk)) => parser.push(&chunk).map_err(|e| fail(got_text, e))?,
+                Some(Err(e)) => return Err(fail(got_text, redact(&e.to_string()))),
+                None => {
+                    let last: Vec<SseEvent> = parser.finish().into_iter().collect();
+                    for ev in &last {
+                        if let Some(done) = self.handle(d, ev, tx, &mut got_text).await? {
+                            return done;
+                        }
+                    }
+                    return if got_text {
+                        Ok(())
+                    } else {
+                        Err(Failure::BeforeText("stream ended without text".into()))
+                    };
+                }
+            };
+            for ev in &events {
+                if let Some(done) = self.handle(d, ev, tx, &mut got_text).await? {
+                    return done;
+                }
+            }
+        }
+    }
+
+    async fn handle(
+        &self,
+        d: &dyn Dialect,
+        ev: &SseEvent,
+        tx: &mpsc::Sender<LlmEvent>,
+        got_text: &mut bool,
+    ) -> Result<Option<Result<(), Failure>>, Failure> {
+        match d.parse(ev) {
+            Parsed::Delta(text) if !text.is_empty() => {
+                *got_text = true;
+                let _ = tx.send(LlmEvent::Delta(text)).await;
+                Ok(None)
+            }
+            Parsed::Delta(_) | Parsed::Ignore => Ok(None),
+            Parsed::Done if *got_text => Ok(Some(Ok(()))),
+            Parsed::Done => Ok(Some(Err(Failure::BeforeText("empty answer".into())))),
+            Parsed::Error(msg) if *got_text => Err(Failure::AfterText(msg)),
+            Parsed::Error(msg) => Err(Failure::BeforeText(msg)),
+        }
+    }
+}
+
+enum Failure {
+    BeforeText(String),
+    AfterText(String),
+}
+
+/// A key may travel over https, or over http only to this machine (a local proxy or server).
+fn key_transport_ok(url: &str) -> bool {
+    let Ok(u) = url::Url::parse(url) else { return false };
+    match u.scheme() {
+        "https" => true,
+        "http" => match u.host() {
+            Some(url::Host::Domain(d)) => d == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// Reads the provider key from its environment variable.
+///
+/// # Errors
+/// A reason string when the variable is named but unset or empty.
+pub fn resolve_key(cfg: &ProviderConfig) -> Result<Option<String>, String> {
+    let Some(var) = cfg.api_key_env.as_deref() else {
+        return Ok(None);
+    };
+    match std::env::var(var) {
+        Ok(v) if !v.trim().is_empty() => Ok(Some(v.trim().to_owned())),
+        _ => Err(format!("${var} is not set")),
+    }
+}
+
+/// Pulls a readable message out of a JSON error body, without echoing large bodies.
+pub(crate) fn error_message(body: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(body) {
+        for ptr in ["/error/message", "/message", "/0/error/message"] {
+            if let Some(m) = v.pointer(ptr).and_then(Value::as_str) {
+                return truncate(m, 300);
+            }
+        }
+    }
+    truncate(body.trim(), 300)
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_owned()
+    } else {
+        s.chars().take(max).collect::<String>() + "…"
+    }
+}
+
+/// reqwest errors print the URL; Gemini-style query keys must not reach logs.
+fn redact(s: &str) -> String {
+    match s.find("key=") {
+        Some(i) => {
+            let end = s[i..].find(['&', ' ', ')']).map_or(s.len(), |e| i + e);
+            format!("{}key=REDACTED{}", &s[..i], &s[end..])
+        }
+        None => s.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_message_prefers_nested_message() {
+        let body = r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
+        assert_eq!(error_message(body), "Overloaded");
+        assert_eq!(error_message(r#"[{"error":{"message":"bad key"}}]"#), "bad key");
+        assert_eq!(error_message("plain text"), "plain text");
+        assert_eq!(error_message(""), "");
+    }
+
+    #[test]
+    fn error_message_is_capped() {
+        let long = "x".repeat(1000);
+        assert_eq!(error_message(&long).chars().count(), 301);
+    }
+
+    #[test]
+    fn keys_only_over_https_or_to_loopback() {
+        assert!(key_transport_ok("https://api.anthropic.com/v1/messages"));
+        assert!(key_transport_ok("http://127.0.0.1:11434/v1/chat/completions"));
+        assert!(key_transport_ok("http://localhost:8080/v1"));
+        assert!(key_transport_ok("http://[::1]:8080/v1"));
+        assert!(!key_transport_ok("http://192.168.0.10:8080/v1"));
+        assert!(!key_transport_ok("http://localhost.evil.example/v1"));
+        assert!(!key_transport_ok("ftp://x/"));
+        assert!(!key_transport_ok("not a url"));
+    }
+
+    #[test]
+    fn redact_hides_query_keys() {
+        assert_eq!(
+            redact("error for url (https://h/x?key=SECRET&alt=sse)"),
+            "error for url (https://h/x?key=REDACTED&alt=sse)"
+        );
+        assert_eq!(redact("no key here"), "no key here");
+    }
+
+    #[test]
+    fn merge_extra_adds_and_overrides_keys() {
+        let mut body = serde_json::json!({"model": "a", "stream": true});
+        let extra: toml::Table =
+            toml::from_str("model = \"b\"\nreasoning_effort = \"low\"").unwrap();
+        merge_extra(&mut body, Some(&extra));
+        assert_eq!(body["model"], "b");
+        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(body["stream"], true);
+    }
+
+    #[test]
+    fn missing_key_env_is_a_reason_not_a_panic() {
+        let cfg = ProviderConfig {
+            name: "x".into(),
+            kind: Kind::Openai,
+            model: "m".into(),
+            base_url: None,
+            api_key_env: Some("LMA_TEST_SURELY_UNSET_VAR".into()),
+            images: true,
+            max_tokens: None,
+            effort: None,
+            fallbacks: true,
+            extra_body: None,
+        };
+        assert!(resolve_key(&cfg).unwrap_err().contains("LMA_TEST_SURELY_UNSET_VAR"));
+        let local = ProviderConfig { api_key_env: None, ..cfg };
+        assert_eq!(resolve_key(&local).unwrap(), None);
+    }
+
+    mod router {
+        use super::super::*;
+        use axum::routing::post;
+
+        async fn server() -> String {
+            let sse = |body: &'static str| {
+                move || async move { ([("content-type", "text/event-stream")], body) }
+            };
+            let app = axum::Router::new()
+                .route(
+                    "/down/chat/completions",
+                    post(|| async {
+                        (
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            r#"{"error":{"message":"overloaded"}}"#,
+                        )
+                    }),
+                )
+                .route(
+                    "/ok/chat/completions",
+                    post(sse("data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n\
+                              data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n\
+                              data: [DONE]\n\n")),
+                )
+                .route(
+                    "/midfail/chat/completions",
+                    post(sse("data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n\
+                              data: {\"error\":{\"message\":\"boom\"}}\n\n")),
+                )
+                .route("/empty/chat/completions", post(sse("data: [DONE]\n\n")));
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = l.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+            format!("http://{addr}")
+        }
+
+        fn p(name: &str, base: &str, path: &str) -> ProviderConfig {
+            ProviderConfig {
+                name: name.into(),
+                kind: Kind::Openai,
+                model: "m".into(),
+                base_url: Some(format!("{base}/{path}")),
+                api_key_env: None,
+                images: true,
+                max_tokens: None,
+                effort: None,
+                fallbacks: true,
+                extra_body: None,
+            }
+        }
+
+        async fn run(providers: Vec<ProviderConfig>) -> (Result<(), LlmError>, Vec<LlmEvent>) {
+            let router = Router::new(providers, Timeouts::default()).unwrap();
+            let (tx, mut rx) = mpsc::channel(64);
+            let prompt = Prompt { system: "s".into(), text: "t".into(), image_png: None };
+            let result = router.ask(&prompt, tx).await;
+            let mut events = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                events.push(e);
+            }
+            (result, events)
+        }
+
+        #[tokio::test]
+        async fn failing_provider_hands_over_to_the_next() {
+            let base = server().await;
+            let (r, ev) = run(vec![p("a", &base, "down"), p("b", &base, "ok")]).await;
+            assert!(r.is_ok());
+            assert!(
+                matches!(&ev[0], LlmEvent::Skipped { provider, reason } if provider == "a" && reason.contains("overloaded"))
+            );
+            assert_eq!(ev[1], LlmEvent::Started { provider: "b".into(), image_sent: false });
+            assert_eq!(ev[2..], [LlmEvent::Delta("Hel".into()), LlmEvent::Delta("lo".into())]);
+        }
+
+        #[tokio::test]
+        async fn failure_after_text_does_not_fall_back() {
+            let base = server().await;
+            let (r, ev) = run(vec![p("a", &base, "midfail"), p("b", &base, "ok")]).await;
+            assert!(
+                matches!(r, Err(LlmError::Provider { ref provider, ref message }) if provider == "a" && message == "boom")
+            );
+            assert!(
+                !ev.iter()
+                    .any(|e| matches!(e, LlmEvent::Started { provider, .. } if provider == "b"))
+            );
+        }
+
+        #[tokio::test]
+        async fn empty_answer_counts_as_failure() {
+            let base = server().await;
+            let (r, ev) = run(vec![p("a", &base, "empty"), p("b", &base, "ok")]).await;
+            assert!(r.is_ok());
+            assert!(matches!(&ev[1], LlmEvent::Skipped { provider, .. } if provider == "a"));
+        }
+
+        #[tokio::test]
+        async fn all_failing_or_keyless_lists_every_reason() {
+            let base = server().await;
+            let mut keyless = p("k", &base, "ok");
+            keyless.api_key_env = Some("LMA_TEST_SURELY_UNSET_VAR".into());
+            let (r, _) =
+                run(vec![keyless, p("a", &base, "down"), p("c", "http://127.0.0.1:9", "x")]).await;
+            let msg = r.unwrap_err().to_string();
+            assert!(msg.contains("k: $LMA_TEST_SURELY_UNSET_VAR is not set"), "{msg}");
+            assert!(msg.contains("a: HTTP 503"), "{msg}");
+            assert!(msg.contains("c: "), "{msg}");
+        }
+
+        #[tokio::test]
+        async fn text_only_provider_never_receives_the_image() {
+            let base = server().await;
+            let mut text_only = p("b", &base, "ok");
+            text_only.images = false;
+            let router = Router::new(vec![text_only], Timeouts::default()).unwrap();
+            assert!(!router.wants_image());
+            let (tx, mut rx) = mpsc::channel(64);
+            let prompt = Prompt { system: "s".into(), text: "t".into(), image_png: Some(vec![1]) };
+            router.ask(&prompt, tx).await.unwrap();
+            assert_eq!(
+                rx.recv().await.unwrap(),
+                LlmEvent::Started { provider: "b".into(), image_sent: false }
+            );
+        }
+
+        #[tokio::test]
+        async fn no_providers_is_an_error() {
+            let (r, _) = run(vec![]).await;
+            assert!(r.unwrap_err().to_string().contains("no providers configured"));
+        }
+    }
+}

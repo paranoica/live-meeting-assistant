@@ -1,0 +1,491 @@
+//! Wires capture, transcription, the control surfaces and the LLM router together.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::audio::chunker::Chunker;
+use crate::audio::mix::{Channel, Mixer};
+use crate::audio::virtual_sink::{SystemPactl, VirtualSink};
+use crate::audio::{Block, Capture, Plan, SAMPLE_RATE};
+use crate::config::{AudioMode, Config};
+use crate::control::{self, Command};
+use crate::hub::Hub;
+use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
+use crate::overlay::{self, Overlay, Proxy, UiEvent};
+use crate::stt::{Placeholder, Transcriber};
+use crate::transcript::Transcript;
+use crate::{portal, web};
+
+pub struct Options {
+    pub config: Config,
+    pub overlay: bool,
+    pub web: bool,
+}
+
+/// Runs until `lma quit`, SIGINT or SIGTERM. The overlay, when enabled, owns the main thread.
+///
+/// # Errors
+/// Startup failures: another instance, no X display for the overlay, bad provider order.
+pub fn run(opts: Options) -> anyhow::Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(3)
+        .enable_all()
+        .thread_name("lma-rt")
+        .build()?;
+    let hub = Hub::new(opts.config.overlay.subtitle_lines.max(8));
+    let (done_tx, done_rx) = oneshot::channel::<anyhow::Result<()>>();
+
+    let overlay_on = opts.overlay && opts.config.overlay.enabled;
+    let overlay_cfg = opts.config.overlay.clone();
+    if overlay_on {
+        let el = overlay::event_loop()?;
+        let proxy = el.create_proxy();
+        let notify = Mutex::new(proxy.clone());
+        hub.set_notify(move |s| {
+            let _ =
+                notify.lock().expect("proxy lock").send_event(UiEvent::State(Box::new(s.clone())));
+        });
+        let core_proxy = proxy.clone();
+        rt.spawn(async move {
+            let result = core(opts, hub, Some(core_proxy.clone())).await;
+            let _ = core_proxy.send_event(UiEvent::Quit);
+            let _ = done_tx.send(result);
+        });
+        let mut ui = Overlay::new(overlay_cfg);
+        el.run_app(&mut ui).context("overlay event loop")?;
+        let result =
+            rt.block_on(async { tokio::time::timeout(Duration::from_secs(3), done_rx).await });
+        rt.shutdown_timeout(Duration::from_secs(3));
+        match result {
+            Ok(Ok(r)) => r,
+            _ => Ok(()),
+        }
+    } else {
+        rt.spawn(async move {
+            let result = core(opts, hub, None).await;
+            let _ = done_tx.send(result);
+        });
+        let result = rt.block_on(done_rx).unwrap_or(Ok(()));
+        rt.shutdown_timeout(Duration::from_secs(3));
+        result
+    }
+}
+
+struct Core {
+    cfg: Config,
+    hub: Hub,
+    ui: Option<Proxy>,
+    router: Arc<Router>,
+    transcript: Arc<Mutex<Transcript>>,
+    portal: Option<ashpd::zbus::Connection>,
+    url: Option<String>,
+    asking: Option<JoinHandle<()>>,
+}
+
+async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> {
+    let cfg = opts.config;
+    let sock = control::socket_path()?;
+    let listener = control::bind(&sock).await?;
+    let (req_tx, mut req_rx) = mpsc::channel::<control::Request>(16);
+    tokio::spawn(control::serve(listener, req_tx));
+
+    let router = Arc::new(Router::new(cfg.ordered_providers()?, Timeouts::default())?);
+
+    let url = if opts.web && cfg.web.enabled {
+        let ip = web::resolve_bind(&cfg.web.bind)?;
+        let token = web::new_token();
+        let tls = if cfg.web.tls {
+            Some(web::load_or_create_tls(&Config::data_dir().join("tls"), ip)?)
+        } else {
+            None
+        };
+        match web::serve((ip, cfg.web.port).into(), hub.clone(), token.clone(), tls.as_ref()).await
+        {
+            Ok(addr) => {
+                let scheme = if tls.is_some() { "https" } else { "http" };
+                let url = format!("{scheme}://{addr}/?t={token}");
+                eprintln!("LMA page for a phone or tablet on this network:\n  {url}");
+                if let Some(tls) = &tls {
+                    eprintln!(
+                        "  self-signed certificate; accept it once on the phone after checking\n  \
+                         SHA-256 {}",
+                        tls.fingerprint
+                    );
+                }
+                Some(url)
+            }
+            Err(e) => {
+                tracing::warn!("web page disabled: cannot bind {ip}:{}: {e}", cfg.web.port);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(16);
+    let portal = if cfg.hotkeys.portal || cfg.llm.screenshot {
+        if cfg.hotkeys.portal
+            && let Err(e) = portal::ensure_desktop_file()
+        {
+            tracing::warn!("desktop file: {e:#}");
+        }
+        match portal::connect().await {
+            Ok(conn) => Some(conn),
+            Err(e) => {
+                tracing::warn!("no session bus, portals disabled: {e:#}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if cfg.hotkeys.portal
+        && let Some(conn) = portal.clone()
+    {
+        let (ask, toggle) = (cfg.hotkeys.ask.clone(), cfg.hotkeys.toggle.clone());
+        let tx = cmd_tx.clone();
+        tokio::spawn(async move {
+            if let Err(e) = portal::run_shortcuts(conn, &ask, &toggle, tx).await {
+                tracing::warn!(
+                    "global shortcuts unavailable ({e:#}); bind a GNOME custom shortcut to `lma ask`"
+                );
+            }
+        });
+    }
+
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
+    // Handlers first: a Ctrl+C while the virtual sink is loading must still run cleanup.
+    let mut sigint = signal(SignalKind::interrupt())?;
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let _audio = start_audio(&cfg, hub.clone(), transcript.clone(), audio_err_tx)?;
+
+    let mut core = Core { cfg, hub, ui, router, transcript, portal, url, asking: None };
+    core.hub.status("listening");
+
+    loop {
+        tokio::select! {
+            Some((cmd, reply)) = req_rx.recv() => {
+                let text = core.handle(cmd);
+                let _ = reply.send(text);
+                if cmd == Command::Quit { break; }
+            }
+            Some(cmd) = cmd_rx.recv() => { core.handle(cmd); }
+            Some(err) = audio_err_rx.recv() => {
+                tracing::error!("{err}");
+                core.hub.error(&err);
+            }
+            _ = sigint.recv() => break,
+            _ = sigterm.recv() => break,
+        }
+    }
+    if let Some(h) = core.asking.take() {
+        h.abort();
+    }
+    let _ = std::fs::remove_file(&sock);
+    tracing::info!("shutting down");
+    Ok(())
+}
+
+/// Keeps the capture and, in virtual-sink mode, the null sink alive; dropping it undoes both,
+/// capture first.
+struct AudioGuard {
+    _capture: Capture,
+    _sink: Option<VirtualSink<SystemPactl>>,
+}
+
+fn start_audio(
+    cfg: &Config,
+    hub: Hub,
+    transcript: Arc<Mutex<Transcript>>,
+    errors: mpsc::Sender<String>,
+) -> anyhow::Result<AudioGuard> {
+    let (sink, plan) = match cfg.audio.mode {
+        AudioMode::Pipewire => (None, Plan::MicAndSystem),
+        AudioMode::VirtualSink => {
+            let mut vs =
+                VirtualSink::new(SystemPactl, &cfg.audio.sink_name, cfg.audio.loopback_latency_ms);
+            let sink = vs.start().map_err(|e| anyhow::anyhow!(e))?;
+            (Some(vs), Plan::SinkMonitor(sink))
+        }
+    };
+    let mixed = matches!(plan, Plan::MicAndSystem);
+    let (tx, rx) = mpsc::channel::<Block>(256);
+    let capture = Capture::start(plan, tx, errors)?;
+    let window = (SAMPLE_RATE * cfg.audio.chunk_ms / 1000) as usize;
+    let max_lag = (SAMPLE_RATE * cfg.audio.max_lag_ms / 1000) as usize;
+    let stt = Placeholder { sample_rate: SAMPLE_RATE, silence_dbfs: cfg.stt.silence_dbfs };
+    tokio::spawn(pipeline(rx, mixed, window, max_lag, Box::new(stt), hub, transcript));
+    Ok(AudioGuard { _capture: capture, _sink: sink })
+}
+
+async fn pipeline(
+    mut rx: mpsc::Receiver<Block>,
+    mixed: bool,
+    window: usize,
+    max_lag: usize,
+    stt: Box<dyn Transcriber>,
+    hub: Hub,
+    transcript: Arc<Mutex<Transcript>>,
+) {
+    let started = Instant::now();
+    let mut mixer = Mixer::new(max_lag);
+    let mut chunker = Chunker::new(window);
+    let stt = Arc::new(Mutex::new(stt));
+    while let Some((channel, samples)) = rx.recv().await {
+        let ready = if mixed {
+            mixer.push(channel, &samples);
+            mixer.pop()
+        } else {
+            debug_assert_eq!(channel, Channel::Mic);
+            samples
+        };
+        for chunk in chunker.push(&ready) {
+            let stt = stt.clone();
+            let text = tokio::task::spawn_blocking(move || {
+                stt.lock().expect("stt lock").transcribe_chunk(&chunk)
+            })
+            .await;
+            match text {
+                Ok(Ok(text)) if !text.trim().is_empty() => {
+                    let at = started.elapsed();
+                    if transcript.lock().expect("transcript lock").push(at, &text) {
+                        hub.subtitle(text.trim());
+                    }
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => tracing::warn!("transcription failed: {e:#}"),
+                Err(e) => tracing::warn!("transcription task: {e}"),
+            }
+        }
+    }
+}
+
+impl Core {
+    fn handle(&mut self, cmd: Command) -> String {
+        match cmd {
+            Command::Ask => {
+                self.ask();
+                "ok asking".into()
+            }
+            Command::Toggle => {
+                if let Some(ui) = &self.ui {
+                    let _ = ui.send_event(UiEvent::Toggle);
+                    "ok".into()
+                } else {
+                    "err overlay is off".into()
+                }
+            }
+            Command::Clear => {
+                if let Some(h) = self.asking.take() {
+                    h.abort();
+                }
+                self.hub.clear_answer();
+                "ok".into()
+            }
+            Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
+            Command::Status => {
+                let s = self.hub.snapshot();
+                let n = self.transcript.lock().expect("transcript lock").len();
+                format!(
+                    "ok {}; {n} segments; answering: {}; providers: {}",
+                    s.status,
+                    s.answering,
+                    self.cfg
+                        .ordered_providers()
+                        .map(|p| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default()
+                )
+            }
+            Command::Quit => "ok bye".into(),
+        }
+    }
+
+    /// Starts a new answer, cancelling one still streaming.
+    fn ask(&mut self) {
+        if let Some(h) = self.asking.take() {
+            h.abort();
+        }
+        let hub = self.hub.clone();
+        let router = self.router.clone();
+        let transcript = self.transcript.clone();
+        let ui = self.ui.clone();
+        let portal = self.portal.clone();
+        let llm = self.cfg.llm.clone();
+        self.asking = Some(tokio::spawn(async move {
+            hub.answer_start(None);
+            hub.status("asking");
+            let text = transcript.lock().expect("transcript lock").render(llm.max_transcript_chars);
+            let image = if llm.screenshot && router.wants_image() {
+                match portal.as_ref() {
+                    Some(conn) => grab_screen(conn, ui.as_ref(), llm.max_image_edge).await,
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let prompt = build_prompt(&llm.system_prompt, &llm.task, &text, image);
+            let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
+            // Consumed in this same task: aborting a superseded ask must also drop its queued
+            // deltas, or they would land in the next answer.
+            let consume = async {
+                while let Some(ev) = rx.recv().await {
+                    match ev {
+                        LlmEvent::Started { provider, image_sent } => {
+                            hub.answer_start(Some(&provider));
+                            if !image_sent {
+                                tracing::info!("{provider}: answering without the screenshot");
+                            }
+                        }
+                        LlmEvent::Delta(t) => hub.answer_delta(&t),
+                        LlmEvent::Skipped { provider, reason } => {
+                            hub.status(&format!("{provider} failed: {reason}"));
+                        }
+                    }
+                }
+            };
+            let (result, ()) = tokio::join!(router.ask(&prompt, tx), consume);
+            match result {
+                Ok(()) => hub.answer_end(),
+                Err(e) => hub.error(&e.to_string()),
+            }
+            hub.status("listening");
+        }));
+    }
+}
+
+/// Shows the overlay again when dropped, so an ask cancelled mid-screenshot cannot leave it
+/// hidden.
+struct ShowOnDrop<'a>(Option<&'a Proxy>);
+
+impl Drop for ShowOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(ui) = self.0 {
+            let _ = ui.send_event(UiEvent::SetVisible(true));
+        }
+    }
+}
+
+/// Hides the overlay for the shot so the model sees the screen, not our own panel.
+async fn grab_screen(
+    conn: &ashpd::zbus::Connection,
+    ui: Option<&Proxy>,
+    max_edge: u32,
+) -> Option<Vec<u8>> {
+    let shown = ShowOnDrop(ui);
+    if let Some(ui) = ui {
+        let _ = ui.send_event(UiEvent::SetVisible(false));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let shot = tokio::time::timeout(Duration::from_secs(10), portal::screenshot(conn)).await;
+    drop(shown);
+    let shot = match shot {
+        Ok(Ok(png)) => {
+            Ok(Ok(tokio::task::spawn_blocking(move || downscale_png(&png, max_edge)).await))
+        }
+        Ok(Err(e)) => Ok(Err(e)),
+        Err(e) => Err(e),
+    };
+    match shot {
+        Ok(Ok(Ok(Ok(png)))) => Some(png),
+        Ok(Ok(Ok(Err(e)))) => {
+            tracing::warn!("screenshot unreadable: {e:#}");
+            None
+        }
+        Ok(Ok(Err(e))) => {
+            tracing::warn!("screenshot resize task: {e}");
+            None
+        }
+        Ok(Err(e)) => {
+            tracing::warn!("screenshot failed: {e:#}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("screenshot timed out");
+            None
+        }
+    }
+}
+
+/// Shrinks the image so its longest edge is at most `max_edge`; smaller images pass unchanged.
+///
+/// # Errors
+/// When the bytes are not a PNG.
+pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
+    let (w, h) = (img.width(), img.height());
+    if w.max(h) <= max_edge || max_edge == 0 {
+        return Ok(png.to_vec());
+    }
+    let scale = f64::from(max_edge) / f64::from(w.max(h));
+    let nw = ((f64::from(w) * scale).round() as u32).max(1);
+    let nh = ((f64::from(h) * scale).round() as u32).max(1);
+    let small = img.resize_exact(nw, nh, image::imageops::FilterType::Triangle);
+    let mut out = std::io::Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+pub fn build_prompt(system: &str, task: &str, transcript: &str, image: Option<Vec<u8>>) -> Prompt {
+    let body = if transcript.trim().is_empty() { "(nothing transcribed yet)" } else { transcript };
+    let mut text = format!("{task}\n\nMeeting transcript, oldest first:\n{body}\n");
+    if image.is_some() {
+        text.push_str(
+            "\nThe attached image is a screenshot of the participant's screen right now.\n",
+        );
+    }
+    Prompt { system: system.to_owned(), text, image_png: image }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn dims(bytes: &[u8]) -> (u32, u32) {
+        let i = image::load_from_memory(bytes).unwrap();
+        (i.width(), i.height())
+    }
+
+    #[test]
+    fn downscale_keeps_aspect_and_caps_the_long_edge() {
+        assert_eq!(dims(&downscale_png(&png(3136, 1764), 1568).unwrap()), (1568, 882));
+        assert_eq!(dims(&downscale_png(&png(1000, 4000), 1000).unwrap()), (250, 1000));
+    }
+
+    #[test]
+    fn small_and_boundary_images_pass_unchanged() {
+        let p = png(1568, 10);
+        assert_eq!(downscale_png(&p, 1568).unwrap(), p);
+        let p = png(1569, 10);
+        assert_eq!(dims(&downscale_png(&p, 1568).unwrap()).0, 1568);
+    }
+
+    #[test]
+    fn non_png_is_an_error() {
+        assert!(downscale_png(b"not a png", 100).is_err());
+    }
+
+    #[test]
+    fn prompt_marks_empty_transcript_and_image() {
+        let p = build_prompt("sys", "task", "  ", Some(vec![1]));
+        assert!(p.text.contains("(nothing transcribed yet)"));
+        assert!(p.text.contains("screenshot"));
+        let q = build_prompt("sys", "task", "[00:00:01] hi", None);
+        assert!(q.text.contains("[00:00:01] hi"));
+        assert!(!q.text.contains("screenshot"));
+        assert_eq!(q.system, "sys");
+    }
+}

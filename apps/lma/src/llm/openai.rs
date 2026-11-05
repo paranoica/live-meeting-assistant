@@ -1,0 +1,136 @@
+//! OpenAI Chat Completions streaming, the dialect most providers copy.
+
+use base64::Engine;
+use serde_json::{Value, json};
+
+use super::sse::SseEvent;
+use super::{Dialect, HttpRequest, Parsed, Prompt, ProviderConfig, merge_extra};
+
+pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+
+pub struct OpenAi;
+
+impl Dialect for OpenAi {
+    fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest {
+        let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
+        let user = match &prompt.image_png {
+            Some(png) => json!([
+                {"type": "text", "text": prompt.text},
+                {"type": "image_url", "image_url": {
+                    "url": format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(png)
+                    )
+                }}
+            ]),
+            None => json!(prompt.text),
+        };
+        let mut messages = Vec::new();
+        if !prompt.system.is_empty() {
+            messages.push(json!({"role": "system", "content": prompt.system}));
+        }
+        messages.push(json!({"role": "user", "content": user}));
+        let mut body = json!({"model": cfg.model, "stream": true, "messages": messages});
+        if let Some(max) = cfg.max_tokens {
+            body["max_tokens"] = json!(max);
+        }
+        merge_extra(&mut body, cfg.extra_body.as_ref());
+        let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+        if let Some(key) = key {
+            headers.push(("authorization".to_owned(), format!("Bearer {key}")));
+        }
+        HttpRequest { url: format!("{base}/chat/completions"), headers, body }
+    }
+
+    fn parse(&self, event: &SseEvent) -> Parsed {
+        let data = event.data.trim();
+        if data == "[DONE]" {
+            return Parsed::Done;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return Parsed::Ignore;
+        };
+        if let Some(msg) = v.pointer("/error/message").and_then(Value::as_str) {
+            return Parsed::Error(msg.to_owned());
+        }
+        let choice = &v["choices"][0];
+        if choice["finish_reason"] == "content_filter" {
+            return Parsed::Error("the provider filtered the answer".into());
+        }
+        match choice["delta"]["content"].as_str() {
+            Some(text) => Parsed::Delta(text.to_owned()),
+            None => Parsed::Ignore,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm::Kind;
+
+    fn cfg() -> ProviderConfig {
+        ProviderConfig {
+            name: "deepseek".into(),
+            kind: Kind::Openai,
+            model: "deepseek-chat".into(),
+            base_url: Some("https://api.deepseek.com/".into()),
+            api_key_env: Some("DEEPSEEK_API_KEY".into()),
+            images: false,
+            max_tokens: Some(1000),
+            effort: None,
+            fallbacks: true,
+            extra_body: None,
+        }
+    }
+
+    fn ev(data: &str) -> SseEvent {
+        SseEvent { event: None, data: data.into() }
+    }
+
+    #[test]
+    fn text_only_request_is_a_plain_string_with_bearer_auth() {
+        let p = Prompt { system: "s".into(), text: "q".into(), image_png: None };
+        let r = OpenAi.build(&cfg(), Some("k"), &p);
+        assert_eq!(r.url, "https://api.deepseek.com/chat/completions");
+        assert!(r.headers.contains(&("authorization".into(), "Bearer k".into())));
+        assert_eq!(r.body["messages"][0]["role"], "system");
+        assert_eq!(r.body["messages"][1]["content"], "q");
+        assert_eq!(r.body["max_tokens"], 1000);
+    }
+
+    #[test]
+    fn image_goes_as_data_url_and_empty_system_is_dropped() {
+        let p = Prompt { system: String::new(), text: "q".into(), image_png: Some(vec![0xff]) };
+        let r =
+            OpenAi.build(&ProviderConfig { base_url: None, max_tokens: None, ..cfg() }, None, &p);
+        assert_eq!(r.url, "https://api.openai.com/v1/chat/completions");
+        let user = &r.body["messages"][0];
+        assert_eq!(user["role"], "user");
+        assert_eq!(user["content"][1]["image_url"]["url"], "data:image/png;base64,/w==");
+        assert!(r.body.get("max_tokens").is_none());
+        assert!(!r.headers.iter().any(|(k, _)| k == "authorization"));
+    }
+
+    #[test]
+    fn parses_deltas_done_and_errors() {
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"choices":[{"delta":{"content":"Hi"}}]}"#)),
+            Parsed::Delta("Hi".into())
+        );
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"choices":[{"delta":{"role":"assistant"}}]}"#)),
+            Parsed::Ignore
+        );
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"choices":[{"delta":{"reasoning_content":"..."}}]}"#)),
+            Parsed::Ignore
+        );
+        assert_eq!(OpenAi.parse(&ev("[DONE]")), Parsed::Done);
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"error":{"message":"Insufficient Balance"}}"#)),
+            Parsed::Error("Insufficient Balance".into())
+        );
+        assert_eq!(OpenAi.parse(&ev(r#"{"choices":[]}"#)), Parsed::Ignore);
+    }
+}

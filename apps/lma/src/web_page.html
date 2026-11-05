@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>LMA</title>
+<style>
+  :root { color-scheme: dark; --bg:#0e1013; --fg:#eceff3; --dim:#8b93a1; --accent:#7cc4ff; --err:#ff8a80; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.45 system-ui, sans-serif;
+         padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom)); }
+  header { display:flex; justify-content:space-between; align-items:center; gap:8px;
+           color:var(--dim); font-size:13px; margin-bottom:12px; }
+  #dot { width:9px; height:9px; border-radius:50%; background:#555; display:inline-block; margin-right:6px; }
+  #dot.on { background:#4caf50; }
+  #subs { color:var(--dim); font-size:16px; min-height:2.9em; white-space:pre-wrap; overflow-wrap:anywhere;
+          border-left:3px solid #2a2f37; padding-left:10px; margin-bottom:16px; }
+  #answer { white-space:pre-wrap; overflow-wrap:anywhere; font-size:20px; }
+  #answer.busy::after { content:"▍"; color:var(--accent); animation:blink 1s steps(1) infinite; }
+  #err { color:var(--err); margin-top:12px; white-space:pre-wrap; }
+  @keyframes blink { 50% { opacity:0; } }
+</style>
+</head>
+<body>
+<header><span><span id="dot"></span><span id="conn">connecting…</span></span><span id="who"></span></header>
+<div id="subs"></div>
+<div id="answer"></div>
+<div id="err"></div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const token = new URLSearchParams(location.search).get("t") || "";
+  let subs = [];
+  const keep = 6;
+  const render = (s) => {
+    subs = s.subtitles.slice(-keep);
+    $("subs").textContent = subs.join("\n");
+    $("answer").textContent = s.answer;
+    $("answer").classList.toggle("busy", s.answering);
+    $("who").textContent = s.provider ? s.provider : (s.status || "");
+    $("err").textContent = s.error || "";
+  };
+  const es = new EventSource("/events?t=" + encodeURIComponent(token));
+  es.onopen = () => { $("dot").classList.add("on"); $("conn").textContent = "live"; };
+  es.onerror = () => { $("dot").classList.remove("on"); $("conn").textContent = "reconnecting…"; };
+  es.onmessage = (m) => {
+    const u = JSON.parse(m.data);
+    switch (u.type) {
+      case "snapshot": render(u.state); break;
+      case "subtitle":
+        subs.push(u.text); subs = subs.slice(-keep); $("subs").textContent = subs.join("\n"); break;
+      case "answer_start":
+        $("answer").textContent = ""; $("err").textContent = "";
+        $("answer").classList.add("busy"); $("who").textContent = u.provider || ""; break;
+      case "answer_delta": $("answer").textContent += u.text; window.scrollTo(0, document.body.scrollHeight); break;
+      case "answer_end": $("answer").classList.remove("busy"); break;
+      case "status": if (!$("answer").classList.contains("busy")) $("who").textContent = u.text; break;
+      case "error": $("err").textContent = u.text; $("answer").classList.remove("busy"); break;
+    }
+  };
+})();
+</script>
+</body>
+</html>

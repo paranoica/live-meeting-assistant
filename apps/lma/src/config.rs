@@ -1,0 +1,360 @@
+//! `~/.config/lma/config.toml`: every setting has a default, the file is optional.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::llm::ProviderConfig;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub audio: AudioConfig,
+    pub stt: SttConfig,
+    pub llm: LlmConfig,
+    pub overlay: OverlayConfig,
+    pub web: WebConfig,
+    pub hotkeys: HotkeyConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AudioMode {
+    /// Two PipeWire capture streams mixed in-process; touches nothing in the audio graph.
+    Pipewire,
+    /// A `module-null-sink` plus two loopbacks via pactl, captured as one source.
+    VirtualSink,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioConfig {
+    pub mode: AudioMode,
+    pub chunk_ms: u32,
+    pub max_lag_ms: u32,
+    pub sink_name: String,
+    pub loopback_latency_ms: u32,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            mode: AudioMode::Pipewire,
+            chunk_ms: 2000,
+            max_lag_ms: 200,
+            sink_name: "lma_mix".into(),
+            loopback_latency_ms: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SttConfig {
+    pub engine: String,
+    pub silence_dbfs: f32,
+}
+
+impl Default for SttConfig {
+    fn default() -> Self {
+        Self { engine: "placeholder".into(), silence_dbfs: -45.0 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LlmConfig {
+    /// Provider names in the order they are tried; empty means file order.
+    pub order: Vec<String>,
+    pub system_prompt: String,
+    pub task: String,
+    pub max_transcript_chars: usize,
+    pub screenshot: bool,
+    pub max_image_edge: u32,
+    pub providers: Vec<ProviderConfig>,
+}
+
+pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
+participant. You get the meeting transcript so far and, when available, a screenshot of their \
+screen. Answer in the language the meeting is held in. Be brief and concrete: at most 8 short \
+lines, no preamble. The transcript comes from speech recognition and may contain errors.";
+
+pub const DEFAULT_TASK: &str = "If someone just asked the participant a question, give a short \
+answer they can say right now. Otherwise summarise the last few minutes and list open action \
+items with owners.";
+
+impl Default for LlmConfig {
+    fn default() -> Self {
+        Self {
+            order: Vec::new(),
+            system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
+            task: DEFAULT_TASK.into(),
+            max_transcript_chars: 60_000,
+            screenshot: true,
+            max_image_edge: 1568,
+            providers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OverlayConfig {
+    pub enabled: bool,
+    /// Fraction of the monitor width.
+    pub width: f32,
+    pub height: u32,
+    pub bottom_margin: u32,
+    pub opacity: f32,
+    pub font_size: f32,
+    pub subtitle_lines: usize,
+    /// Sets `_LMA_HIDE_FROM_SCREENCAST` on the window; only a patched Mutter honours it.
+    pub hide_from_screencast: bool,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            width: 0.6,
+            height: 240,
+            bottom_margin: 80,
+            opacity: 0.78,
+            font_size: 17.0,
+            subtitle_lines: 2,
+            hide_from_screencast: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebConfig {
+    pub enabled: bool,
+    /// `auto` picks this machine's address on the local network.
+    pub bind: String,
+    pub port: u16,
+    /// HTTPS with a self-signed certificate kept in `~/.local/share/lma/tls`.
+    pub tls: bool,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self { enabled: true, bind: "auto".into(), port: 47615, tls: true }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HotkeyConfig {
+    pub portal: bool,
+    pub ask: String,
+    pub toggle: String,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self { portal: true, ask: "<Control><Alt>space".into(), toggle: "<Control><Alt>h".into() }
+    }
+}
+
+impl Config {
+    /// Where LMA keeps its own files (the page certificate).
+    pub fn data_dir() -> PathBuf {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("lma")
+    }
+
+    /// Default config file location.
+    pub fn default_path() -> PathBuf {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("lma").join("config.toml")
+    }
+
+    /// Loads the file when it exists, otherwise the defaults with built-in providers.
+    ///
+    /// # Errors
+    /// A parse or validation error with the file path in it.
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let mut cfg: Config = match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(anyhow::anyhow!("{}: {e}", path.display())),
+        };
+        if cfg.llm.providers.is_empty() {
+            cfg.llm.providers = builtin_providers();
+        }
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Providers in the order they should be tried.
+    ///
+    /// # Errors
+    /// When `order` names a provider that is not defined.
+    pub fn ordered_providers(&self) -> anyhow::Result<Vec<ProviderConfig>> {
+        if self.llm.order.is_empty() {
+            return Ok(self.llm.providers.clone());
+        }
+        self.llm
+            .order
+            .iter()
+            .map(|name| {
+                self.llm
+                    .providers
+                    .iter()
+                    .find(|p| &p.name == name)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("llm.order names unknown provider {name:?}"))
+            })
+            .collect()
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            (100..=30_000).contains(&self.audio.chunk_ms),
+            "audio.chunk_ms must be 100..=30000"
+        );
+        anyhow::ensure!(
+            (20..=5000).contains(&self.audio.max_lag_ms),
+            "audio.max_lag_ms must be 20..=5000"
+        );
+        anyhow::ensure!(
+            self.stt.silence_dbfs.is_finite() && (-120.0..=0.0).contains(&self.stt.silence_dbfs),
+            "stt.silence_dbfs must be a number in -120..=0"
+        );
+        anyhow::ensure!(
+            (40..=2000).contains(&self.overlay.height),
+            "overlay.height must be 40..=2000"
+        );
+        anyhow::ensure!(
+            self.overlay.font_size.is_finite() && (6.0..=96.0).contains(&self.overlay.font_size),
+            "overlay.font_size must be 6..=96"
+        );
+        anyhow::ensure!(self.overlay.subtitle_lines <= 20, "overlay.subtitle_lines must be <= 20");
+        anyhow::ensure!(self.llm.max_image_edge >= 64, "llm.max_image_edge must be >= 64");
+        let mut named = std::collections::HashSet::new();
+        for name in &self.llm.order {
+            anyhow::ensure!(named.insert(name), "llm.order names {name:?} twice");
+        }
+        anyhow::ensure!(
+            self.audio.sink_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && !self.audio.sink_name.is_empty(),
+            "audio.sink_name may hold only letters, digits, '_' and '-'"
+        );
+        anyhow::ensure!(
+            self.stt.engine == "placeholder",
+            "stt.engine: only \"placeholder\" exists yet"
+        );
+        anyhow::ensure!(
+            (0.1..=1.0).contains(&self.overlay.width),
+            "overlay.width is a fraction of the screen, 0.1..=1.0"
+        );
+        anyhow::ensure!(
+            (0.0..=1.0).contains(&self.overlay.opacity),
+            "overlay.opacity must be 0..=1"
+        );
+        anyhow::ensure!(
+            self.llm.max_transcript_chars >= 1000,
+            "llm.max_transcript_chars must be >= 1000"
+        );
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.llm.providers {
+            anyhow::ensure!(seen.insert(&p.name), "provider {:?} is defined twice", p.name);
+            anyhow::ensure!(!p.model.trim().is_empty(), "provider {:?} has no model", p.name);
+        }
+        self.ordered_providers()?;
+        Ok(())
+    }
+}
+
+/// Used when the config file defines no providers. Only Claude has a model preset; the
+/// others need a model name in the config file because their line-ups change often.
+fn builtin_providers() -> Vec<ProviderConfig> {
+    vec![ProviderConfig {
+        name: "claude".into(),
+        kind: crate::llm::Kind::Anthropic,
+        model: "claude-opus-5-5".into(),
+        base_url: None,
+        api_key_env: Some("ANTHROPIC_API_KEY".into()),
+        images: true,
+        max_tokens: None,
+        effort: Some("low".into()),
+        fallbacks: true,
+        extra_body: None,
+    }]
+}
+
+pub const EXAMPLE: &str = include_str!("../config.example.toml");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> anyhow::Result<Config> {
+        let dir = std::env::temp_dir().join(format!("lma-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = dir.join(format!("{n}.toml"));
+        std::fs::write(&path, text).unwrap();
+        let out = Config::load(&path);
+        let _ = std::fs::remove_file(&path);
+        out
+    }
+
+    #[test]
+    fn missing_file_gives_defaults_with_claude() {
+        let cfg = Config::load(Path::new("/nonexistent/lma/config.toml")).unwrap();
+        assert_eq!(cfg.audio.mode, AudioMode::Pipewire);
+        assert_eq!(cfg.llm.providers.len(), 1);
+        assert_eq!(cfg.llm.providers[0].model, "claude-opus-5-5");
+    }
+
+    #[test]
+    fn the_shipped_example_parses_and_orders_providers() {
+        let cfg = parse(EXAMPLE).unwrap();
+        let order: Vec<String> =
+            cfg.ordered_providers().unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(order.first().map(String::as_str), Some("claude"));
+        assert!(order.contains(&"deepseek".to_owned()));
+    }
+
+    #[test]
+    fn unknown_keys_and_bad_values_are_rejected() {
+        assert!(parse("[audio]\nmod = \"pipewire\"\n").is_err());
+        assert!(parse("[audio]\nchunk_ms = 50\n").is_err());
+        assert!(parse("[audio]\nsink_name = \"x y\"\n").is_err());
+        assert!(parse("[llm]\norder = [\"ghost\"]\n").is_err());
+        assert!(parse("[overlay]\nwidth = 2.0\n").is_err());
+        assert!(parse("[overlay]\nheight = 0\n").is_err());
+        assert!(parse("[overlay]\nfont_size = nan\n").is_err());
+        assert!(parse("[stt]\nsilence_dbfs = nan\n").is_err());
+        assert!(parse("[audio]\nmax_lag_ms = 0\n").is_err());
+        assert!(parse("[llm]\norder = [\"claude\", \"claude\"]\n").is_err());
+    }
+
+    #[test]
+    fn duplicate_provider_names_are_rejected() {
+        let text = "[[llm.providers]]\nname=\"a\"\nkind=\"openai\"\nmodel=\"m\"\n\
+                    [[llm.providers]]\nname=\"a\"\nkind=\"gemini\"\nmodel=\"m\"\n";
+        assert!(parse(text).unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn chunk_ms_bounds_are_inclusive() {
+        assert!(parse("[audio]\nchunk_ms = 100\n").is_ok());
+        assert!(parse("[audio]\nchunk_ms = 30000\n").is_ok());
+        assert!(parse("[audio]\nchunk_ms = 30001\n").is_err());
+    }
+}

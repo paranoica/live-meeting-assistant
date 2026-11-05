@@ -1,0 +1,89 @@
+# LMA configuration. Copy to ~/.config/lma/config.toml (or run `lma init-config`).
+# Every key is optional; missing keys take the defaults shown here.
+
+[audio]
+# "pipewire": mic + system output captured as two PipeWire streams and mixed inside LMA.
+#             Nothing in the system audio graph changes.
+# "virtual-sink": a null sink named `sink_name` with the mic and the default sink's monitor
+#             looped into it (pactl); visible in pavucontrol, removed on exit.
+mode = "pipewire"
+chunk_ms = 2000
+max_lag_ms = 200
+sink_name = "lma_mix"
+loopback_latency_ms = 20
+
+[stt]
+engine = "placeholder"
+silence_dbfs = -45.0
+
+[llm]
+# Tried in this order; a provider whose key variable is unset is skipped, and a provider that
+# fails before its first token hands over to the next one.
+order = ["claude", "openai", "gemini", "deepseek", "ollama"]
+screenshot = true
+max_image_edge = 1568
+max_transcript_chars = 60000
+# system_prompt = "..."
+# task = "..."
+
+[[llm.providers]]
+name = "claude"
+kind = "anthropic"
+model = "claude-opus-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+effort = "low"        # low | medium | high | xhigh | max
+fallbacks = true      # server-side refusal fallbacks (first-party API only)
+
+[[llm.providers]]
+name = "openai"
+kind = "openai"
+model = "set-a-current-openai-vision-model"
+api_key_env = "OPENAI_API_KEY"
+
+[[llm.providers]]
+name = "gemini"
+kind = "gemini"
+model = "set-a-current-gemini-model"
+api_key_env = "GEMINI_API_KEY"
+
+[[llm.providers]]
+name = "deepseek"
+kind = "openai"
+base_url = "https://api.deepseek.com"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+images = false        # text-only: gets the transcript without the screenshot
+
+[[llm.providers]]
+name = "ollama"
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+model = "llama3.2-vision"
+# No api_key_env: local, always tried when reached. On a machine shared with other users,
+# whoever listens on that port while Ollama is down gets the transcript and the screenshot.
+
+[overlay]
+enabled = true
+width = 0.6
+height = 240
+bottom_margin = 80
+opacity = 0.78
+font_size = 17.0
+subtitle_lines = 2
+hide_from_screencast = true   # honoured only by the patched Mutter (apps/mutter-patch)
+
+[web]
+# Read-only page with subtitles and answers for a phone or tablet on the same network.
+# The URL with its token is printed at start and by `lma url`.
+# HTTPS with a self-signed certificate made once and kept in ~/.local/share/lma/tls; the
+# phone asks to accept it the first time (compare the SHA-256 printed at start). With
+# tls = false the page is plain HTTP and anyone sniffing the network can read it.
+enabled = true
+bind = "auto"   # "auto" (LAN address; VPN, Docker and CGNAT skipped), "127.0.0.1", or an address
+port = 47615
+tls = true
+
+[hotkeys]
+portal = true                 # GlobalShortcuts portal; GNOME asks once to confirm
+ask = "<Control><Alt>space"
+toggle = "<Control><Alt>h"
