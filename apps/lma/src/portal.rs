@@ -24,10 +24,11 @@ pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .ok_or_else(|| anyhow::anyhow!("neither XDG_DATA_HOME nor HOME is set"))?;
     let path = base.join("applications").join(format!("{APP_ID}.desktop"));
-    if !path.exists() {
-        let exe = std::env::current_exe()?;
+    let entry = desktop_entry(&std::env::current_exe()?.to_string_lossy());
+    // Rewritten when the binary moved (e.g. from target/ to ~/.local/bin).
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
         std::fs::create_dir_all(path.parent().expect("has parent"))?;
-        std::fs::write(&path, desktop_entry(&exe.to_string_lossy()))?;
+        std::fs::write(&path, entry)?;
         tracing::info!("wrote {}", path.display());
     }
     Ok(path)
