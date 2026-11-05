@@ -1,0 +1,134 @@
+# Based on Arch Linux's mutter 51.1-1 PKGBUILD
+# (https://gitlab.archlinux.org/archlinux/packaging/packages/mutter, commit 5a2ad17).
+# Maintainer of the original: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
+# Maintainer of the original: Fabian Bornschein <fabiscafe@archlinux.org>
+
+pkgname=mutter-lma
+_pkgname=mutter
+pkgver=51.1
+pkgrel=1
+pkgdesc="Window manager and compositor for GNOME (hides windows marked _LMA_HIDE_FROM_SCREENCAST from screencasts)"
+url="https://gitlab.gnome.org/GNOME/mutter"
+arch=(x86_64)
+license=(GPL-2.0-or-later)
+depends=(
+  at-spi2-core
+  cairo
+  colord
+  dconf
+  egl-wayland
+  fontconfig
+  fribidi
+  gdk-pixbuf2
+  glib2
+  glibc
+  glycin
+  gnome-desktop-4
+  gnome-settings-daemon
+  graphene
+  gsettings-desktop-schemas
+  gtk4
+  harfbuzz
+  iio-sensor-proxy
+  lcms2
+  libcanberra
+  libcolord
+  libdisplay-info
+  libdrm
+  libei
+  libgcc
+  libgirepository
+  libglvnd
+  libgudev
+  libinput
+  libpipewire
+  libsysprof-capture
+  libwacom
+  libx11
+  libxau
+  libxcb
+  libxcomposite
+  libxcursor
+  libxdamage
+  libxext
+  libxfixes
+  libxi
+  libxinerama
+  libxkbcommon
+  libxrandr
+  mesa
+  pango
+  pipewire
+  pixman
+  python
+  python-argcomplete
+  python-dbus
+  python-gobject
+  startup-notification
+  systemd-libs
+  wayland
+  xorg-xwayland
+)
+makedepends=(
+  git
+  glib2-devel
+  gobject-introspection
+  meson
+  sysprof
+  wayland-protocols
+)
+# gnome-shell depends on "mutter" and "libmutter-51.so"; the patch keeps the
+# soname and the exported ABI unchanged, so both are provided here.
+provides=("mutter=$pkgver" libmutter-51.so)
+conflicts=(mutter)
+optdepends=(
+  'bash-completion: Bash completions for gdctl'
+)
+# gitlab.gnome.org rejects some HTTP clients; the GitHub mirrors carry the
+# same tags and commits. Mutter tags use SSH signatures which makepkg does
+# not verify, as in the Arch package.
+source=(
+  "git+https://github.com/GNOME/mutter.git#tag=$pkgver"
+  "git+https://github.com/GNOME/gvdb.git#commit=b54bc5da25127ef416858a3ad92e57159ff565b3"
+  "0001-screencast-hide-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch"
+)
+b2sums=('0064caf6a85d9cb42d9544ad2dab31ef158a957d20d5a99aabe27f40986f128714f97a5cbe970c1aba1cb9c86f0b94f2f279a22072bbfefb9c0c7e715d7a411f'
+        'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
+        'c2c53b043b0cb265d15cdcbef16113186f53df62c8d168595cf5a3fcf524db9c502ce76e3201a3e4e4d0e4113bff9d4bee0200972150d932afff0ed77e53a182')
+
+prepare() {
+  cd $_pkgname
+  git apply -3 ../0001-screencast-hide-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch
+}
+
+build() {
+  local meson_options=(
+    -D docs=false
+    -D installed_tests=false
+    -D tests=disabled
+  )
+
+  CFLAGS="${CFLAGS/-O2/-O3} -fno-semantic-interposition"
+  LDFLAGS+=" -Wl,-Bsymbolic-functions"
+
+  # Inject gvdb
+  export MESON_PACKAGE_CACHE_DIR="$srcdir"
+
+  arch-meson $_pkgname build "${meson_options[@]}"
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --no-rebuild --destdir "$pkgdir"
+
+  # These files belong to mutter-devkit, which keeps working on top of this
+  # package through provides=mutter; shipping them here would conflict.
+  rm -r "$pkgdir"/usr/lib/mutter-devkit
+  rm "$pkgdir"/usr/share/applications/org.gnome.Mutter.Mdk.desktop
+  rm "$pkgdir"/usr/share/icons/hicolor/scalable/apps/org.gnome.Mutter.Mdk.Devel.svg
+  rm "$pkgdir"/usr/share/icons/hicolor/scalable/apps/org.gnome.Mutter.Mdk.svg
+  rm "$pkgdir"/usr/share/icons/hicolor/symbolic/apps/org.gnome.Mutter.Mdk-symbolic.svg
+  find "$pkgdir"/usr/share -type d -empty -delete
+}
+
+# vim:set sw=2 sts=-1 et:
