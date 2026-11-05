@@ -53,19 +53,38 @@ lma check-config         # shows which providers have keys
 
 ```sh
 lma run                  # start; prints the phone page URL
-lma ask                  # same as the hotkey: answer now
+lma ask                  # Hint: answer the question just asked, or sum up
+lma solve                # Solve the task on the screen (code, a test question, an error)
 lma toggle               # hide/show the overlay
+lma focus                # make the overlay clickable and draggable, or click-through again
+lma record               # pause/resume listening; paused, the microphone is released
 lma clear                # clear the answer
 lma url                  # print the phone page URL again
 lma status
 lma quit                 # or Ctrl+C
 ```
 
+| Hotkey | Does |
+|---|---|
+| Ctrl+Alt+Space | Hint |
+| Ctrl+Alt+S | Solve |
+| Ctrl+Alt+H | Show/Hide |
+| Ctrl+Alt+F | Focus: clickable and draggable panel |
+| Ctrl+Alt+R | Pause/resume recording |
+| Ctrl+Alt+C | Clear the answer |
+
 Hotkeys come from the GlobalShortcuts portal: on the first `lma run` GNOME shows an
-**Add Keyboard Shortcuts** dialog (defaults Ctrl+Alt+Space to ask, Ctrl+Alt+H to toggle);
-press **Add** (you can change the keys in that dialog); GNOME remembers the choice. If the
-portal is not available, bind a custom shortcut in GNOME Settings → Keyboard to the command
-`lma ask`.
+**Add Keyboard Shortcuts** dialog; press **Add** (you can change the keys there, and the panel
+shows the keys GNOME actually bound). GNOME remembers the choice and asks again only when the
+list changes. If the portal is not available, bind GNOME custom shortcuts (Settings → Keyboard)
+to the commands above.
+
+The panel: a bar with Show/Hide, Scale, Focus, Opacity, RU/EN and Reset; the recording clock;
+Hint (with Auto), Solve; the question being answered; the answer card with headings, lists and
+code. Clicks pass through the panel until **Focus** is on; then its buttons work and it can be
+dragged. Scale, opacity, language and position are remembered in
+`~/.local/state/lma/overlay.toml`; Reset goes back to the config. **Auto** (answer by itself when
+someone asks a question) needs real speech recognition and stays off with the placeholder.
 
 `lma run --no-overlay` runs with the phone page only; `--no-web` without the page.
 
@@ -95,8 +114,9 @@ system output ────┘  (monitor of the default sink)
   hands over to the next. Text-only providers get the transcript without the screenshot.
   Claude defaults to `claude-opus-5-5` at `effort = "low"` with server-side refusal fallbacks.
 - **Overlay.** An override-redirect XWayland window (GNOME has no layer-shell for native Wayland
-  windows to stay on top), type `NOTIFICATION`, empty XShape input region (click-through),
-  rendered with egui/wgpu. On NVIDIA the XWayland surface has no alpha, so the panel is opaque.
+  windows to stay on top), type `NOTIFICATION`, empty XShape input region (click-through; focus
+  mode restores it), rendered with egui/wgpu. Opacity is `_NET_WM_WINDOW_OPACITY`, applied by the
+  compositor, so it works on NVIDIA too, where the XWayland surface has no alpha channel.
 - **Screenshot.** xdg-desktop-portal Screenshot, non-interactive; the overlay hides itself for
   the shot. GNOME saves the file to `~/Pictures`; LMA reads it and deletes that one file.
 - **Phone page.** axum over HTTPS on the LAN address (`web.bind = "auto"` skips VPN, Docker

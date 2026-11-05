@@ -1,5 +1,6 @@
 //! xdg-desktop-portal: global shortcuts and screenshots, the Wayland-safe way to get both.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
@@ -53,35 +54,45 @@ pub async fn connect() -> anyhow::Result<zbus::Connection> {
     Ok(conn)
 }
 
-/// Binds the shortcuts and forwards activations as commands until the session ends.
+pub struct Shortcut {
+    pub id: &'static str,
+    pub description: &'static str,
+    pub trigger: String,
+    pub command: Command,
+}
+
+/// Binds the shortcuts, reports the triggers the desktop actually bound (the user may change
+/// them in GNOME's dialog) and forwards activations as commands until the session ends.
 ///
 /// # Errors
 /// When the portal has no GlobalShortcuts or the user declines the binding.
 pub async fn run_shortcuts(
     conn: zbus::Connection,
-    ask: &str,
-    toggle: &str,
+    shortcuts: Vec<Shortcut>,
+    bound_to: impl FnOnce(BTreeMap<String, String>),
     tx: mpsc::Sender<Command>,
 ) -> anyhow::Result<()> {
     let portal = GlobalShortcuts::with_connection(conn).await?;
     let session = portal.create_session(Default::default()).await?;
-    let shortcuts = [
-        NewShortcut::new("ask", "Ask the assistant about the meeting").preferred_trigger(ask),
-        NewShortcut::new("toggle", "Show or hide the LMA overlay").preferred_trigger(toggle),
-    ];
+    let wanted: Vec<NewShortcut> = shortcuts
+        .iter()
+        .map(|s| NewShortcut::new(s.id, s.description).preferred_trigger(s.trigger.as_str()))
+        .collect();
     let bound = portal
-        .bind_shortcuts(&session, &shortcuts, None, BindShortcutsOptions::default())
+        .bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default())
         .await?
         .response()?;
+    let mut labels = BTreeMap::new();
     for s in bound.shortcuts() {
         tracing::info!("shortcut {}: {}", s.id(), s.trigger_description());
+        labels.insert(s.id().to_owned(), crate::i18n::accel_label(s.trigger_description()));
     }
+    bound_to(labels);
     let mut activated = portal.receive_activated().await?;
     while let Some(event) = activated.next().await {
-        let cmd = match event.shortcut_id() {
-            "ask" => Command::Ask,
-            "toggle" => Command::Toggle,
-            _ => continue,
+        let Some(cmd) = shortcuts.iter().find(|s| s.id == event.shortcut_id()).map(|s| s.command)
+        else {
+            continue;
         };
         if tx.send(cmd).await.is_err() {
             break;

@@ -24,7 +24,8 @@ screenshot = true
 max_image_edge = 1568
 max_transcript_chars = 60000
 # system_prompt = "..."
-# task = "..."
+# task = "..."         # what "Hint" asks for
+# solve_task = "..."   # what "Solve" asks for: the task on the screenshot
 
 [[llm.providers]]
 name = "claude"
@@ -63,13 +64,16 @@ model = "llama3.2-vision"
 # whoever listens on that port while Ollama is down gets the transcript and the screenshot.
 
 [overlay]
+# Size and place at zoom 1. The panel's own Scale, Opacity, RU/EN and dragging (in focus mode)
+# are remembered in ~/.local/state/lma/overlay.toml; its Reset button goes back to these.
 enabled = true
-width = 0.6
-height = 240
+width = 0.5           # fraction of the monitor width
+height = 380
 bottom_margin = 80
-opacity = 0.78
-font_size = 17.0
+opacity = 0.97        # 0.2..1, applied by the compositor to the whole window
+font_size = 16.0
 subtitle_lines = 2
+language = "ru"       # "ru", "en" or "auto" (from the locale)
 hide_from_screencast = true   # honoured only by the patched Mutter (apps/mutter-patch)
 
 [web]
@@ -84,6 +88,11 @@ port = 47615
 tls = true
 
 [hotkeys]
-portal = true                 # GlobalShortcuts portal; GNOME asks once to confirm
-ask = "<Control><Alt>space"
-toggle = "<Control><Alt>h"
+# GlobalShortcuts portal; GNOME asks once to confirm, and again when this list changes.
+portal = true
+ask = "<Control><Alt>space"   # Hint
+solve = "<Control><Alt>s"     # Solve the task on the screen
+toggle = "<Control><Alt>h"    # Show/Hide
+focus = "<Control><Alt>f"     # make the panel clickable and draggable, or click-through again
+record = "<Control><Alt>r"    # pause/resume listening (the microphone is released)
+clear = "<Control><Alt>c"

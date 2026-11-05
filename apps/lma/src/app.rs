@@ -1,5 +1,6 @@
 //! Wires capture, transcription, the control surfaces and the LLM router together.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,11 +15,11 @@ use crate::audio::virtual_sink::{SystemPactl, VirtualSink};
 use crate::audio::{Block, Capture, Plan, SAMPLE_RATE};
 use crate::config::{AudioMode, Config};
 use crate::control::{self, Command};
-use crate::hub::Hub;
+use crate::hub::{AskKind, Hub};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
 use crate::overlay::{self, Overlay, Proxy, UiEvent};
 use crate::stt::{Placeholder, Transcriber};
-use crate::transcript::Transcript;
+use crate::transcript::{Transcript, looks_like_question};
 use crate::{portal, web};
 
 pub struct Options {
@@ -39,6 +40,7 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
         .build()?;
     let hub = Hub::new(opts.config.overlay.subtitle_lines.max(8));
     let (done_tx, done_rx) = oneshot::channel::<anyhow::Result<()>>();
+    let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
 
     let overlay_on = opts.overlay && opts.config.overlay.enabled;
     let overlay_cfg = opts.config.overlay.clone();
@@ -51,12 +53,13 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
                 notify.lock().expect("proxy lock").send_event(UiEvent::State(Box::new(s.clone())));
         });
         let core_proxy = proxy.clone();
+        let ui_cmds = cmd_tx.clone();
         rt.spawn(async move {
-            let result = core(opts, hub, Some(core_proxy.clone())).await;
+            let result = core(opts, hub, Some(core_proxy.clone()), (cmd_tx, cmd_rx)).await;
             let _ = core_proxy.send_event(UiEvent::Quit);
             let _ = done_tx.send(result);
         });
-        let mut ui = Overlay::new(overlay_cfg);
+        let mut ui = Overlay::new(overlay_cfg, ui_cmds);
         el.run_app(&mut ui).context("overlay event loop")?;
         let result =
             rt.block_on(async { tokio::time::timeout(Duration::from_secs(3), done_rx).await });
@@ -67,7 +70,7 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
         }
     } else {
         rt.spawn(async move {
-            let result = core(opts, hub, None).await;
+            let result = core(opts, hub, None, (cmd_tx, cmd_rx)).await;
             let _ = done_tx.send(result);
         });
         let result = rt.block_on(done_rx).unwrap_or(Ok(()));
@@ -85,9 +88,28 @@ struct Core {
     portal: Option<ashpd::zbus::Connection>,
     url: Option<String>,
     asking: Option<JoinHandle<()>>,
+    audio: Option<AudioGuard>,
+    feed: Feed,
 }
 
-async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> {
+/// What a (re)started capture feeds into.
+#[derive(Clone)]
+struct Feed {
+    hub: Hub,
+    transcript: Arc<Mutex<Transcript>>,
+    errors: mpsc::Sender<String>,
+    commands: mpsc::Sender<Command>,
+    /// Transcript timestamps count from here, across pauses.
+    started: Instant,
+    auto: Arc<AtomicBool>,
+}
+
+async fn core(
+    opts: Options,
+    hub: Hub,
+    ui: Option<Proxy>,
+    (cmd_tx, mut cmd_rx): (mpsc::Sender<Command>, mpsc::Receiver<Command>),
+) -> anyhow::Result<()> {
     let cfg = opts.config;
     let sock = control::socket_path()?;
     let listener = control::bind(&sock).await?;
@@ -128,7 +150,6 @@ async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> 
         None
     };
 
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(16);
     let portal = if cfg.hotkeys.portal || cfg.llm.screenshot {
         if cfg.hotkeys.portal
             && let Err(e) = portal::ensure_desktop_file()
@@ -148,10 +169,12 @@ async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> 
     if cfg.hotkeys.portal
         && let Some(conn) = portal.clone()
     {
-        let (ask, toggle) = (cfg.hotkeys.ask.clone(), cfg.hotkeys.toggle.clone());
+        let shortcuts = shortcuts(&cfg.hotkeys);
         let tx = cmd_tx.clone();
+        let labels = hub.clone();
         tokio::spawn(async move {
-            if let Err(e) = portal::run_shortcuts(conn, &ask, &toggle, tx).await {
+            let bound = move |map| labels.set_hotkeys(map);
+            if let Err(e) = portal::run_shortcuts(conn, shortcuts, bound, tx).await {
                 tracing::warn!(
                     "global shortcuts unavailable ({e:#}); bind a GNOME custom shortcut to `lma ask`"
                 );
@@ -161,12 +184,23 @@ async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> 
 
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
+    let feed = Feed {
+        hub: hub.clone(),
+        transcript: transcript.clone(),
+        errors: audio_err_tx,
+        commands: cmd_tx.clone(),
+        started: Instant::now(),
+        auto: Arc::new(AtomicBool::new(false)),
+    };
+    hub.set_auto(false, auto_available(&cfg));
     // Handlers first: a Ctrl+C while the virtual sink is loading must still run cleanup.
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
-    let _audio = start_audio(&cfg, hub.clone(), transcript.clone(), audio_err_tx)?;
+    let audio = Some(start_audio(&cfg, feed.clone())?);
+    hub.recording(true);
 
-    let mut core = Core { cfg, hub, ui, router, transcript, portal, url, asking: None };
+    let mut core =
+        Core { cfg, hub, ui, router, transcript, portal, url, asking: None, audio, feed };
     core.hub.status("listening");
 
     loop {
@@ -179,7 +213,11 @@ async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> 
             Some(cmd) = cmd_rx.recv() => { core.handle(cmd); }
             Some(err) = audio_err_rx.recv() => {
                 tracing::error!("{err}");
-                core.hub.error(&err);
+                // The capture is dead: stop pretending to record, so `record` can restart it.
+                if core.audio.take().is_some() {
+                    core.hub.recording(false);
+                }
+                core.report(&err);
             }
             _ = sigint.recv() => break,
             _ = sigterm.recv() => break,
@@ -188,6 +226,7 @@ async fn core(opts: Options, hub: Hub, ui: Option<Proxy>) -> anyhow::Result<()> 
     if let Some(h) = core.asking.take() {
         h.abort();
     }
+    drop(core.audio.take());
     let _ = std::fs::remove_file(&sock);
     tracing::info!("shutting down");
     Ok(())
@@ -200,12 +239,30 @@ struct AudioGuard {
     _sink: Option<VirtualSink<SystemPactl>>,
 }
 
-fn start_audio(
-    cfg: &Config,
-    hub: Hub,
-    transcript: Arc<Mutex<Transcript>>,
-    errors: mpsc::Sender<String>,
-) -> anyhow::Result<AudioGuard> {
+/// Shortcut ids double as the keys of `ViewState::hotkeys`.
+fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
+    let s = |id, description, trigger: &String, command| portal::Shortcut {
+        id,
+        description,
+        trigger: trigger.clone(),
+        command,
+    };
+    vec![
+        s("ask", "Hint: answer the question just asked", &h.ask, Command::Ask),
+        s("solve", "Solve the task on the screen", &h.solve, Command::Solve),
+        s("toggle", "Show or hide the overlay", &h.toggle, Command::Toggle),
+        s("focus", "Make the overlay clickable, or click-through again", &h.focus, Command::Focus),
+        s("record", "Pause or resume listening", &h.record, Command::Record),
+        s("clear", "Clear the answer", &h.clear, Command::Clear),
+    ]
+}
+
+/// Auto answers need real words; the placeholder recogniser produces none.
+fn auto_available(cfg: &Config) -> bool {
+    cfg.stt.engine != "placeholder"
+}
+
+fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
     let (sink, plan) = match cfg.audio.mode {
         AudioMode::Pipewire => (None, Plan::MicAndSystem),
         AudioMode::VirtualSink => {
@@ -217,11 +274,11 @@ fn start_audio(
     };
     let mixed = matches!(plan, Plan::MicAndSystem);
     let (tx, rx) = mpsc::channel::<Block>(256);
-    let capture = Capture::start(plan, tx, errors)?;
+    let capture = Capture::start(plan, tx, feed.errors.clone())?;
     let window = (SAMPLE_RATE * cfg.audio.chunk_ms / 1000) as usize;
     let max_lag = (SAMPLE_RATE * cfg.audio.max_lag_ms / 1000) as usize;
     let stt = Placeholder { sample_rate: SAMPLE_RATE, silence_dbfs: cfg.stt.silence_dbfs };
-    tokio::spawn(pipeline(rx, mixed, window, max_lag, Box::new(stt), hub, transcript));
+    tokio::spawn(pipeline(rx, mixed, window, max_lag, Box::new(stt), feed));
     Ok(AudioGuard { _capture: capture, _sink: sink })
 }
 
@@ -231,10 +288,10 @@ async fn pipeline(
     window: usize,
     max_lag: usize,
     stt: Box<dyn Transcriber>,
-    hub: Hub,
-    transcript: Arc<Mutex<Transcript>>,
+    feed: Feed,
 ) {
-    let started = Instant::now();
+    const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
+    let mut last_auto: Option<Instant> = None;
     let mut mixer = Mixer::new(max_lag);
     let mut chunker = Chunker::new(window);
     let stt = Arc::new(Mutex::new(stt));
@@ -254,9 +311,16 @@ async fn pipeline(
             .await;
             match text {
                 Ok(Ok(text)) if !text.trim().is_empty() => {
-                    let at = started.elapsed();
-                    if transcript.lock().expect("transcript lock").push(at, &text) {
-                        hub.subtitle(text.trim());
+                    let at = feed.started.elapsed();
+                    if feed.transcript.lock().expect("transcript lock").push(at, &text) {
+                        feed.hub.subtitle(text.trim());
+                    }
+                    if feed.auto.load(Ordering::Relaxed)
+                        && looks_like_question(&text)
+                        && last_auto.is_none_or(|t| t.elapsed() >= AUTO_COOLDOWN)
+                    {
+                        last_auto = Some(Instant::now());
+                        let _ = feed.commands.try_send(Command::Ask);
                     }
                 }
                 Ok(Ok(_)) => {}
@@ -271,22 +335,34 @@ impl Core {
     fn handle(&mut self, cmd: Command) -> String {
         match cmd {
             Command::Ask => {
-                self.ask();
+                self.ask(AskKind::Hint);
                 "ok asking".into()
             }
-            Command::Toggle => {
-                if let Some(ui) = &self.ui {
-                    let _ = ui.send_event(UiEvent::Toggle);
-                    "ok".into()
-                } else {
-                    "err overlay is off".into()
+            Command::Solve => {
+                self.ask(AskKind::Solve);
+                "ok solving".into()
+            }
+            Command::Toggle => self.to_overlay(UiEvent::Toggle),
+            Command::Focus => self.to_overlay(UiEvent::Focus),
+            Command::Record => self.toggle_recording(),
+            Command::Auto => {
+                if !auto_available(&self.cfg) {
+                    return "err auto needs speech recognition; stt.engine is a placeholder".into();
                 }
+                let on = !self.feed.auto.fetch_xor(true, Ordering::Relaxed);
+                self.hub.set_auto(on, true);
+                format!("ok auto {}", if on { "on" } else { "off" })
+            }
+            Command::Dismiss => {
+                self.hub.dismiss_question();
+                "ok".into()
             }
             Command::Clear => {
                 if let Some(h) = self.asking.take() {
                     h.abort();
                 }
                 self.hub.clear_answer();
+                self.hub.status(self.idle_status());
                 "ok".into()
             }
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
@@ -294,8 +370,9 @@ impl Core {
                 let s = self.hub.snapshot();
                 let n = self.transcript.lock().expect("transcript lock").len();
                 format!(
-                    "ok {}; {n} segments; answering: {}; providers: {}",
+                    "ok {}; recording: {}; {n} segments; answering: {}; providers: {}",
                     s.status,
+                    s.recording,
                     s.answering,
                     self.cfg
                         .ordered_providers()
@@ -307,11 +384,69 @@ impl Core {
         }
     }
 
+    fn idle_status(&self) -> &'static str {
+        if self.audio.is_some() { "listening" } else { "paused" }
+    }
+
+    /// A capture problem goes to the answer card unless an answer is streaming there.
+    fn report(&self, msg: &str) {
+        if self.hub.snapshot().answering {
+            self.hub.status(msg);
+        } else {
+            self.hub.error(msg);
+        }
+    }
+
+    fn to_overlay(&self, event: UiEvent) -> String {
+        match &self.ui {
+            Some(ui) => {
+                let _ = ui.send_event(event);
+                "ok".into()
+            }
+            None => "err overlay is off".into(),
+        }
+    }
+
+    /// Pausing really stops the capture (and removes the virtual sink), so the microphone is
+    /// released, not just ignored.
+    fn toggle_recording(&mut self) -> String {
+        let answering = self.hub.snapshot().answering;
+        if self.audio.take().is_some() {
+            self.hub.recording(false);
+            if !answering {
+                self.hub.status("paused");
+            }
+            return "ok paused".into();
+        }
+        match start_audio(&self.cfg, self.feed.clone()) {
+            Ok(guard) => {
+                self.audio = Some(guard);
+                self.hub.recording(true);
+                if !answering {
+                    self.hub.status("listening");
+                }
+                "ok recording".into()
+            }
+            Err(e) => {
+                let msg = format!("cannot resume capture: {e:#}");
+                self.report(&msg);
+                format!("err {msg}")
+            }
+        }
+    }
+
     /// Starts a new answer, cancelling one still streaming.
-    fn ask(&mut self) {
+    fn ask(&mut self, kind: AskKind) {
         if let Some(h) = self.asking.take() {
             h.abort();
         }
+        // The placeholder recogniser has no words, so there is no question to show.
+        let question = match kind {
+            AskKind::Hint if auto_available(&self.cfg) => {
+                self.transcript.lock().expect("transcript lock").last_question(3).map(str::to_owned)
+            }
+            _ => None,
+        };
         let hub = self.hub.clone();
         let router = self.router.clone();
         let transcript = self.transcript.clone();
@@ -319,7 +454,8 @@ impl Core {
         let portal = self.portal.clone();
         let llm = self.cfg.llm.clone();
         self.asking = Some(tokio::spawn(async move {
-            hub.answer_start(None);
+            let began = Instant::now();
+            hub.ask_begin(kind, question.as_deref());
             hub.status("asking");
             let text = transcript.lock().expect("transcript lock").render(llm.max_transcript_chars);
             let image = if llm.screenshot && router.wants_image() {
@@ -330,11 +466,16 @@ impl Core {
             } else {
                 None
             };
-            let prompt = build_prompt(&llm.system_prompt, &llm.task, &text, image);
+            let task = match kind {
+                AskKind::Hint => &llm.task,
+                AskKind::Solve => &llm.solve_task,
+            };
+            let prompt = build_prompt(&llm.system_prompt, task, &text, image);
             let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
             // Consumed in this same task: aborting a superseded ask must also drop its queued
             // deltas, or they would land in the next answer.
             let consume = async {
+                let mut first = true;
                 while let Some(ev) = rx.recv().await {
                     match ev {
                         LlmEvent::Started { provider, image_sent } => {
@@ -343,7 +484,14 @@ impl Core {
                                 tracing::info!("{provider}: answering without the screenshot");
                             }
                         }
-                        LlmEvent::Delta(t) => hub.answer_delta(&t),
+                        LlmEvent::Delta(t) => {
+                            if first {
+                                first = false;
+                                let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(0);
+                                hub.first_token(ms);
+                            }
+                            hub.answer_delta(&t);
+                        }
                         LlmEvent::Skipped { provider, reason } => {
                             hub.status(&format!("{provider} failed: {reason}"));
                         }
@@ -355,7 +503,7 @@ impl Core {
                 Ok(()) => hub.answer_end(),
                 Err(e) => hub.error(&e.to_string()),
             }
-            hub.status("listening");
+            hub.status(if hub.snapshot().recording { "listening" } else { "paused" });
         }));
     }
 }
@@ -367,7 +515,7 @@ struct ShowOnDrop<'a>(Option<&'a Proxy>);
 impl Drop for ShowOnDrop<'_> {
     fn drop(&mut self) {
         if let Some(ui) = self.0 {
-            let _ = ui.send_event(UiEvent::SetVisible(true));
+            let _ = ui.send_event(UiEvent::ShotShow);
         }
     }
 }
@@ -380,7 +528,7 @@ async fn grab_screen(
 ) -> Option<Vec<u8>> {
     let shown = ShowOnDrop(ui);
     if let Some(ui) = ui {
-        let _ = ui.send_event(UiEvent::SetVisible(false));
+        let _ = ui.send_event(UiEvent::ShotHide);
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
     let shot = tokio::time::timeout(Duration::from_secs(10), portal::screenshot(conn)).await;

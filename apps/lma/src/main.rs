@@ -6,7 +6,9 @@ mod audio;
 mod config;
 mod control;
 mod hub;
+mod i18n;
 mod llm;
+mod md;
 mod overlay;
 mod portal;
 mod stt;
@@ -25,15 +27,20 @@ lma — Linux Meeting Assistant
 
 USAGE:
     lma run [--config PATH] [--no-overlay] [--no-web]
-    lma ask | toggle | clear | url | status | quit
+    lma ask | solve | toggle | focus | record | auto | clear | url | status | quit
     lma init-config [--force]
     lma check-config [--config PATH]
     lma setup
 
 COMMANDS:
     run           start listening; Ctrl+C or `lma quit` stops it
-    ask           send the transcript (and a screenshot) to the LLM now
+    ask           hint: send the transcript (and a screenshot) to the LLM now
+    solve         solve the task on the screen (screenshot first, transcript as context)
     toggle        show or hide the overlay
+    focus         make the overlay clickable and draggable, or click-through again
+    record        pause or resume listening; paused, the microphone is released
+    auto          answer by itself when someone asks a question (needs real speech
+                  recognition)
     clear         clear the current answer
     url           print the phone page address
     status        one-line state of the running instance

@@ -68,6 +68,7 @@ pub struct LlmConfig {
     pub order: Vec<String>,
     pub system_prompt: String,
     pub task: String,
+    pub solve_task: String,
     pub max_transcript_chars: usize,
     pub screenshot: bool,
     pub max_image_edge: u32,
@@ -83,12 +84,18 @@ pub const DEFAULT_TASK: &str = "If someone just asked the participant a question
 answer they can say right now. Otherwise summarise the last few minutes and list open action \
 items with owners.";
 
+pub const DEFAULT_SOLVE_TASK: &str = "Solve the task shown on the screenshot: a coding problem, \
+a test question, an error message or whatever the participant is looking at. Give the answer \
+first, then a short explanation. For code, give the complete solution in one code block. Use \
+the transcript only as context.";
+
 impl Default for LlmConfig {
     fn default() -> Self {
         Self {
             order: Vec::new(),
             system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
             task: DEFAULT_TASK.into(),
+            solve_task: DEFAULT_SOLVE_TASK.into(),
             max_transcript_chars: 60_000,
             screenshot: true,
             max_image_edge: 1568,
@@ -110,19 +117,22 @@ pub struct OverlayConfig {
     pub subtitle_lines: usize,
     /// Sets `_LMA_HIDE_FROM_SCREENCAST` on the window; only a patched Mutter honours it.
     pub hide_from_screencast: bool,
+    /// `auto` (from the locale), `ru` or `en`; the overlay's RU/EN switch overrides it.
+    pub language: String,
 }
 
 impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            width: 0.6,
-            height: 240,
+            width: 0.5,
+            height: 380,
             bottom_margin: 80,
-            opacity: 0.78,
-            font_size: 17.0,
+            opacity: 0.97,
+            font_size: 16.0,
             subtitle_lines: 2,
             hide_from_screencast: true,
+            language: "ru".into(),
         }
     }
 }
@@ -149,12 +159,24 @@ impl Default for WebConfig {
 pub struct HotkeyConfig {
     pub portal: bool,
     pub ask: String,
+    pub solve: String,
     pub toggle: String,
+    pub focus: String,
+    pub record: String,
+    pub clear: String,
 }
 
 impl Default for HotkeyConfig {
     fn default() -> Self {
-        Self { portal: true, ask: "<Control><Alt>space".into(), toggle: "<Control><Alt>h".into() }
+        Self {
+            portal: true,
+            ask: "<Control><Alt>space".into(),
+            solve: "<Control><Alt>s".into(),
+            toggle: "<Control><Alt>h".into(),
+            focus: "<Control><Alt>f".into(),
+            record: "<Control><Alt>r".into(),
+            clear: "<Control><Alt>c".into(),
+        }
     }
 }
 
@@ -261,8 +283,12 @@ impl Config {
             "overlay.width is a fraction of the screen, 0.1..=1.0"
         );
         anyhow::ensure!(
-            (0.0..=1.0).contains(&self.overlay.opacity),
-            "overlay.opacity must be 0..=1"
+            (0.2..=1.0).contains(&self.overlay.opacity),
+            "overlay.opacity must be 0.2..=1"
+        );
+        anyhow::ensure!(
+            ["auto", "ru", "en"].contains(&self.overlay.language.as_str()),
+            "overlay.language must be \"auto\", \"ru\" or \"en\""
         );
         anyhow::ensure!(
             self.llm.max_transcript_chars >= 1000,
@@ -337,6 +363,8 @@ mod tests {
         assert!(parse("[audio]\nsink_name = \"x y\"\n").is_err());
         assert!(parse("[llm]\norder = [\"ghost\"]\n").is_err());
         assert!(parse("[overlay]\nwidth = 2.0\n").is_err());
+        assert!(parse("[overlay]\nlanguage = \"de\"\n").is_err());
+        assert!(parse("[overlay]\nopacity = 0.1\n").is_err());
         assert!(parse("[overlay]\nheight = 0\n").is_err());
         assert!(parse("[overlay]\nfont_size = nan\n").is_err());
         assert!(parse("[stt]\nsilence_dbfs = nan\n").is_err());

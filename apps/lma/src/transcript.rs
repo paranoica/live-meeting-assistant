@@ -29,6 +29,16 @@ impl Transcript {
         self.segments.len()
     }
 
+    /// The newest of the last `n` segments that reads as a question.
+    pub fn last_question(&self, n: usize) -> Option<&str> {
+        let start = self.segments.len().saturating_sub(n);
+        self.segments[start..]
+            .iter()
+            .rev()
+            .map(|s| s.text.as_str())
+            .find(|t| looks_like_question(t))
+    }
+
     /// Timestamped text for the model, newest last. When the whole meeting does not fit in
     /// `max_chars`, the oldest segments are left out and the text says so.
     pub fn render(&self, max_chars: usize) -> String {
@@ -54,6 +64,53 @@ impl Transcript {
         }
         out.push_str(&lines.join("\n"));
         out
+    }
+}
+
+/// Whether a transcribed line reads as a question to answer. Speech recognition usually adds
+/// the question mark; the opening words catch the lines where it did not.
+pub fn looks_like_question(text: &str) -> bool {
+    const OPENERS: &[&str] = &[
+        "что",
+        "как",
+        "почему",
+        "зачем",
+        "когда",
+        "где",
+        "куда",
+        "кто",
+        "какой",
+        "какая",
+        "какое",
+        "какие",
+        "каким",
+        "сколько",
+        "чем",
+        "расскажите",
+        "расскажи",
+        "объясните",
+        "объясни",
+        "можете",
+        "можешь",
+        "what",
+        "why",
+        "how",
+        "when",
+        "where",
+        "who",
+        "which",
+        "tell",
+        "explain",
+        "describe",
+        "could",
+        "can",
+    ];
+    let t = text.trim();
+    let first =
+        t.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).map(str::to_lowercase);
+    match first {
+        None => false,
+        Some(word) => t.ends_with('?') || OPENERS.contains(&word.as_str()),
     }
 }
 
@@ -102,5 +159,45 @@ mod tests {
         let line_len = "[00:00:00] ab".len() + 1;
         assert!(!tr.render(line_len).contains("omitted"));
         assert!(tr.render(line_len - 1).contains("omitted"));
+    }
+
+    #[test]
+    fn questions_are_recognised_in_both_languages() {
+        for q in [
+            "Чем процесс отличается от потока?",
+            "what is a mutex",
+            "Расскажите про свой опыт",
+            "Почему вы ушли",
+            "  How would you scale it  ",
+            "ok?",
+        ] {
+            assert!(looks_like_question(q), "{q}");
+        }
+        for not in [
+            "",
+            "[speech 2.0s, -21 dBFS]",
+            "I think so.",
+            "Хорошо, давайте дальше",
+            "whatever works",
+            "?",
+        ] {
+            assert!(!looks_like_question(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn last_question_takes_the_newest_question_among_the_last_few() {
+        let mut tr = Transcript::default();
+        assert_eq!(tr.last_question(3), None);
+        tr.push(t(1), "How old is the code?");
+        tr.push(t(2), "Why Rust?");
+        tr.push(t(3), "fine.");
+        assert_eq!(tr.last_question(3), Some("Why Rust?"));
+        assert_eq!(tr.last_question(1), None, "only the last segment is looked at");
+        tr.push(t(4), "ok.");
+        tr.push(t(5), "sure.");
+        assert_eq!(tr.last_question(3), None, "an old question is not shown");
+        tr.push(t(6), "[speech 2.0s, -21 dBFS]");
+        assert_eq!(tr.last_question(3), None);
     }
 }

@@ -253,14 +253,16 @@ fn to_event(u: &Update) -> Event {
 /// The current state first, then every update; a client that lagged gets the state again.
 fn updates(hub: Hub) -> impl Stream<Item = Result<Event, Infallible>> {
     let (state, rx) = hub.subscribe();
-    let first = to_event(&Update::Snapshot { state });
+    let first = to_event(&Update::Snapshot { state: Box::new(state) });
     futures_util::stream::unfold((Some(first), rx, hub), |(first, mut rx, hub)| async move {
         if let Some(ev) = first {
             return Some((Ok(ev), (None, rx, hub)));
         }
         let ev = match rx.recv().await {
             Ok(u) => to_event(&u),
-            Err(RecvError::Lagged(_)) => to_event(&Update::Snapshot { state: hub.snapshot() }),
+            Err(RecvError::Lagged(_)) => {
+                to_event(&Update::Snapshot { state: Box::new(hub.snapshot()) })
+            }
             Err(RecvError::Closed) => return None,
         };
         Some((Ok(ev), (None, rx, hub)))

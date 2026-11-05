@@ -6,59 +6,183 @@
 <meta name="referrer" content="no-referrer">
 <title>LMA</title>
 <style>
-  :root { color-scheme: dark; --bg:#0e1013; --fg:#eceff3; --dim:#8b93a1; --accent:#7cc4ff; --err:#ff8a80; }
+  :root { color-scheme: dark; --bg:#181a1e; --bar:#202328; --card:#1e2126; --key:#30343c; --keyfg:#b2b8c2;
+          --fg:#d6dae0; --bright:#f4f6f9; --dim:#8c939e; --teal:#6ecdd7; --tealbg:#14363c;
+          --orange:#f0a650; --orangebg:#3e2a12; --red:#eb5757; --err:#ff8a80; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.45 system-ui, sans-serif;
-         padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom)); }
-  header { display:flex; justify-content:space-between; align-items:center; gap:8px;
-           color:var(--dim); font-size:13px; margin-bottom:12px; }
-  #dot { width:9px; height:9px; border-radius:50%; background:#555; display:inline-block; margin-right:6px; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.45 system-ui, sans-serif;
+         padding:12px; padding-bottom:calc(12px + env(safe-area-inset-bottom)); }
+  .row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  header { justify-content:space-between; font-size:13px; color:var(--dim); margin-bottom:10px; }
+  #dot { width:8px; height:8px; border-radius:50%; background:#555; display:inline-block; }
   #dot.on { background:#4caf50; }
-  #subs { color:var(--dim); font-size:16px; min-height:2.9em; white-space:pre-wrap; overflow-wrap:anywhere;
-          border-left:3px solid #2a2f37; padding-left:10px; margin-bottom:16px; }
-  #answer { white-space:pre-wrap; overflow-wrap:anywhere; font-size:20px; }
-  #answer.busy::after { content:"▍"; color:var(--accent); animation:blink 1s steps(1) infinite; }
-  #err { color:var(--err); margin-top:12px; white-space:pre-wrap; }
+  #who { color:var(--teal); }
+  .chip { border-radius:6px; padding:5px 10px; font-size:14px; background:var(--bar); border:1px solid var(--key); }
+  #rec .d { width:9px; height:9px; border-radius:50%; background:var(--dim); display:inline-block; margin-right:6px; }
+  #rec.on .d { background:var(--red); }
+  #clock { font-family:ui-monospace, monospace; }
+  button { font:inherit; font-size:12px; color:var(--keyfg); background:var(--key); border:0; border-radius:4px; padding:3px 8px; }
+  #subs { color:var(--dim); font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; }
+  #q { display:none; background:var(--bar); border-radius:6px; padding:8px 10px; color:var(--bright); margin-bottom:8px;
+       overflow-wrap:anywhere; }
+  #card { display:none; background:var(--card); border-radius:6px; padding:8px 10px 10px 14px; border-left:3px solid var(--teal); }
+  #card.solve { border-left-color:var(--orange); }
+  #title { font-size:13px; color:var(--dim); margin-bottom:4px; }
+  #card.busy #title::after { content:" ●"; color:var(--teal); animation:blink 1s steps(1) infinite; }
+  #answer { overflow-wrap:anywhere; }
+  #answer h1, #answer h2, #answer h3 { font-size:18px; margin:6px 0 4px; color:var(--bright); }
+  #answer p { margin:4px 0; }
+  #answer ol, #answer ul { margin:4px 0; padding-left:22px; }
+  #answer pre { background:var(--bg); border-radius:4px; padding:8px; overflow-x:auto; font-size:14px; }
+  #answer code { font-family:ui-monospace, monospace; color:var(--teal); background:var(--key); border-radius:3px; padding:0 3px; }
+  #answer pre code { color:var(--fg); background:none; padding:0; }
+  #answer strong { color:var(--bright); }
+  #err { color:var(--err); white-space:pre-wrap; }
+  #empty { color:var(--dim); font-size:14px; }
   @keyframes blink { 50% { opacity:0; } }
 </style>
 </head>
 <body>
-<header><span><span id="dot"></span><span id="conn">connecting…</span></span><span id="who"></span></header>
+<header class="row">
+  <span class="row"><span id="dot"></span><span id="conn"></span></span>
+  <span id="who"></span>
+  <span class="row"><span id="rec" class="chip"><span class="d"></span><span id="clock">00:00</span> <span id="recl"></span></span>
+  <button id="lang"></button></span>
+</header>
 <div id="subs"></div>
-<div id="answer"></div>
-<div id="err"></div>
+<div id="q"></div>
+<div id="card"><div id="title"></div><div id="err"></div><div id="answer"></div></div>
+<div id="empty"></div>
 <script>
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const token = new URLSearchParams(location.search).get("t") || "";
-  let subs = [];
-  const keep = 6;
-  const render = (s) => {
-    subs = s.subtitles.slice(-keep);
-    $("subs").textContent = subs.join("\n");
-    $("answer").textContent = s.answer;
-    $("answer").classList.toggle("busy", s.answering);
-    $("who").textContent = s.provider ? s.provider : (s.status || "");
-    $("err").textContent = s.error || "";
+  const T = {
+    ru: { live:"на связи", reconnecting:"переподключение…", connecting:"подключение…", recording:"Запись", paused:"Пауза",
+          hint:"Подсказка", solve:"Решение", task:"Задача на экране", empty:"Подсказка или решение появятся здесь",
+          listening:"слушаю", asking:"думаю" },
+    en: { live:"live", reconnecting:"reconnecting…", connecting:"connecting…", recording:"Recording", paused:"Paused",
+          hint:"Hint", solve:"Solution", task:"Task on screen", empty:"A hint or a solution will show up here",
+          listening:"listening", asking:"thinking" },
   };
+  const $ = (id) => document.getElementById(id);
+  const stored = (() => { try { return localStorage.getItem("lma-lang"); } catch (e) { return null; } })();
+  let lang = stored || ((navigator.language || "").startsWith("ru") ? "ru" : "en");
+  let s = null, conn = "connecting", recBase = 0, recAt = 0;
+  const keep = 4;
+
+  const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+
+  // Inline Markdown into DOM nodes; text only ever goes in through textContent.
+  const common = "`[^`]+`|\\*\\*[^*\\s](?:[^*]*[^*\\s])?\\*\\*|__[^_\\s](?:[^_]*[^_\\s])?__|\\*[^*\\s](?:[^*]*[^*\\s])?\\*";
+  // Lookbehind keeps snake_case words plain; browsers without it (Safari before 16.4) would
+  // reject the whole script, so they get the pattern without single-underscore emphasis.
+  const re = (() => {
+    try { return new RegExp(`(${common}|(?<![\\p{L}\\p{N}])_[^_\\s](?:[^_]*[^_\\s])?_(?![\\p{L}\\p{N}]))`, "u"); }
+    catch (e) { return new RegExp(`(${common})`, "u"); }
+  })();
+  const inline = (parent, src) => {
+    let rest = src;
+    while (rest) {
+      const m = rest.match(re);
+      if (!m) { parent.append(rest); break; }
+      parent.append(rest.slice(0, m.index));
+      const tok = m[0];
+      if (tok[0] === "`") parent.append(el("code", tok.slice(1, -1)));
+      else if (tok.startsWith("**") || tok.startsWith("__")) { const b = el("strong"); inline(b, tok.slice(2, -2)); parent.append(b); }
+      else { const i = el("em"); inline(i, tok.slice(1, -1)); parent.append(i); }
+      rest = rest.slice(m.index + tok.length);
+    }
+  };
+
+  const markdown = (src) => {
+    const root = document.createDocumentFragment();
+    let para = [], list = null, code = null;
+    const flushPara = () => { if (para.length) { const p = el("p"); inline(p, para.join(" ")); root.append(p); para = []; } };
+    const endList = () => { list = null; };
+    for (const line of src.split("\n")) {
+      if (code) {
+        if (line.trimStart().startsWith("```")) { code = null; } else { code.textContent += (code.textContent ? "\n" : "") + line; }
+        continue;
+      }
+      const t = line.trim();
+      let m;
+      if (t.startsWith("```")) { flushPara(); endList(); const pre = el("pre"); code = el("code"); pre.append(code); root.append(pre); }
+      else if (!t) { flushPara(); endList(); }
+      else if (/^([-*_])(\s*\1){2,}$/.test(t)) { flushPara(); endList(); root.append(el("hr")); }
+      else if ((m = t.match(/^(#{1,6}) (.*)$/))) { flushPara(); endList(); const h = el("h" + Math.min(3, m[1].length)); inline(h, m[2]); root.append(h); }
+      else if ((m = t.match(/^(?:([-*+])|(\d{1,3})[.)]) (.*)$/))) {
+        flushPara();
+        const tag = m[1] ? "ul" : "ol";
+        if (!list || list.tagName.toLowerCase() !== tag) { list = el(tag); if (m[2]) list.start = Number(m[2]); root.append(list); }
+        const li = el("li"); inline(li, m[3]); list.append(li);
+      }
+      else { endList(); para.push(t); }
+    }
+    flushPara();
+    return root;
+  };
+
+  const clock = (ms) => {
+    const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+    const p = (n) => String(n).padStart(2, "0");
+    return h ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+  };
+
+  const tick = () => {
+    if (!s) return;
+    const ms = recBase + (s.recording ? Date.now() - recAt : 0);
+    $("clock").textContent = clock(ms);
+  };
+
+  const render = () => {
+    const t = T[lang];
+    document.documentElement.lang = lang;
+    $("lang").textContent = lang === "ru" ? "EN" : "RU";
+    $("conn").textContent = t[conn];
+    if (!s) return;
+    const lat = s.first_token_ms != null ? ` · ${(s.first_token_ms / 1000).toFixed(1)}s` : "";
+    $("who").textContent = s.provider ? s.provider + lat : (t[s.status] || s.status || "");
+    $("rec").classList.toggle("on", s.recording);
+    $("recl").textContent = s.recording ? t.recording : t.paused;
+    $("subs").textContent = s.subtitles.slice(-keep).join("\n");
+    const q = s.show_question ? (s.question || (s.kind === "solve" ? t.task : "")) : "";
+    $("q").textContent = q; $("q").style.display = q ? "block" : "none";
+    const has = s.kind || s.answer || s.error;
+    $("card").style.display = has ? "block" : "none";
+    $("empty").textContent = has ? "" : t.empty;
+    $("card").classList.toggle("solve", s.kind === "solve");
+    $("card").classList.toggle("busy", s.answering);
+    $("title").textContent = s.kind === "solve" ? t.solve : t.hint;
+    $("err").textContent = s.error || "";
+    $("answer").replaceChildren(markdown(s.answer));
+    tick();
+  };
+
+  $("lang").onclick = () => {
+    lang = lang === "ru" ? "en" : "ru";
+    try { localStorage.setItem("lma-lang", lang); } catch (e) {}
+    render();
+  };
+
+  const token = new URLSearchParams(location.search).get("t") || "";
   const es = new EventSource("/events?t=" + encodeURIComponent(token));
-  es.onopen = () => { $("dot").classList.add("on"); $("conn").textContent = "live"; };
-  es.onerror = () => { $("dot").classList.remove("on"); $("conn").textContent = "reconnecting…"; };
+  es.onopen = () => { $("dot").classList.add("on"); conn = "live"; render(); };
+  es.onerror = () => { $("dot").classList.remove("on"); conn = "reconnecting"; render(); };
   es.onmessage = (m) => {
     const u = JSON.parse(m.data);
     switch (u.type) {
-      case "snapshot": render(u.state); break;
-      case "subtitle":
-        subs.push(u.text); subs = subs.slice(-keep); $("subs").textContent = subs.join("\n"); break;
-      case "answer_start":
-        $("answer").textContent = ""; $("err").textContent = "";
-        $("answer").classList.add("busy"); $("who").textContent = u.provider || ""; break;
-      case "answer_delta": $("answer").textContent += u.text; window.scrollTo(0, document.body.scrollHeight); break;
-      case "answer_end": $("answer").classList.remove("busy"); break;
-      case "status": if (!$("answer").classList.contains("busy")) $("who").textContent = u.text; break;
-      case "error": $("err").textContent = u.text; $("answer").classList.remove("busy"); break;
+      case "snapshot": s = u.state; recBase = s.recorded_ms; recAt = Date.now(); break;
+      case "subtitle": if (s) s.subtitles = s.subtitles.concat([u.text]).slice(-keep); break;
+      case "answer_start": if (s) { s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; } break;
+      case "answer_delta": if (s) s.answer += u.text; break;
+      case "answer_end": if (s) s.answering = false; break;
+      case "status": if (s) s.status = u.text; break;
+      case "error": if (s) { s.error = u.text; s.answering = false; } break;
     }
+    render();
+    if (u.type === "answer_delta") window.scrollTo(0, document.body.scrollHeight);
   };
+  setInterval(tick, 1000);
+  render();
 })();
 </script>
 </body>

@@ -1,10 +1,20 @@
 //! Shared view state: one writer API, fanned out to the overlay and the web page.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::sync::broadcast;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind {
+    /// Help with the conversation: answer the question just asked, or sum up.
+    Hint,
+    /// Solve the task on the screen.
+    Solve,
+}
 
 /// What every view renders.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -15,13 +25,41 @@ pub struct ViewState {
     pub provider: Option<String>,
     pub status: String,
     pub error: Option<String>,
+    pub kind: Option<AskKind>,
+    /// What the current answer responds to, shown above it.
+    pub question: Option<String>,
+    /// The bar above the answer is shown until its × is pressed; a Solve shows it without text.
+    pub show_question: bool,
+    pub first_token_ms: Option<u64>,
+    pub recording: bool,
+    /// Recorded time as of when this state was published; views add their own clock while
+    /// `recording` is true.
+    pub recorded_ms: u64,
+    pub auto: bool,
+    pub auto_available: bool,
+    /// Shortcut id to the trigger the desktop actually bound.
+    pub hotkeys: BTreeMap<String, String>,
+    #[serde(skip)]
+    rec_base: Duration,
+    #[serde(skip)]
+    rec_since: Option<Instant>,
+}
+
+impl ViewState {
+    /// A copy with `recorded_ms` brought up to now.
+    fn stamped(&self) -> Self {
+        let mut s = self.clone();
+        let total = self.rec_base + self.rec_since.map_or(Duration::ZERO, |t| t.elapsed());
+        s.recorded_ms = u64::try_from(total.as_millis()).unwrap_or(u64::MAX);
+        s
+    }
 }
 
 /// Incremental updates for the web page; a client that connects late gets `Snapshot` first.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Update {
-    Snapshot { state: ViewState },
+    Snapshot { state: Box<ViewState> },
     Subtitle { text: String },
     AnswerStart { provider: Option<String> },
     AnswerDelta { text: String },
@@ -66,11 +104,11 @@ impl Hub {
 
     pub fn subscribe(&self) -> (ViewState, broadcast::Receiver<Update>) {
         let state = self.inner.state.lock().expect("hub state lock");
-        (state.clone(), self.inner.updates.subscribe())
+        (state.stamped(), self.inner.updates.subscribe())
     }
 
     pub fn snapshot(&self) -> ViewState {
-        self.inner.state.lock().expect("hub state lock").clone()
+        self.inner.state.lock().expect("hub state lock").stamped()
     }
 
     pub fn subtitle(&self, text: &str) {
@@ -105,13 +143,64 @@ impl Hub {
     }
 
     pub fn clear_answer(&self) {
-        let mut s = self.inner.state.lock().expect("hub state lock");
-        s.answer.clear();
-        s.error = None;
-        s.answering = false;
-        s.provider = None;
-        let _ = self.inner.updates.send(Update::Snapshot { state: s.clone() });
-        self.notify(&s);
+        self.apply_snapshot(|s| {
+            s.answer.clear();
+            s.error = None;
+            s.answering = false;
+            s.provider = None;
+            s.kind = None;
+            s.question = None;
+            s.show_question = false;
+            s.first_token_ms = None;
+        });
+    }
+
+    /// A new ask replaces the previous answer, its card and its question.
+    pub fn ask_begin(&self, kind: AskKind, question: Option<&str>) {
+        self.apply_snapshot(|s| {
+            s.answer.clear();
+            s.error = None;
+            s.answering = true;
+            s.provider = None;
+            s.kind = Some(kind);
+            s.question = question.map(str::to_owned);
+            s.show_question = question.is_some() || kind == AskKind::Solve;
+            s.first_token_ms = None;
+        });
+    }
+
+    pub fn first_token(&self, ms: u64) {
+        self.apply_snapshot(|s| s.first_token_ms = Some(ms));
+    }
+
+    pub fn dismiss_question(&self) {
+        self.apply_snapshot(|s| s.show_question = false);
+    }
+
+    /// Starts or stops the recording clock; repeating the current state changes nothing.
+    pub fn recording(&self, on: bool) {
+        self.apply_snapshot(|s| {
+            match (on, s.rec_since) {
+                (true, None) => s.rec_since = Some(Instant::now()),
+                (false, Some(t)) => {
+                    s.rec_base += t.elapsed();
+                    s.rec_since = None;
+                }
+                _ => {}
+            }
+            s.recording = on;
+        });
+    }
+
+    pub fn set_auto(&self, on: bool, available: bool) {
+        self.apply_snapshot(|s| {
+            s.auto = on;
+            s.auto_available = available;
+        });
+    }
+
+    pub fn set_hotkeys(&self, hotkeys: BTreeMap<String, String>) {
+        self.apply_snapshot(|s| s.hotkeys = hotkeys);
     }
 
     pub fn status(&self, text: &str) {
@@ -132,7 +221,16 @@ impl Hub {
         let mut s = self.inner.state.lock().expect("hub state lock");
         change(&mut s);
         let _ = self.inner.updates.send(update);
-        self.notify(&s);
+        self.notify(&s.stamped());
+    }
+
+    /// For changes too rare to deserve their own update type: the page gets the whole state.
+    fn apply_snapshot(&self, change: impl FnOnce(&mut ViewState)) {
+        let mut s = self.inner.state.lock().expect("hub state lock");
+        change(&mut s);
+        let state = s.stamped();
+        let _ = self.inner.updates.send(Update::Snapshot { state: Box::new(state.clone()) });
+        self.notify(&state);
     }
 
     fn notify(&self, state: &ViewState) {
@@ -209,6 +307,76 @@ mod tests {
         hub.answer_delta(&chunk);
         hub.answer_delta("y");
         assert_eq!(hub.snapshot().answer.len(), ANSWER_CAP);
+    }
+
+    #[test]
+    fn recording_clock_runs_only_while_recording() {
+        let hub = Hub::new(1);
+        assert!(!hub.snapshot().recording);
+        assert_eq!(hub.snapshot().recorded_ms, 0);
+        hub.recording(true);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let running = hub.snapshot();
+        assert!(running.recording);
+        assert!(running.recorded_ms >= 40, "{}", running.recorded_ms);
+        hub.recording(false);
+        let stopped = hub.snapshot().recorded_ms;
+        assert!(stopped >= 40);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert_eq!(hub.snapshot().recorded_ms, stopped);
+        hub.recording(false);
+        assert_eq!(hub.snapshot().recorded_ms, stopped, "a second stop changes nothing");
+        hub.recording(true);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(hub.snapshot().recorded_ms >= stopped + 20, "the clock adds up across runs");
+    }
+
+    #[test]
+    fn an_ask_sets_kind_and_question_and_clear_drops_them() {
+        let hub = Hub::new(1);
+        hub.answer_start(Some("x"));
+        hub.answer_delta("old");
+        hub.first_token(900);
+        hub.ask_begin(AskKind::Solve, Some("what is 2+2?"));
+        let s = hub.snapshot();
+        assert_eq!(s.kind, Some(AskKind::Solve));
+        assert_eq!(s.question.as_deref(), Some("what is 2+2?"));
+        assert_eq!(s.answer, "");
+        assert!(s.answering);
+        assert_eq!(s.first_token_ms, None);
+        assert_eq!(s.provider, None);
+        hub.first_token(1234);
+        assert_eq!(hub.snapshot().first_token_ms, Some(1234));
+        assert!(hub.snapshot().show_question);
+        hub.dismiss_question();
+        assert!(!hub.snapshot().show_question);
+        assert_eq!(hub.snapshot().kind, Some(AskKind::Solve), "the card keeps its kind");
+        hub.ask_begin(AskKind::Solve, None);
+        assert!(hub.snapshot().show_question, "a Solve without text still shows its bar");
+        hub.dismiss_question();
+        hub.clear_answer();
+        let s = hub.snapshot();
+        assert_eq!((s.kind, s.question, s.first_token_ms), (None, None, None));
+        assert!(!s.show_question);
+    }
+
+    #[test]
+    fn rare_changes_reach_late_and_live_subscribers_as_snapshots() {
+        let hub = Hub::new(1);
+        let (_, mut rx) = hub.subscribe();
+        hub.set_hotkeys([("ask".to_owned(), "Ctrl+Alt+Space".to_owned())].into());
+        hub.set_auto(true, false);
+        match rx.try_recv().unwrap() {
+            Update::Snapshot { state } => assert_eq!(state.hotkeys["ask"], "Ctrl+Alt+Space"),
+            other => panic!("{other:?}"),
+        }
+        match rx.try_recv().unwrap() {
+            Update::Snapshot { state } => assert!(state.auto && !state.auto_available),
+            other => panic!("{other:?}"),
+        }
+        let json = serde_json::to_value(hub.snapshot()).unwrap();
+        assert!(json.get("rec_since").is_none(), "clock internals stay private");
+        assert_eq!(json["kind"], serde_json::Value::Null);
     }
 
     #[test]

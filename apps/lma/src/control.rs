@@ -11,6 +11,11 @@ use tokio::sync::{mpsc, oneshot};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Ask,
+    Solve,
+    Focus,
+    Record,
+    Auto,
+    Dismiss,
     Toggle,
     Clear,
     Url,
@@ -22,6 +27,11 @@ impl Command {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s.trim() {
             "ask" | "trigger" => Self::Ask,
+            "solve" => Self::Solve,
+            "focus" => Self::Focus,
+            "record" => Self::Record,
+            "auto" => Self::Auto,
+            "dismiss" => Self::Dismiss,
             "toggle" => Self::Toggle,
             "clear" => Self::Clear,
             "url" => Self::Url,
@@ -34,6 +44,11 @@ impl Command {
     pub fn name(self) -> &'static str {
         match self {
             Self::Ask => "ask",
+            Self::Solve => "solve",
+            Self::Focus => "focus",
+            Self::Record => "record",
+            Self::Auto => "auto",
+            Self::Dismiss => "dismiss",
             Self::Toggle => "toggle",
             Self::Clear => "clear",
             Self::Url => "url",
@@ -171,8 +186,14 @@ mod tests {
         assert_eq!(Command::parse(""), None);
         assert_eq!(Command::parse("ASK"), None);
         assert_eq!(Command::parse("ask; rm -rf ~"), None);
+        assert_eq!(Command::parse("solve"), Some(Command::Solve));
         for c in [
             Command::Ask,
+            Command::Solve,
+            Command::Focus,
+            Command::Record,
+            Command::Auto,
+            Command::Dismiss,
             Command::Toggle,
             Command::Clear,
             Command::Url,
