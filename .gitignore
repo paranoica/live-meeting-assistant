@@ -1,2 +1,11 @@
 __pycache__/
 .ruff_cache/
+
+# LMA build output
+/apps/lma/target/
+/apps/mutter-patch/build/
+/apps/mutter-patch/src/
+/apps/mutter-patch/pkg/
+/apps/mutter-patch/*.pkg.tar.*
+
+# Working notes for the assistant

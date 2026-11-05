@@ -1,0 +1,138 @@
+# LMA — Linux Meeting Assistant
+
+Live subtitles of a meeting on Linux, from your microphone **and** from what the other people
+say (the system audio going to your headphones), plus an on-demand answer from an LLM: press a
+key and the transcript so far, with a screenshot of your screen, goes to Claude (or OpenAI,
+Gemini, DeepSeek, a local Ollama — whichever has a key), and the answer streams in word by word.
+
+The answer and the subtitles show up in two places:
+
+- an **overlay** at the bottom of the screen: always on top, never takes focus, clicks pass
+  through it;
+- a **page on your phone or tablet** on the same network, which can never appear in a screen
+  share because it is not on your screen.
+
+Written in Rust. Built for GNOME on Wayland (tested on GNOME 51, PipeWire 1.6); the parts are
+standard (PipeWire, xdg-desktop-portal, XWayland), so other desktops mostly work too.
+
+## What it can and cannot hide
+
+On GNOME, **the overlay is visible when you share your whole screen.** GNOME's screen cast
+copies the finished frame of the monitor (`meta-stream-source-monitor.c`, a framebuffer blit),
+so no window flag or extension can keep a window out of it. What works:
+
+| Situation | Stays private |
+|---|---|
+| Phone/tablet page (`lma url`) | always |
+| Sharing a single window, not the screen | yes |
+| Overlay on a monitor you do not share | yes |
+| KDE Plasma 6.6+ ("Hide from ScreenCast") or Hyprland 0.50+ (`noscreenshare` rule) | yes, with the compositor's own setting |
+| GNOME with the patched Mutter from [`apps/mutter-patch`](apps/mutter-patch) | yes, the overlay sets `_LMA_HIDE_FROM_SCREENCAST` |
+| GNOME, stock Mutter, whole screen shared | **no** |
+
+## Install
+
+Build dependencies (Arch): `rust`, `clang`, `pipewire` (headers included), `libx11`.
+
+```sh
+cd apps/lma
+cargo build --release
+install -Dm755 target/release/lma ~/.local/bin/lma
+```
+
+Then, once per user:
+
+```sh
+lma init-config          # writes ~/.config/lma/config.toml from the example
+lma setup                # desktop entry for the portals + screenshot permission for LMA
+export ANTHROPIC_API_KEY=...   # and/or OPENAI_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY
+lma check-config         # shows which providers have keys
+```
+
+## Use
+
+```sh
+lma run                  # start; prints the phone page URL
+lma ask                  # same as the hotkey: answer now
+lma toggle               # hide/show the overlay
+lma clear                # clear the answer
+lma url                  # print the phone page URL again
+lma status
+lma quit                 # or Ctrl+C
+```
+
+Hotkeys come from the GlobalShortcuts portal: on the first `lma run` GNOME shows an
+**Add Keyboard Shortcuts** dialog (defaults Ctrl+Alt+Space to ask, Ctrl+Alt+H to toggle);
+press **Add** (you can change the keys in that dialog); GNOME remembers the choice. If the
+portal is not available, bind a custom shortcut in GNOME Settings → Keyboard to the command
+`lma ask`.
+
+`lma run --no-overlay` runs with the phone page only; `--no-web` without the page.
+
+## How it works
+
+```
+mic ──────────────┐  PipeWire capture streams, 16 kHz mono f32
+system output ────┘  (monitor of the default sink)
+        │  mixed in-process (audio/mix.rs)
+        ▼
+  2 s windows ──► Transcriber::transcribe_chunk ──► transcript (memory only)
+                                                        │
+  hotkey / `lma ask` ──► screenshot (portal) + transcript ──► LLM router ──► overlay + phone page
+```
+
+- **Audio.** Default `mode = "pipewire"`: two capture streams, mixed inside LMA, nothing in the
+  system audio graph changes. `mode = "virtual-sink"`: a `module-null-sink` named `lma_mix` with
+  the mic and the default sink's monitor looped into it via `pactl`, visible in pavucontrol and
+  unloaded on exit (loopbacks first, so nothing ever plays the mic aloud). After a crash
+  (`kill -9`) the next start removes the leftovers.
+- **Speech to text.** `stt.rs` holds the `Transcriber` trait and a placeholder that reports
+  speech energy (`[speech 2.0s, -21 dBFS]`) so the whole pipeline runs today. A local Whisper
+  (whisper.cpp via `whisper-rs`) plugs in behind the same trait.
+- **LLM.** `llm/` speaks three wire dialects — Anthropic Messages, OpenAI Chat Completions (also
+  DeepSeek, OpenRouter, Ollama, LM Studio, vLLM) and Gemini — with streaming. Providers are
+  tried in `llm.order`; one without a key is skipped, one that fails before its first token
+  hands over to the next. Text-only providers get the transcript without the screenshot.
+  Claude defaults to `claude-opus-5-5` at `effort = "low"` with server-side refusal fallbacks.
+- **Overlay.** An override-redirect XWayland window (GNOME has no layer-shell for native Wayland
+  windows to stay on top), type `NOTIFICATION`, empty XShape input region (click-through),
+  rendered with egui/wgpu. On NVIDIA the XWayland surface has no alpha, so the panel is opaque.
+- **Screenshot.** xdg-desktop-portal Screenshot, non-interactive; the overlay hides itself for
+  the shot. GNOME saves the file to `~/Pictures`; LMA reads it and deletes that one file.
+- **Phone page.** axum over HTTPS on the LAN address (`web.bind = "auto"` skips VPN, Docker
+  and CGNAT interfaces), port 47615, a 256-bit token in the URL, read-only Server-Sent Events.
+  The self-signed certificate is made once and kept in `~/.local/share/lma/tls`; the phone asks
+  to accept it the first time — compare the SHA-256 that `lma run` prints.
+
+## Privacy and security
+
+- The transcript lives in memory only and is sent only when you ask, to the provider that
+  answers. Nothing is written to disk.
+- API keys are read from environment variables named in the config; the config file never
+  holds a key, and keys are never logged.
+- The phone page is HTTPS with a self-signed certificate plus the token. Check the
+  fingerprint once when the phone asks; with `web.tls = false` the page is plain HTTP and
+  readable by anyone sniffing the network.
+- The control socket is `$XDG_RUNTIME_DIR/lma/control.sock`, mode 0600, and checks the peer's uid.
+- Recording other people may need their consent where you live.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `apps/lma/` | the Rust application (`cargo test`, `cargo clippy`) |
+| `apps/lma/config.example.toml` | every setting with its default |
+| `apps/mutter-patch/` | optional GNOME Mutter 51.1 patch that keeps marked windows out of screen casts |
+
+## Development
+
+```sh
+cd apps/lma
+cargo test           # unit and local-server tests; no display or audio needed
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+```
+
+## Licence
+
+MIT, see `LICENSE`.
