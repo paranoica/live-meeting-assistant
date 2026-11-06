@@ -172,6 +172,8 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
         gpu: true,
         language: "auto".into(),
         vocabulary: stt::vocabulary(&["it".into(), "med".into()], ""),
+        engine: "whisper".into(),
+        threads: 4,
     };
     let mut it = args.iter();
     let mut dir = None;
@@ -183,6 +185,8 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
             "--lang" => o.language = value()?,
             "--cpu" => o.gpu = false,
             "--no-vocab" => o.vocabulary.clear(),
+            "--engine" => o.engine = value()?,
+            "--threads" => o.threads = value()?.parse()?,
             _ if a.starts_with("--") => anyhow::bail!("unknown flag {a}"),
             _ => dir = Some(PathBuf::from(a)),
         }

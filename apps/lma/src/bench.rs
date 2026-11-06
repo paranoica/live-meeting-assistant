@@ -80,6 +80,9 @@ pub struct Options {
     pub gpu: bool,
     pub language: String,
     pub vocabulary: String,
+    /// `whisper`, or `sherpa` for a transducer directory in `model`.
+    pub engine: String,
+    pub threads: i32,
 }
 
 /// Runs every `<name>.wav` in `dir` that has `<name>.txt` in `texts` and prints, per file,
@@ -95,10 +98,16 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
     use anyhow::Context;
     use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
 
+    use crate::stt::Hear;
     use crate::stt::whisper::Whisper;
 
     let load = Instant::now();
-    let mut stt = Whisper::new(&o.model, o.gpu, &o.language, o.vocabulary.clone())?;
+    let mut stt: Box<dyn Hear> = match o.engine.as_str() {
+        "whisper" => Box::new(Whisper::new(&o.model, o.gpu, &o.language, o.vocabulary.clone())?),
+        #[cfg(feature = "sherpa")]
+        "sherpa" => Box::new(crate::stt::sherpa::Sherpa::new(&o.model, o.threads)?),
+        other => anyhow::bail!("unknown engine {other}"),
+    };
     let mut vad_params = WhisperVadContextParams::new();
     vad_params.set_use_gpu(false);
     let vad_path = o.vad.to_str().context("VAD model path is not UTF-8")?;
@@ -109,7 +118,8 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
         load.elapsed().as_secs_f32(),
         o.gpu
     );
-    let tag = o.model.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+    let tag =
+        o.model.file_name().and_then(|s| s.to_str()).unwrap_or("model").trim_end_matches(".bin");
     let mut wavs: Vec<_> = std::fs::read_dir(&o.dir)?
         .filter_map(Result::ok)
         .map(|e| e.path())

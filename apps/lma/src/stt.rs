@@ -165,6 +165,86 @@ pub mod whisper {
     }
 }
 
+/// Anything that turns one utterance into text.
+#[cfg(any(feature = "whisper", feature = "sherpa"))]
+pub trait Hear: Send {
+    /// # Errors
+    /// Engine failures on this audio.
+    fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard>;
+}
+
+#[cfg(feature = "whisper")]
+impl Hear for whisper::Whisper {
+    fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
+        whisper::Whisper::hear(self, audio)
+    }
+}
+
+#[cfg(feature = "sherpa")]
+pub mod sherpa {
+    use std::path::Path;
+
+    use anyhow::Context;
+    use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
+
+    use super::{Hear, Heard};
+
+    /// A NeMo transducer (Parakeet, GigaAM) through sherpa-onnx, on the CPU.
+    pub struct Sherpa {
+        recognizer: OfflineRecognizer,
+        /// What the model can only be: GigaAM knows Russian alone.
+        lang: Option<&'static str>,
+    }
+
+    impl Sherpa {
+        /// `dir` holds `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx` and `tokens.txt`.
+        ///
+        /// # Errors
+        /// When a file is missing or the model does not load.
+        pub fn new(dir: &Path, threads: i32) -> anyhow::Result<Self> {
+            let find = |prefix: &str| -> anyhow::Result<String> {
+                let mut names: Vec<String> = std::fs::read_dir(dir)
+                    .with_context(|| dir.display().to_string())?
+                    .filter_map(Result::ok)
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| n.starts_with(prefix) && n.ends_with(".onnx"))
+                    .collect();
+                // Prefer the int8 file when both are there.
+                names.sort_by_key(|n| !n.contains("int8"));
+                let name = names
+                    .first()
+                    .with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))?;
+                Ok(dir.join(name).to_string_lossy().into_owned())
+            };
+            let mut config = OfflineRecognizerConfig::default();
+            config.model_config.transducer = OfflineTransducerModelConfig {
+                encoder: Some(find("encoder")?),
+                decoder: Some(find("decoder")?),
+                joiner: Some(find("joiner")?),
+            };
+            config.model_config.tokens =
+                Some(dir.join("tokens.txt").to_string_lossy().into_owned());
+            config.model_config.model_type = Some("nemo_transducer".into());
+            config.model_config.num_threads = threads;
+            let recognizer = OfflineRecognizer::create(&config)
+                .with_context(|| format!("sherpa-onnx could not load {}", dir.display()))?;
+            let name = dir.to_string_lossy().to_lowercase();
+            let lang = (name.contains("giga-am") || name.contains("russian")).then_some("ru");
+            Ok(Self { recognizer, lang })
+        }
+    }
+
+    impl Hear for Sherpa {
+        fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
+            let stream = self.recognizer.create_stream();
+            stream.accept_waveform(crate::audio::SAMPLE_RATE as i32, audio);
+            self.recognizer.decode(&stream);
+            let text = stream.get_result().map(|r| r.text).unwrap_or_default();
+            Ok(Heard { text: text.trim().to_owned(), lang: self.lang })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
