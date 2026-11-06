@@ -9,7 +9,7 @@ use egui::{Color32, RichText};
 use tokio::sync::mpsc;
 use winit::window::Window;
 
-use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config};
+use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
 use crate::i18n::Lang;
 use crate::settings::Settings;
 
@@ -487,6 +487,15 @@ impl SettingsWindow {
                 t("Whisper large-v3-turbo — видеокарта", "Whisper large-v3-turbo: GPU"),
             ));
         }
+        if cfg!(all(feature = "whisper", feature = "sherpa")) {
+            engines.push((
+                "hybrid",
+                t(
+                    "Гибрид — сразу черновик Parakeet, следом точный Whisper",
+                    "Hybrid: Parakeet's draft at once, then Whisper's accurate text",
+                ),
+            ));
+        }
         let mut engine = cfg.stt.engine.clone();
         let label = |e: &str| {
             engines.iter().find(|(k, _)| *k == e).map_or(e.to_owned(), |(_, l)| (*l).to_owned())
@@ -506,14 +515,76 @@ impl SettingsWindow {
         }
         if engine != "placeholder" {
             let mut probe = cfg.stt.clone();
-            probe.engine = engine;
-            let path = crate::stt::model_path(&probe);
-            if !path.exists() {
-                ui.colored_label(
-                    Color32::from_rgb(240, 179, 91),
-                    format!("{} {}", t("Нет модели:", "Model missing:"), path.display()),
-                );
+            probe.engine = engine.clone();
+            let (fin, draft) = crate::stt::passes(&probe);
+            for pass in std::iter::once(fin).chain(draft) {
+                let path = crate::stt::model_path(&pass);
+                if !path.exists() {
+                    ui.colored_label(
+                        Color32::from_rgb(240, 179, 91),
+                        format!("{} {}", t("Нет модели:", "Model missing:"), path.display()),
+                    );
+                }
             }
+        }
+        if engine == "hybrid" {
+            ui.add_space(8.0);
+            ui.label(t("С каким текстом отправлять подсказку", "Which text a Hint goes with"));
+            let mut wait = cfg.llm.wait_for;
+            for (w, label, note) in [
+                (
+                    WaitFor::Final,
+                    t("Ждать точную версию", "Wait for the accurate text"),
+                    t(
+                        "Один запрос, термины верные; ответ начнётся до секунды позже.",
+                        "One request with the right terms; the answer may start up to a second later.",
+                    ),
+                ),
+                (
+                    WaitFor::Draft,
+                    t("Только черновик", "Draft only"),
+                    t(
+                        "Сразу, но термины могут быть услышаны неверно.",
+                        "At once, but terms may be misheard.",
+                    ),
+                ),
+                (
+                    WaitFor::Speculate,
+                    t("Быстро, с уточнением", "Fast, then corrected"),
+                    t(
+                        "Сразу по черновику; если Whisper поправил термин до начала ответа — \
+                         запрос повторяется. Иногда два запроса вместо одного.",
+                        "At once from the draft, asked again if Whisper corrects a term before \
+                         the answer begins. Sometimes two requests instead of one.",
+                    ),
+                ),
+            ] {
+                ui.radio_value(&mut wait, w, label);
+                ui.label(RichText::new(note).weak());
+            }
+            if wait != cfg.llm.wait_for {
+                self.settings.wait_for = Some(wait);
+                self.touch();
+            }
+            ui.add_space(4.0);
+            let mut show = cfg.stt.show_drafts;
+            if ui
+                .checkbox(
+                    &mut show,
+                    t("Показывать черновик в субтитрах", "Show the draft in subtitles"),
+                )
+                .changed()
+            {
+                self.settings.show_drafts = Some(show);
+                self.touch();
+            }
+            ui.label(
+                RichText::new(t(
+                    "Черновик бледнее; через секунду его сменяет точный текст.",
+                    "The draft is fainter; the accurate text replaces it a second later.",
+                ))
+                .weak(),
+            );
         }
         ui.add_space(8.0);
         let mut sl = cfg.stt.language.clone();

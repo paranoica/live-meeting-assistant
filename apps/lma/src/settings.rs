@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config};
+use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +34,8 @@ pub struct Settings {
     pub speech_language: Option<String>,
     pub dictionaries: Option<Vec<String>>,
     pub words: Option<String>,
+    pub show_drafts: Option<bool>,
+    pub wait_for: Option<WaitFor>,
 }
 
 impl Settings {
@@ -109,6 +111,8 @@ impl Settings {
         set(&mut cfg.stt.language, self.speech_language.as_ref());
         set(&mut cfg.stt.dictionaries, self.dictionaries.as_ref());
         set(&mut cfg.stt.words, self.words.as_ref());
+        set(&mut cfg.stt.show_drafts, self.show_drafts.as_ref());
+        set(&mut cfg.llm.wait_for, self.wait_for.as_ref());
     }
 }
 
@@ -151,6 +155,8 @@ mod tests {
             .into(),
             engine: Some("parakeet".into()),
             source: Some(AudioSource::System),
+            show_drafts: Some(false),
+            wait_for: Some(WaitFor::Speculate),
             ..Settings::default()
         };
         s.apply(&mut cfg);
@@ -163,6 +169,7 @@ mod tests {
         assert_eq!(cfg.llm.providers[0].model, "opus", "untouched provider keeps its model");
         assert_eq!(cfg.stt.engine, "parakeet");
         assert_eq!(cfg.audio.source, AudioSource::System);
+        assert_eq!((cfg.stt.show_drafts, cfg.llm.wait_for), (false, WaitFor::Speculate));
         assert_eq!(cfg.llm.screenshot, base.llm.screenshot, "unset stays as configured");
         assert_eq!(cfg.stt.language, base.stt.language);
     }
@@ -179,6 +186,7 @@ mod tests {
             words: Some("Иванов, LMA".into()),
             dictionaries: Some(vec!["it".into(), "med".into()]),
             answer_language: Some(AnswerLanguage::Ru),
+            wait_for: Some(WaitFor::Draft),
             models: [("claude".to_owned(), "opus".to_owned())].into(),
             ..Settings::default()
         };

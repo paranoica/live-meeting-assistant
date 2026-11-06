@@ -12,18 +12,23 @@ sink_name = "lma_mix"
 loopback_latency_ms = 20
 
 [stt]
-# whisper: Whisper large-v3-turbo on the GPU (Vulkan), the default build. The most accurate
-#          on Russian with English terms; about 1.4 s per utterance on a GTX 1060 with a fixed
-#          language, 1.7 s with auto and ggml-small-q5_1.bin in the models directory (it
-#          picks the language), 2.6 s with auto and no small model.
-# parakeet: NVIDIA Parakeet v3, Russian and English, on the CPU, ~0.5 s per utterance but
-#          more mistakes; gigaam: Sber GigaAM v3, Russian only. Both need a build with
-#          --features sherpa.
+# hybrid:  every phrase goes to Parakeet (CPU, ~0.4 s) and Whisper (GPU, ~1.6 s). Subtitles
+#          show Parakeet's draft at once, fainter, and Whisper's text replaces it. Needs both
+#          models; when one is missing the other works alone. The default build.
+# whisper: Whisper large-v3-turbo on the GPU (Vulkan) alone. The most accurate on Russian with
+#          English terms; about 1.4 s per utterance on a GTX 1060 with a fixed language, 1.7 s
+#          with auto and ggml-small-q5_1.bin in the models directory (it picks the language),
+#          2.6 s with auto and no small model.
+# parakeet: NVIDIA Parakeet v3 alone, Russian and English, on the CPU, ~0.5 s per utterance
+#          but more mistakes; gigaam: Sber GigaAM v3, Russian only.
 # placeholder: no recognition, only "[speech 2.0s]" markers.
-engine = "whisper"
-# model = "/path/to/model"   # default: the usual name in ~/.local/share/lma/models
+engine = "hybrid"
+# model = "/path/to/model"         # Whisper's file (or Parakeet's/GigaAM's directory when alone)
+# draft_model = "/path/to/parakeet"  # Parakeet's directory in hybrid
+# default for both: the usual name in ~/.local/share/lma/models
+show_drafts = true    # hybrid: show the draft until Whisper's text replaces it
 gpu = true            # whisper only
-threads = 4           # parakeet and gigaam
+threads = 2           # parakeet and gigaam
 silence_dbfs = -45.0  # quieter than this is not speech
 language = "auto"     # auto (Russian or English per utterance) | ru | en
 dictionaries = ["it"] # term lists that help spell domain words: it, med
@@ -37,6 +42,12 @@ screenshot = true
 max_image_edge = 1568
 max_transcript_chars = 60000
 remember = true      # earlier questions and answers go into each ask until "New conversation"
+# In hybrid, which text of the words just said an ask goes with:
+#   final:     wait for Whisper; one request, right terms, up to a second later
+#   draft:     Parakeet's draft at once; terms may be misheard
+#   speculate: ask with the draft at once and ask again, once, if Whisper changes a term before
+#              the answer begins; faster, but sometimes two paid requests instead of one
+wait_for = "final"
 context_secs = 0      # only the last N seconds of the meeting go into an ask; 0 = all of it
 answer_language = "auto"   # auto (the meeting's language) | ru | en
 answer_format = "brief"    # brief | natural (to say out loud) | prompt (no format rule)

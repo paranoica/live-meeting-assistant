@@ -39,6 +39,7 @@ speech recognition `cmake`, `vulkan-headers`, `shaderc`.
 cd apps/lma
 cargo build --release
 install -Dm755 target/release/lma ~/.local/bin/lma
+install -Dm644 -t ~/.local/lib/lma target/release/libsherpa-onnx-c-api.so target/release/libonnxruntime.so
 ```
 
 Then, once per user:
@@ -52,15 +53,19 @@ lma check-config         # shows which providers have keys
 
 ### Speech recognition
 
-The default build recognises speech with Whisper large-v3-turbo on the GPU through Vulkan
-(build dependencies `cmake`, `vulkan-headers`, `shaderc`). It needs its model in
-`~/.local/share/lma/models`; without it LMA runs and says so on the panel.
+The default build runs two recognisers on every phrase (`stt.engine = "hybrid"`): Parakeet v3
+on the CPU gives a draft in ~0.4 s, shown fainter in the subtitles, and Whisper large-v3-turbo
+on the GPU through Vulkan replaces it with accurate text ~1.6 s after the phrase ends. A Hint
+goes with Whisper's text by default (`llm.wait_for`, see the example config). Build
+dependencies: `cmake`, `vulkan-headers`, `shaderc`. The models go in
+`~/.local/share/lma/models`; when one is missing the other works alone and the panel says so.
 
-| `stt.engine` | Build | Model | Runs on |
-|---|---|---|---|
-| `whisper` (default) | default | `ggml-large-v3-turbo-q5_0.bin`, optionally `ggml-small-q5_1.bin` | GPU (Vulkan); ~1.7 s per utterance on a GTX 1060 |
-| `parakeet` | `--features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
-| `gigaam` | `--features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
+| `stt.engine` | Model | Runs on |
+|---|---|---|
+| `hybrid` (default) | both below | Parakeet ~1.2 GB RAM and ~3% CPU on top of Whisper |
+| `whisper` | `ggml-large-v3-turbo-q5_0.bin`, optionally `ggml-small-q5_1.bin` | GPU (Vulkan); ~1.7 s per utterance on a GTX 1060 |
+| `parakeet` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
+| `gigaam` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
 
 With `stt.language = "auto"` the language of each utterance has to be detected first. Whisper
 small (`ggml-small-q5_1.bin`, 190 MB) does that in ~0.3 s when it is in the models directory;
@@ -68,13 +73,11 @@ without it the main model does, which costs a second pass of its encoder (~2.6 s
 in all). A fixed `ru` or `en` skips detection: ~1.4 s.
 
 On our recordings (Russian and English IT and medical text) Whisper made the fewest
-mistakes by far, and the only readable Russian-with-English-terms transcript. With
-`--features sherpa` both families are in one binary; sherpa-onnx then comes as shared
-libraries, which the binary looks for beside itself or in `../lib/lma`:
-
-```sh
-install -Dm644 -t ~/.local/lib/lma target/release/libsherpa-onnx-c-api.so target/release/libonnxruntime.so
-```
+mistakes by far, and the only readable Russian-with-English-terms transcript; Parakeet is
+close on plain speech and loses terms (`Redis` as «Рейдис», `Argo CD` as «Аргу Сиди»).
+sherpa-onnx comes as shared libraries, which the binary looks for beside itself or in
+`../lib/lma` (the second `install` above); `--no-default-features --features whisper` builds
+Whisper alone without them.
 
 ```sh
 cd ~/.local/share/lma/models   # mkdir -p first

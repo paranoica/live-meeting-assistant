@@ -517,6 +517,25 @@ mod tests {
     }
 
     #[test]
+    fn hybrid_is_the_default_when_both_engines_are_built_and_asks_wait_for_whisper() {
+        let cfg = Config::default();
+        if cfg!(all(feature = "whisper", feature = "sherpa")) {
+            assert_eq!(cfg.stt.engine, "hybrid");
+        }
+        assert_eq!(cfg.llm.wait_for, WaitFor::Final);
+        assert!(cfg.stt.show_drafts);
+        let cfg = parse(
+            "[stt]\nengine = \"hybrid\"\ndraft_model = \"/m/p\"\nshow_drafts = false\n\
+             [llm]\nwait_for = \"speculate\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.stt.draft_model, Some(PathBuf::from("/m/p")));
+        assert_eq!((cfg.stt.show_drafts, cfg.llm.wait_for), (false, WaitFor::Speculate));
+        assert!(parse("[llm]\nwait_for = \"later\"\n").is_err());
+        assert!(parse("[stt]\nengine = \"hybird\"\n").is_err());
+    }
+
+    #[test]
     fn missing_file_gives_defaults_with_claude() {
         let cfg = Config::load(Path::new("/nonexistent/lma/config.toml")).unwrap();
         assert_eq!(cfg.audio.mode, AudioMode::Pipewire);
