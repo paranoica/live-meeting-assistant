@@ -2,6 +2,7 @@
 
 pub mod chunker;
 pub mod mix;
+pub mod utter;
 pub mod virtual_sink;
 
 use std::thread::JoinHandle;
