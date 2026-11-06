@@ -76,6 +76,8 @@ pub struct Options {
     pub dir: std::path::PathBuf,
     pub texts: std::path::PathBuf,
     pub model: std::path::PathBuf,
+    /// The small model that tells Russian from English under `auto`.
+    pub detector: Option<std::path::PathBuf>,
     pub vad: std::path::PathBuf,
     pub gpu: bool,
     pub language: String,
@@ -103,7 +105,13 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
 
     let load = Instant::now();
     let mut stt: Box<dyn Hear> = match o.engine.as_str() {
-        "whisper" => Box::new(Whisper::new(&o.model, o.gpu, &o.language, o.vocabulary.clone())?),
+        "whisper" => Box::new(Whisper::new(
+            &o.model,
+            o.detector.as_deref().filter(|_| o.language == "auto"),
+            o.gpu,
+            &o.language,
+            o.vocabulary.clone(),
+        )?),
         #[cfg(feature = "sherpa")]
         "sherpa" => Box::new(crate::stt::sherpa::Sherpa::new(&o.model, o.threads)?),
         other => anyhow::bail!("unknown engine {other}"),
@@ -113,10 +121,14 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
     let vad_path = o.vad.to_str().context("VAD model path is not UTF-8")?;
     let mut vad = WhisperVadContext::new(vad_path, vad_params).context("load the VAD model")?;
     println!(
-        "model {} loaded in {:.1} s, gpu: {}",
+        "model {} loaded in {:.1} s, gpu: {}, language detector: {}",
         o.model.display(),
         load.elapsed().as_secs_f32(),
-        o.gpu
+        o.gpu,
+        o.detector
+            .as_deref()
+            .filter(|_| o.language == "auto")
+            .map_or("none".into(), |p| p.display().to_string()),
     );
     let tag =
         o.model.file_name().and_then(|s| s.to_str()).unwrap_or("model").trim_end_matches(".bin");

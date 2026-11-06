@@ -58,9 +58,14 @@ The default build recognises speech with Whisper large-v3-turbo on the GPU throu
 
 | `stt.engine` | Build | Model | Runs on |
 |---|---|---|---|
-| `whisper` (default) | default | `ggml-large-v3-turbo-q5_0.bin` | GPU (Vulkan); ~2.6 s per utterance on a GTX 1060 |
+| `whisper` (default) | default | `ggml-large-v3-turbo-q5_0.bin`, optionally `ggml-small-q5_1.bin` | GPU (Vulkan); ~1.7 s per utterance on a GTX 1060 |
 | `parakeet` | `--features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
 | `gigaam` | `--features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
+
+With `stt.language = "auto"` the language of each utterance has to be detected first. Whisper
+small (`ggml-small-q5_1.bin`, 190 MB) does that in ~0.3 s when it is in the models directory;
+without it the main model does, which costs a second pass of its encoder (~2.6 s per utterance
+in all). A fixed `ru` or `en` skips detection: ~1.4 s.
 
 On our recordings (Russian and English IT and medical text) Whisper made the fewest
 mistakes by far, and the only readable Russian-with-English-terms transcript. With
@@ -75,11 +80,12 @@ install -Dm644 -t ~/.local/lib/lma target/release/libsherpa-onnx-c-api.so target
 cd ~/.local/share/lma/models   # mkdir -p first
 curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj
 curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
 ```
 
 `lma bench-stt DIR` measures error rates and latency on recordings with known text (see
 `apps/lma/bench/texts/README.md`); `--dicts it,med`, `--prompt TEXT` and `--no-vocab` change
-Whisper's term hint.
+Whisper's term hint, `--detect PATH` and `--no-detect` the language detector.
 
 ## Use
 

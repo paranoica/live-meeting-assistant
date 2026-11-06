@@ -170,7 +170,8 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
     }
 }
 
-/// `lma bench-stt [--model PATH] [--cpu] [--lang auto|ru|en] [--no-vocab] [--texts DIR] DIR`
+/// `lma bench-stt [--model PATH] [--detect PATH | --no-detect] [--cpu] [--lang auto|ru|en]
+/// [--no-vocab] [--texts DIR] DIR`
 #[cfg(feature = "whisper")]
 fn bench_stt(args: &[String]) -> anyhow::Result<()> {
     let models = config::Config::data_dir().join("models");
@@ -178,6 +179,7 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
         dir: PathBuf::new(),
         texts: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/texts"),
         model: models.join("ggml-large-v3-turbo-q5_0.bin"),
+        detector: stt::detector_path(),
         vad: models.join("ggml-silero-v5.1.2.bin"),
         gpu: true,
         language: "auto".into(),
@@ -191,6 +193,8 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
         let mut value = || it.next().cloned().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
         match a.as_str() {
             "--model" => o.model = PathBuf::from(value()?),
+            "--detect" => o.detector = Some(PathBuf::from(value()?)),
+            "--no-detect" => o.detector = None,
             "--texts" => o.texts = PathBuf::from(value()?),
             "--lang" => o.language = value()?,
             "--cpu" => o.gpu = false,

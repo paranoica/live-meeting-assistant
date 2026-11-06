@@ -34,6 +34,14 @@ pub fn model_path(cfg: &SttConfig) -> PathBuf {
     crate::config::Config::data_dir().join("models").join(name)
 }
 
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+/// Whisper small, used only to tell Russian from English when `stt.language` is `auto`; picked
+/// up when it is in `~/.local/share/lma/models`.
+pub fn detector_path() -> Option<PathBuf> {
+    let p = crate::config::Config::data_dir().join("models").join("ggml-small-q5_1.bin");
+    p.exists().then_some(p)
+}
+
 /// Loads the configured engine; slow for real models, so call it off the async runtime.
 ///
 /// # Errors
@@ -52,7 +60,21 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
         "whisper" => {
             let path = need(&model_path(cfg))?;
             let prompt = vocabulary(&cfg.dictionaries, &cfg.words);
-            Box::new(whisper::Whisper::new(&path, cfg.gpu, &cfg.language, prompt)?)
+            let detector = if cfg.language == "auto" { detector_path() } else { None };
+            let load = |detector| {
+                whisper::Whisper::new(&path, detector, cfg.gpu, &cfg.language, prompt.clone())
+            };
+            // The detector only saves time: when it does not load (no room left on the GPU,
+            // a broken file), recognise without it.
+            let whisper = match detector.as_deref().map(|d| load(Some(d))) {
+                Some(Ok(w)) => w,
+                Some(Err(e)) => {
+                    tracing::warn!("language detector not loaded, going without it: {e:#}");
+                    load(None)?
+                }
+                None => load(None)?,
+            };
+            Box::new(whisper)
         }
         #[cfg(feature = "sherpa")]
         "parakeet" | "gigaam" => {
@@ -125,6 +147,14 @@ pub fn vocabulary(dictionaries: &[String], words: &str) -> String {
     parts.join(" ")
 }
 
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+/// Russian or English by their odds, Russian on a tie; `None` when the winner holds no more
+/// than `sure` of the two odds together.
+fn ru_or_en(ru: f32, en: f32, sure: f32) -> Option<&'static str> {
+    let (lang, top) = if en > ru { ("en", en) } else { ("ru", ru) };
+    (top > sure * (ru + en)).then_some(lang)
+}
+
 /// RMS level in dBFS; silence and empty input give negative infinity.
 pub fn dbfs(samples: &[f32]) -> f32 {
     if samples.is_empty() {
@@ -148,6 +178,10 @@ pub mod whisper {
     /// whisper.cpp through whisper-rs, on the GPU through Vulkan when there is one.
     pub struct Whisper {
         state: WhisperState,
+        /// A small model for `auto`. Detecting the language with the main model costs a whole
+        /// extra pass of its encoder (~1.2 s of the ~2.6 s on a GTX 1060); small does it in
+        /// ~0.3 s.
+        detector: Option<WhisperState>,
         /// `ru`, `en`, or `auto` for either.
         language: String,
         prompt: String,
@@ -159,18 +193,23 @@ pub mod whisper {
         /// When the model file cannot be loaded.
         pub fn new(
             model: &Path,
+            detector: Option<&Path>,
             gpu: bool,
             language: &str,
             prompt: String,
         ) -> anyhow::Result<Self> {
-            let mut params = WhisperContextParameters::default();
-            params.use_gpu(gpu).flash_attn(gpu);
-            let path = model.to_str().context("model path is not UTF-8")?;
-            let ctx = WhisperContext::new_with_params(path, params)
-                .with_context(|| format!("load {}", model.display()))?;
-            let state = ctx.create_state().context("whisper state")?;
+            let load = |model: &Path| -> anyhow::Result<WhisperState> {
+                let mut params = WhisperContextParameters::default();
+                params.use_gpu(gpu).flash_attn(gpu);
+                let path = model.to_str().context("model path is not UTF-8")?;
+                let ctx = WhisperContext::new_with_params(path, params)
+                    .with_context(|| format!("load {}", model.display()))?;
+                ctx.create_state().context("whisper state")
+            };
+            let state = load(model)?;
+            let detector = detector.map(load).transpose()?;
             let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
-            Ok(Self { state, language: language.to_owned(), prompt, threads })
+            Ok(Self { state, detector, language: language.to_owned(), prompt, threads })
         }
 
         fn run(&mut self, audio: &[f32], language: &str) -> anyhow::Result<Heard> {
@@ -201,14 +240,39 @@ pub mod whisper {
                 let lang = self.language.clone();
                 return self.run(audio, &lang);
             }
-            // Whisper picks among ~100 languages and sometimes hears Russian as Ukrainian or
-            // Bulgarian; anything but English is decoded again as Russian.
-            let heard = self.run(audio, "auto")?;
-            match heard.lang {
-                Some("ru" | "en") | None => Ok(heard),
-                Some(_) => self.run(audio, "ru"),
+            let threads = self.threads as usize;
+            let mut lang = None;
+            if let Some(d) = self.detector.as_mut() {
+                let (ru, en) = ru_en_odds(d, audio, threads)?;
+                lang = super::ru_or_en(ru, en, DETECTOR_SURE);
             }
+            if lang.is_none() {
+                let (ru, en) = ru_en_odds(&mut self.state, audio, threads)?;
+                lang = super::ru_or_en(ru, en, 0.0);
+            }
+            self.run(audio, lang.unwrap_or("ru"))
         }
+    }
+
+    /// Below this share of the Russian and English odds the small model is not trusted and the
+    /// main one decides; on our recordings it never fell under 0.9.
+    const DETECTOR_SURE: f32 = 0.8;
+
+    /// How likely the utterance is Russian and how likely English. Whisper picks among ~100
+    /// languages and sometimes hears Russian as Ukrainian or Bulgarian, so only these two count.
+    fn ru_en_odds(
+        state: &mut WhisperState,
+        audio: &[f32],
+        threads: usize,
+    ) -> anyhow::Result<(f32, f32)> {
+        state.pcm_to_mel(audio, threads).context("whisper mel")?;
+        let (_, probs) = state.lang_detect(0, threads).context("language detection")?;
+        let p = |lang| {
+            whisper_rs::get_lang_id(lang)
+                .and_then(|id| probs.get(usize::try_from(id).ok()?).copied())
+                .unwrap_or(0.0)
+        };
+        Ok((p("ru"), p("en")))
     }
 
     impl Hear for Whisper {
@@ -307,6 +371,23 @@ mod tests {
         );
         assert_eq!(vocabulary(&[], "  "), "");
         assert_eq!(vocabulary(&["klingon".into()], ""), "", "an unknown list adds nothing");
+    }
+
+    #[test]
+    fn language_goes_to_the_likelier_of_russian_and_english() {
+        assert_eq!(ru_or_en(0.9, 0.05, 0.8), Some("ru"));
+        assert_eq!(ru_or_en(0.01, 0.2, 0.8), Some("en"), "other languages took most odds");
+        assert_eq!(ru_or_en(0.5, 0.5, 0.0), Some("ru"), "a tie is Russian");
+    }
+
+    #[test]
+    fn an_unsure_or_silent_detector_decides_nothing() {
+        assert_eq!(ru_or_en(0.6, 0.3, 0.8), None, "0.67 of the two is not sure");
+        assert_eq!(ru_or_en(0.8, 0.2, 0.8), None, "exactly the threshold is not enough");
+        assert_eq!(ru_or_en(0.81, 0.19, 0.8), Some("ru"));
+        assert_eq!(ru_or_en(0.0, 0.0, 0.8), None);
+        assert_eq!(ru_or_en(0.0, 0.0, 0.0), None, "no odds at all is never a pick");
+        assert_eq!(ru_or_en(0.0, 1e-6, 0.0), Some("en"));
     }
 
     #[test]

@@ -13,7 +13,9 @@ loopback_latency_ms = 20
 
 [stt]
 # whisper: Whisper large-v3-turbo on the GPU (Vulkan), the default build. The most accurate
-#          on Russian with English terms; about 2.6 s per utterance on a GTX 1060.
+#          on Russian with English terms; about 1.4 s per utterance on a GTX 1060 with a fixed
+#          language, 1.7 s with auto and ggml-small-q5_1.bin in the models directory (it
+#          picks the language), 2.6 s with auto and no small model.
 # parakeet: NVIDIA Parakeet v3, Russian and English, on the CPU, ~0.5 s per utterance but
 #          more mistakes; gigaam: Sber GigaAM v3, Russian only. Both need a build with
 #          --features sherpa.
