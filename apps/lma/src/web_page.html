@@ -6,9 +6,9 @@
 <meta name="referrer" content="no-referrer">
 <title>LMA</title>
 <style>
-  :root { color-scheme: dark; --bg:#181a1e; --bar:#202328; --card:#1e2126; --key:#30343c; --keyfg:#b2b8c2;
-          --fg:#d6dae0; --bright:#f4f6f9; --dim:#8c939e; --teal:#6ecdd7; --tealbg:#14363c;
-          --orange:#f0a650; --orangebg:#3e2a12; --red:#eb5757; --err:#ff8a80; }
+  :root { color-scheme: dark; --bg:#1a1c20; --bar:#24262c; --card:#24262c; --key:#33363d; --keyfg:#b2b8c2;
+          --fg:#e4e7ec; --bright:#f5f7fa; --dim:#9097a1; --faint:#6b717a; --teal:#6ea8fe;
+          --orange:#f0b35b; --red:#ef5b52; --err:#ff8a80; --line:rgba(255,255,255,.07); }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.45 system-ui, sans-serif;
          padding:12px; padding-bottom:calc(12px + env(safe-area-inset-bottom)); }
@@ -17,26 +17,34 @@
   #dot { width:8px; height:8px; border-radius:50%; background:#555; display:inline-block; }
   #dot.on { background:#4caf50; }
   #who { color:var(--teal); }
-  .chip { border-radius:6px; padding:5px 10px; font-size:14px; background:var(--bar); border:1px solid var(--key); }
+  .chip { border-radius:8px; padding:5px 10px; font-size:14px; background:var(--bar); border:1px solid var(--line); }
   #rec .d { width:9px; height:9px; border-radius:50%; background:var(--dim); display:inline-block; margin-right:6px; }
   #rec.on .d { background:var(--red); }
   #clock { font-family:ui-monospace, monospace; }
   button { font:inherit; font-size:12px; color:var(--keyfg); background:var(--key); border:0; border-radius:4px; padding:3px 8px; }
   #subs { color:var(--dim); font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; }
-  #q { display:none; background:var(--bar); border-radius:6px; padding:8px 10px; color:var(--bright); margin-bottom:8px;
+  #q { display:none; background:var(--bar); border-radius:12px; padding:8px 14px; color:var(--bright); margin-bottom:8px;
        overflow-wrap:anywhere; }
-  #card { display:none; background:var(--card); border-radius:6px; padding:8px 10px 10px 14px; border-left:3px solid var(--teal); }
-  #card.solve { border-left-color:var(--orange); }
-  #title { font-size:13px; color:var(--dim); margin-bottom:4px; }
+  #card { display:none; background:var(--card); border-radius:12px; padding:10px 14px 12px; border:1px solid var(--line); }
+  #title { font-size:13px; font-weight:600; color:var(--teal); margin-bottom:4px; }
+  #card.solve #title { color:var(--orange); }
+  #turns { margin-bottom:8px; }
+  #turns details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 14px; margin-bottom:6px; }
+  #turns summary { list-style:none; cursor:pointer; font-size:14px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #turns summary::-webkit-details-marker { display:none; }
+  #turns details[open] summary { white-space:normal; margin-bottom:6px; }
+  #turns .t { font-family:ui-monospace, monospace; color:var(--faint); margin-right:8px; }
+  #turns .k { font-weight:600; color:var(--teal); margin-right:6px; }
+  #turns .k.solve { color:var(--orange); }
   #card.busy #title::after { content:" ●"; color:var(--teal); animation:blink 1s steps(1) infinite; }
   #answer { overflow-wrap:anywhere; }
-  #answer h1, #answer h2, #answer h3 { font-size:18px; margin:6px 0 4px; color:var(--bright); }
-  #answer p { margin:4px 0; }
-  #answer ol, #answer ul { margin:4px 0; padding-left:22px; }
-  #answer pre { background:var(--bg); border-radius:4px; padding:8px; overflow-x:auto; font-size:14px; }
-  #answer code { font-family:ui-monospace, monospace; color:var(--teal); background:var(--key); border-radius:3px; padding:0 3px; }
-  #answer pre code { color:var(--fg); background:none; padding:0; }
-  #answer strong { color:var(--bright); }
+  .md h1, .md h2, .md h3 { font-size:18px; margin:6px 0 4px; color:var(--bright); }
+  .md p { margin:4px 0; }
+  .md ol, .md ul { margin:4px 0; padding-left:22px; }
+  .md pre { background:var(--bg); border-radius:4px; padding:8px; overflow-x:auto; font-size:14px; }
+  .md code { font-family:ui-monospace, monospace; color:var(--teal); background:var(--key); border-radius:3px; padding:0 3px; }
+  .md pre code { color:var(--fg); background:none; padding:0; }
+  .md strong { color:var(--bright); }
   #err { color:var(--err); white-space:pre-wrap; }
   #empty { color:var(--dim); font-size:14px; }
   @keyframes blink { 50% { opacity:0; } }
@@ -50,17 +58,20 @@
   <button id="lang"></button></span>
 </header>
 <div id="subs"></div>
+<div id="turns"></div>
 <div id="q"></div>
-<div id="card"><div id="title"></div><div id="err"></div><div id="answer"></div></div>
+<div id="card"><div id="title"></div><div id="err"></div><div id="answer" class="md"></div></div>
 <div id="empty"></div>
 <script>
 (() => {
   const T = {
     ru: { live:"на связи", reconnecting:"переподключение…", connecting:"подключение…", recording:"Запись", paused:"Пауза",
           hint:"Подсказка", solve:"Решение", task:"Задача на экране", empty:"Подсказка или решение появятся здесь",
+          conv:"Подсказка по разговору", they:"Собеседник",
           listening:"слушаю", asking:"думаю" },
     en: { live:"live", reconnecting:"reconnecting…", connecting:"connecting…", recording:"Recording", paused:"Paused",
           hint:"Hint", solve:"Solution", task:"Task on screen", empty:"A hint or a solution will show up here",
+          conv:"Hint on the conversation", they:"They",
           listening:"listening", asking:"thinking" },
   };
   const $ = (id) => document.getElementById(id);
@@ -144,6 +155,7 @@
     $("rec").classList.toggle("on", s.recording);
     $("recl").textContent = s.recording ? t.recording : t.paused;
     $("subs").textContent = s.subtitles.slice(-keep).join("\n");
+    renderTurns(t);
     const q = s.show_question ? (s.question || (s.kind === "solve" ? t.task : "")) : "";
     $("q").textContent = q; $("q").style.display = q ? "block" : "none";
     const has = s.kind || s.answer || s.error;
@@ -155,6 +167,39 @@
     $("err").textContent = s.error || "";
     $("answer").replaceChildren(markdown(s.answer));
     tick();
+  };
+
+  // Earlier answers fold to one line; the ones a reader opened stay open across updates.
+  const open = new Set();
+  let shownTurns = null;
+  const renderTurns = (t) => {
+    const turns = s.turns || [];
+    const key = lang + JSON.stringify(turns);
+    if (key === shownTurns) return;
+    shownTurns = key;
+    if (turns.length === 0) open.clear();
+    const box = $("turns");
+    box.replaceChildren();
+    turns.forEach((turn, i) => {
+      const d = el("details");
+      d.open = open.has(i);
+      d.ontoggle = () => { if (d.open) open.add(i); else open.delete(i); };
+      const sum = el("summary");
+      sum.append(el("span", clock(turn.at_ms)));
+      sum.lastChild.className = "t";
+      const k = el("span", turn.kind === "solve" ? t.solve : t.hint);
+      k.className = turn.kind === "solve" ? "k solve" : "k";
+      sum.append(k);
+      const asked = turn.question ? `${t.they}: ${turn.question}` : (turn.kind === "solve" ? t.task : t.conv);
+      sum.append(asked);
+      d.append(sum);
+      if (turn.error) { const e = el("div", turn.error); e.style.color = "var(--err)"; d.append(e); }
+      const body = el("div");
+      body.className = "md";
+      body.append(markdown(turn.answer));
+      d.append(body);
+      box.append(d);
+    });
   };
 
   $("lang").onclick = () => {
