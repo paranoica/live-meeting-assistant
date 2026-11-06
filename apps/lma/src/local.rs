@@ -271,6 +271,32 @@ pub async fn warm(root: &str, model: &str, keep: Duration) -> anyhow::Result<()>
     Ok(())
 }
 
+/// The window Ollama gives a model unless its server is told otherwise.
+pub const DEFAULT_WINDOW: usize = 4096;
+
+/// The window in tokens `model` was loaded with, while it is loaded.
+pub async fn window(root: &str, model: &str) -> Option<usize> {
+    #[derive(serde::Deserialize)]
+    struct Ps {
+        models: Vec<Loaded>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Loaded {
+        name: String,
+        context_length: Option<usize>,
+    }
+    let ps: Ps = reqwest::Client::new()
+        .get(format!("{root}/api/ps"))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    ps.models.into_iter().find(|m| m.name == model)?.context_length.filter(|&n| n > 0)
+}
+
 /// Takes `model` out of memory now.
 ///
 /// # Errors
@@ -362,11 +388,28 @@ mod tests {
                 }),
             )
             .route("/api/tags", get(|| async { r#"{"models":[{"name":"gemma3:4b"}]}"# }))
-            .route("/api/show", post(|| async { r#"{"capabilities":["completion","vision"]}"# }));
+            .route("/api/show", post(|| async { r#"{"capabilities":["completion","vision"]}"# }))
+            .route(
+                "/api/ps",
+                get(|| async {
+                    r#"{"models":[{"name":"qwen2.5:3b","context_length":8192},
+                       {"name":"gemma3:4b","context_length":0},{"name":"old:1b"}]}"#
+                }),
+            );
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn the_window_is_the_loaded_models_own() {
+        let root = fake_ollama().await;
+        assert_eq!(window(&root, "qwen2.5:3b").await, Some(8192));
+        assert_eq!(window(&root, "qwen2.5:1.5b").await, None, "not loaded");
+        assert_eq!(window(&root, "gemma3:4b").await, None, "zero is no answer");
+        assert_eq!(window(&root, "old:1b").await, None, "an Ollama without the field");
+        assert_eq!(window("http://127.0.0.1:9", "qwen2.5:3b").await, None, "no server");
     }
 
     #[tokio::test]

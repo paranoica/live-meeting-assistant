@@ -1,0 +1,365 @@
+//! Documents the participant gives the assistant to go by: their CV, and what they know of the
+//! client and its product. Imported once as plain text into `~/.local/share/lma/context`, so
+//! the original file can move or go and a PDF is not read again on every ask.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Doc {
+    Cv,
+    Client,
+}
+
+impl Doc {
+    pub const ALL: [Doc; 2] = [Doc::Cv, Doc::Client];
+
+    fn stem(self) -> &'static str {
+        match self {
+            Doc::Cv => "cv",
+            Doc::Client => "client",
+        }
+    }
+}
+
+/// The imported text of each document; empty when there is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Docs {
+    pub cv: String,
+    pub client: String,
+}
+
+pub fn dir() -> PathBuf {
+    crate::config::Config::data_dir().join("context")
+}
+
+/// Reads what was imported into `dir`; a missing or unreadable file is no document.
+pub fn load(dir: &Path) -> Docs {
+    let read = |d: Doc| std::fs::read_to_string(dir.join(format!("{}.txt", d.stem())));
+    Docs { cv: read(Doc::Cv).unwrap_or_default(), client: read(Doc::Client).unwrap_or_default() }
+}
+
+/// The name of the file a document was imported from, and its length in characters.
+pub fn status(dir: &Path, doc: Doc) -> Option<(String, usize)> {
+    let text = std::fs::read_to_string(dir.join(format!("{}.txt", doc.stem()))).ok()?;
+    let name = std::fs::read_to_string(dir.join(format!("{}.from", doc.stem())))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    Some((name, text.chars().count()))
+}
+
+/// Takes the text out of `src` (PDF, Markdown or plain text) and keeps it as `doc`; returns
+/// how many characters it has.
+///
+/// # Errors
+/// When the file cannot be read, holds no text (a scanned PDF), or is of another kind.
+pub fn import(dir: &Path, doc: Doc, src: &Path) -> anyhow::Result<usize> {
+    let text = tidy(&extract(src)?);
+    anyhow::ensure!(
+        !text.is_empty(),
+        "no text in {}; a scanned PDF has only pictures of it",
+        src.display()
+    );
+    std::fs::create_dir_all(dir)?;
+    let stem = doc.stem();
+    let tmp = dir.join(format!("{stem}.txt.tmp"));
+    std::fs::write(&tmp, &text)?;
+    std::fs::rename(&tmp, dir.join(format!("{stem}.txt")))?;
+    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    std::fs::write(dir.join(format!("{stem}.from")), name)?;
+    Ok(text.chars().count())
+}
+
+/// Forgets `doc`.
+///
+/// # Errors
+/// When the file is there but cannot be removed.
+pub fn remove(dir: &Path, doc: Doc) -> anyhow::Result<()> {
+    for ext in ["txt", "from"] {
+        match std::fs::remove_file(dir.join(format!("{}.{ext}", doc.stem()))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn extract(src: &Path) -> anyhow::Result<String> {
+    let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => {
+            let out = Command::new("pdftotext")
+                .args(["-enc", "UTF-8", "-nopgbrk"])
+                .arg(src)
+                .arg("-")
+                .output()
+                .map_err(|e| anyhow::anyhow!("pdftotext ({e}); it comes with poppler"))?;
+            anyhow::ensure!(
+                out.status.success(),
+                "pdftotext could not read {}: {}",
+                src.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+        "md" | "markdown" | "txt" | "text" | "" => {
+            let bytes = std::fs::read(src)?;
+            String::from_utf8(bytes)
+                .map_err(|_| anyhow::anyhow!("{} is not UTF-8 text", src.display()))
+        }
+        other => anyhow::bail!(".{other} is not supported; save it as PDF or Markdown"),
+    }
+}
+
+/// Trailing spaces off, runs of blank lines down to one, page breaks out.
+fn tidy(text: &str) -> String {
+    let mut out = String::new();
+    let mut blank = 0;
+    for line in text.replace('\u{c}', "\n").lines() {
+        let line = line.trim_end();
+        if line.trim().is_empty() {
+            blank += 1;
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if blank > 0 { "\n\n" } else { "\n" });
+        }
+        blank = 0;
+        out.push_str(line);
+    }
+    out
+}
+
+/// The beginning of `text` up to `max` characters, cut at a line end when one is near.
+pub fn head(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    if text.chars().count() <= max {
+        return text.into();
+    }
+    let cut = text.char_indices().nth(max).map_or(text.len(), |(i, _)| i);
+    let kept = &text[..cut];
+    let end = match kept.rfind('\n') {
+        Some(i) if i > cut / 2 => i,
+        _ => cut,
+    };
+    format!("{}\n[…the rest is cut for length]", kept[..end].trim_end()).into()
+}
+
+/// The local path of a `file://` URI the file chooser gives back.
+pub fn from_uri(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
+/// Asks the desktop's file chooser for a document; `None` when the person cancels.
+///
+/// # Errors
+/// When there is no portal to ask.
+pub async fn choose(title: &str) -> anyhow::Result<Option<PathBuf>> {
+    use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
+    let picked = SelectedFiles::open_file()
+        .title(title)
+        .modal(false)
+        .filter(FileFilter::new("PDF, Markdown, text").glob("*.pdf").glob("*.md").glob("*.txt"))
+        .send()
+        .await?
+        .response();
+    match picked {
+        Ok(files) => Ok(files.uris().first().and_then(|u| from_uri(u.as_str()))),
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// What the last import or removal came to: characters kept, or why not.
+pub type Outcome = (Doc, Result<Option<usize>, String>);
+
+/// Picks and imports documents for the settings window on a thread of its own.
+#[derive(Clone, Default)]
+pub struct Importer {
+    pub last: std::sync::Arc<std::sync::Mutex<Option<Outcome>>>,
+    pub busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Importer {
+    /// Imports `path`, or with `None` asks the file chooser for one first. `done` runs after,
+    /// to redraw the window.
+    pub fn import(
+        &self,
+        doc: Doc,
+        path: Option<PathBuf>,
+        title: String,
+        done: impl FnOnce() + Send + 'static,
+    ) {
+        use std::sync::atomic::Ordering;
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (last, busy) = (self.last.clone(), self.busy.clone());
+        let spawned = std::thread::Builder::new().name("lma-docs".into()).spawn(move || {
+            let path = match path {
+                Some(p) => Ok(Some(p)),
+                None => tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|rt| rt.block_on(choose(&title))),
+            };
+            let outcome = match path {
+                Ok(Some(p)) => import(&dir(), doc, &p).map(Some).map_err(|e| format!("{e:#}")),
+                Ok(None) => Ok(None),
+                Err(e) => Err(format!("file chooser: {e:#}")),
+            };
+            *last.lock().expect("import outcome lock") = Some((doc, outcome));
+            busy.store(false, Ordering::SeqCst);
+            done();
+        });
+        if spawned.is_err() {
+            self.busy.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lma-context-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn text_is_kept_tidy_with_one_blank_line_at_most() {
+        assert_eq!(tidy("  a  \n\n\n\nb\u{c}c\n\n"), "  a\n\nb\nc");
+        assert_eq!(tidy("\n\n  \n"), "");
+        assert_eq!(tidy("one"), "one");
+    }
+
+    #[test]
+    fn a_markdown_cv_is_imported_shown_and_forgotten() {
+        let d = scratch("md");
+        let src = d.join("Мой CV.md");
+        std::fs::write(&src, "# Иван\n\n\n\nGo, 6 лет  \n").unwrap();
+        let store = d.join("store");
+        assert_eq!(import(&store, Doc::Cv, &src).unwrap(), "# Иван\n\nGo, 6 лет".chars().count());
+        assert_eq!(load(&store).cv, "# Иван\n\nGo, 6 лет");
+        assert_eq!(load(&store).client, "", "the other document is untouched");
+        assert_eq!(status(&store, Doc::Cv), Some(("Мой CV.md".into(), 17)));
+        assert_eq!(status(&store, Doc::Client), None);
+        std::fs::remove_file(&src).unwrap();
+        assert_eq!(load(&store).cv, "# Иван\n\nGo, 6 лет", "kept after the original goes");
+        remove(&store, Doc::Cv).unwrap();
+        assert_eq!(load(&store), Docs::default());
+        remove(&store, Doc::Cv).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pdf_gives_its_text() {
+        let d = scratch("pdf");
+        let src = d.join("cv.pdf");
+        std::fs::write(&src, tiny_pdf("Backend developer, Go")).unwrap();
+        import(&d, Doc::Client, &src).unwrap();
+        assert_eq!(load(&d).client, "Backend developer, Go");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_holds_no_text_is_refused_and_the_old_document_stays() {
+        let d = scratch("bad");
+        let good = d.join("cv.txt");
+        std::fs::write(&good, "Go").unwrap();
+        import(&d.join("s"), Doc::Cv, &good).unwrap();
+        let blank = d.join("blank.md");
+        std::fs::write(&blank, "\n \n").unwrap();
+        let binary = d.join("photo.txt");
+        std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
+        let word = d.join("cv.docx");
+        std::fs::write(&word, "PK").unwrap();
+        let broken = d.join("broken.pdf");
+        std::fs::write(&broken, "not a pdf").unwrap();
+        for (src, says) in [
+            (&blank, "no text"),
+            (&binary, "not UTF-8"),
+            (&word, ".docx is not supported"),
+            (&broken, "pdftotext"),
+            (&d.join("gone.md"), "No such file"),
+        ] {
+            let e = format!("{:#}", import(&d.join("s"), Doc::Cv, src).unwrap_err());
+            assert!(e.contains(says), "{src:?}: {e}");
+        }
+        assert_eq!(load(&d.join("s")).cv, "Go");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_long_document_is_cut_at_a_line_end_with_a_mark() {
+        assert_eq!(head("short", 5), "short");
+        let text = "первая строка\nвторая строка\nтретья";
+        assert_eq!(head(text, 20), "первая строка\n[…the rest is cut for length]");
+        assert_eq!(head("абвгдежзик", 4), "абвг\n[…the rest is cut for length]", "no line end");
+        assert_eq!(head("", 0), "");
+    }
+
+    #[test]
+    fn a_file_uri_becomes_its_path() {
+        assert_eq!(
+            from_uri("file:///home/me/%D0%9C%D0%BE%D0%B9%20CV.pdf"),
+            Some(PathBuf::from("/home/me/Мой CV.pdf"))
+        );
+        assert_eq!(from_uri("file:///a/b.md"), Some(PathBuf::from("/a/b.md")));
+        assert_eq!(from_uri("file:///a%2"), None, "a cut escape");
+        assert_eq!(from_uri("file:///a%zz"), None);
+        assert_eq!(from_uri("https://x/y.pdf"), None);
+    }
+
+    /// A one-page PDF with `text` in Helvetica.
+    fn tiny_pdf(text: &str) -> Vec<u8> {
+        let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        for off in offsets {
+            pdf.extend(format!("{off:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .bytes(),
+        );
+        pdf
+    }
+}

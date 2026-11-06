@@ -6,6 +6,7 @@ mod audio;
 #[cfg(any(test, feature = "whisper"))]
 mod bench;
 mod config;
+mod context;
 mod control;
 mod hub;
 mod i18n;

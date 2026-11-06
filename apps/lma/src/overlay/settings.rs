@@ -56,6 +56,11 @@ pub struct SettingsWindow {
     key_note: Option<Result<String, String>>,
     /// Bumped on every save or removal, so a key field starts without the old one's undo.
     key_round: u32,
+    importer: crate::context::Importer,
+    /// How the last document import went.
+    doc_note: Option<crate::context::Outcome>,
+    /// A path typed in when the file chooser is not there.
+    doc_path: String,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -96,6 +101,9 @@ impl SettingsWindow {
             saver: crate::keys::Saver::default(),
             key_note: None,
             key_round: 0,
+            importer: crate::context::Importer::default(),
+            doc_note: None,
+            doc_path: String::new(),
         }
     }
 
@@ -156,6 +164,13 @@ impl SettingsWindow {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             asks.push(Ask::Close);
+        }
+        if let Some(outcome) = self.importer.last.lock().expect("import outcome lock").take() {
+            // Core reads the documents again whenever settings come.
+            if matches!(outcome.1, Ok(Some(_))) {
+                let _ = self.tx.try_send(self.settings.clone());
+            }
+            self.doc_note = Some(outcome);
         }
         egui::Panel::left("sections").resizable(false).exact_size(200.0).show_inside(ui, |ui| {
             ui.add_space(10.0);
@@ -415,7 +430,9 @@ impl SettingsWindow {
             self.settings.about = v;
             self.touch();
         }
-        ui.add_space(8.0);
+        ui.add_space(12.0);
+        self.documents(ui, ru);
+        ui.add_space(12.0);
         if let Some(v) = text_area(
             ui,
             ru,
@@ -426,6 +443,117 @@ impl SettingsWindow {
         ) {
             self.settings.solve_task = v;
             self.touch();
+        }
+    }
+
+    fn documents(&mut self, ui: &mut egui::Ui, ru: bool) {
+        use crate::context::Doc;
+        let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+        ui.label(RichText::new(t("Документы для подсказок", "Documents for hints")).strong());
+        ui.label(
+            RichText::new(t(
+                "PDF, Markdown или текст. LMA берёт из файла текст и хранит его у себя: файл потом можно переместить или удалить.",
+                "PDF, Markdown or text. LMA keeps the text of the file, so the file itself can move or go.",
+            ))
+            .weak(),
+        );
+        let dir = crate::context::dir();
+        let busy = self.importer.busy.load(std::sync::atomic::Ordering::SeqCst);
+        let redraw = {
+            let window = Arc::downgrade(&self.window);
+            move || {
+                if let Some(w) = window.upgrade() {
+                    w.request_redraw();
+                }
+            }
+        };
+        let local = crate::app::Budget::local(crate::local::DEFAULT_WINDOW).docs;
+        let mut cut = false;
+        egui::Grid::new("documents").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+            for doc in Doc::ALL {
+                let (name, title) = match doc {
+                    Doc::Cv => (t("CV, резюме", "CV"), t("CV для LMA", "CV for LMA")),
+                    Doc::Client => (
+                        t("Клиент и продукт", "Client and product"),
+                        t("О клиенте и продукте для LMA", "Client and product for LMA"),
+                    ),
+                };
+                ui.label(name);
+                let status = crate::context::status(&dir, doc);
+                match &status {
+                    Some((file, chars)) => {
+                        let file =
+                            if file.is_empty() { t("загружен", "loaded") } else { file };
+                        ui.label(format!("{file} · {chars} {}", t("симв.", "chars")));
+                        cut |= *chars > local;
+                    }
+                    None => {
+                        ui.label(RichText::new(t("нет", "none")).weak());
+                    }
+                }
+                ui.horizontal(|ui| {
+                    let pick = if status.is_some() {
+                        t("Заменить…", "Replace…")
+                    } else {
+                        t("Выбрать файл…", "Choose a file…")
+                    };
+                    if ui.add_enabled(!busy, egui::Button::new(pick)).clicked() {
+                        let typed = self.doc_path.trim();
+                        let path = match (typed.strip_prefix("~/"), std::env::var_os("HOME")) {
+                            _ if typed.is_empty() => None,
+                            (Some(rest), Some(home)) => Some(PathBuf::from(home).join(rest)),
+                            _ => Some(PathBuf::from(typed)),
+                        };
+                        self.importer.import(doc, path, title.to_owned(), redraw.clone());
+                    }
+                    if status.is_some() && ui.small_button(t("убрать", "remove")).clicked() {
+                        let outcome = crate::context::remove(&dir, doc)
+                            .map(|()| None)
+                            .map_err(|e| format!("{e:#}"));
+                        self.doc_note = Some((doc, outcome));
+                        let _ = self.tx.try_send(self.settings.clone());
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        let failed = matches!(&self.doc_note, Some((_, Err(_))));
+        match &self.doc_note {
+            Some((_, Err(e))) => {
+                ui.colored_label(Color32::from_rgb(255, 138, 128), e);
+            }
+            Some((_, Ok(Some(chars)))) => {
+                ui.colored_label(
+                    Color32::from_rgb(121, 199, 132),
+                    format!("{} {chars} {}", t("Загружено:", "Imported:"), t("симв.", "chars")),
+                );
+            }
+            _ => {}
+        }
+        // Without a file chooser, or after it failed, a path can be typed instead.
+        if failed || !self.doc_path.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(t("Путь к файлу", "File path"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.doc_path)
+                        .hint_text("~/Documents/cv.pdf")
+                        .desired_width(320.0),
+                );
+            });
+        }
+        if cut && crate::app::local_model(&self.effective()).is_some() {
+            ui.label(
+                RichText::new(format!(
+                    "{} {} {}",
+                    t("Локальной модели уходят первые ~", "A local model gets the first ~"),
+                    local,
+                    t(
+                        "символов каждого документа: иначе не влезет разговор.",
+                        "characters of each document, or the meeting would not fit.",
+                    )
+                ))
+                .weak(),
+            );
         }
     }
 

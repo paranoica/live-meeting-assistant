@@ -142,6 +142,9 @@ pub struct LlmConfig {
     pub screenshot: bool,
     pub max_image_edge: u32,
     pub providers: Vec<ProviderConfig>,
+    /// The CV and the client's documents, imported in the settings window.
+    #[serde(skip)]
+    pub docs: crate::context::Docs,
 }
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
@@ -185,9 +188,15 @@ pub enum AnswerFormat {
 }
 
 impl LlmConfig {
-    /// The system prompt with the answer language, format, code language and the
-    /// participant's own words appended.
+    /// The system prompt with the answer language, format, code language, the participant's
+    /// own words and their documents appended.
+    #[cfg(test)]
     pub fn system(&self) -> String {
+        self.system_with(DOC_CHARS)
+    }
+
+    /// As `system`, each document cut to `doc_chars`.
+    pub fn system_with(&self, doc_chars: usize) -> String {
         let mut lines = vec![self.system_prompt.trim_end().to_owned()];
         lines.push(
             match self.answer_language {
@@ -218,9 +227,28 @@ impl LlmConfig {
         if !about.is_empty() {
             lines.push(format!("About the participant and how they want answers:\n{about}"));
         }
+        for (doc, head) in [
+            (
+                &self.docs.cv,
+                "The participant's CV; questions about their experience are answered from it:",
+            ),
+            (
+                &self.docs.client,
+                "What the participant knows about the client company and its product; fit \
+                 answers to them:",
+            ),
+        ] {
+            let doc = doc.trim();
+            if !doc.is_empty() {
+                lines.push(format!("{head}\n{}", crate::context::head(doc, doc_chars)));
+            }
+        }
         lines.join("\n\n")
     }
 }
+
+/// How much of each document goes to a cloud model; a local one gets less.
+pub const DOC_CHARS: usize = 20_000;
 
 // Measured on local 1.5B-4B models: offering "otherwise summarise and list action items" made
 // them summarise even right after a question, and naming the participant's background made
@@ -253,6 +281,7 @@ impl Default for LlmConfig {
             screenshot: true,
             max_image_edge: 1568,
             providers: Vec::new(),
+            docs: crate::context::Docs::default(),
         }
     }
 }
@@ -616,6 +645,23 @@ mod tests {
         assert!(
             !s.contains("at most 8") && !s.contains("say out loud") && !s.contains("write it in")
         );
+    }
+
+    #[test]
+    fn the_documents_go_into_the_system_prompt_cut_to_the_budget() {
+        let mut llm = LlmConfig::default();
+        assert!(!llm.system().contains("CV"), "no documents, no headings");
+        llm.docs.cv = "Go, 6 years\nKafka".into();
+        llm.docs.client = "  \n ".into();
+        let s = llm.system();
+        assert!(s.ends_with("The participant's CV; questions about their experience are answered from it:\nGo, 6 years\nKafka"), "{s}");
+        assert!(!s.contains("client company"), "a blank document is left out");
+        llm.docs.client = "Acme sells payments".into();
+        // At 12 the CV is cut at its line end, the one-line client text mid-word.
+        let s = llm.system_with(12);
+        assert!(s.contains("from it:\nGo, 6 years\n[…the rest is cut for length]"), "{s}");
+        assert!(s.contains("its product; fit answers to them:\nAcme sells p\n[…"), "{s}");
+        assert!(s.find("CV;").unwrap() < s.find("client company").unwrap());
     }
 
     #[test]

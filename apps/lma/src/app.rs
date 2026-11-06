@@ -115,6 +115,8 @@ struct Core {
     warming: Option<JoinHandle<()>>,
     /// The local server and model `warming` keeps loaded.
     warmed: Option<(String, String)>,
+    /// The loaded local model's window in tokens, as Ollama reports it.
+    local_window: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What a (re)started capture feeds into.
@@ -238,7 +240,7 @@ impl Backlog {
 }
 
 /// Ollama's address and the model, when a local model is the first provider that would answer.
-fn local_model(cfg: &Config) -> Option<(String, String)> {
+pub fn local_model(cfg: &Config) -> Option<(String, String)> {
     let usable = cfg
         .ordered_providers()
         .ok()
@@ -582,7 +584,8 @@ async fn core(
     (cmd_tx, mut cmd_rx): (mpsc::Sender<Command>, mpsc::Receiver<Command>),
     mut settings_rx: mpsc::Receiver<Settings>,
 ) -> anyhow::Result<()> {
-    let cfg = opts.config;
+    let mut cfg = opts.config;
+    cfg.llm.docs = crate::context::load(&crate::context::dir());
     let base = opts.base;
     let config_path = opts.config_path;
     hub.set_hotkeys(configured_labels(&cfg.hotkeys));
@@ -667,10 +670,10 @@ async fn core(
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
     let prints = Arc::new(Mutex::new(crate::voices::Prints::new(crate::voices::THRESHOLD)));
     // Kept loaded by an earlier run, the local model would leave Whisper no room on the GPU.
-    if let Some((root, model)) = local_model(&cfg) {
-        if let Err(e) = crate::local::unload(&root, &model).await {
-            tracing::debug!(%model, "local model not unloaded: {e:#}");
-        }
+    if let Some((root, model)) = local_model(&cfg)
+        && let Err(e) = crate::local::unload(&root, &model).await
+    {
+        tracing::debug!(%model, "local model not unloaded: {e:#}");
     }
     let (lanes, heard_rx, stt_threads) = start_recognisers(&cfg.stt, &hub, &prints, Vec::new())?;
     let feed = Feed {
@@ -712,6 +715,7 @@ async fn core(
         stt_threads,
         warming: None,
         warmed: None,
+        local_window: Arc::new(crate::local::DEFAULT_WINDOW.into()),
     };
     core.warm_local();
     core.hub.status("listening");
@@ -1013,7 +1017,11 @@ impl Core {
     /// reloads the recogniser, and a new source restarts capture.
     fn apply_settings(&mut self, s: &Settings) {
         let cfg = match s.merged(&self.base) {
-            Ok(cfg) => cfg,
+            Ok(mut cfg) => {
+                // The window imports documents straight into the store and then sends this.
+                cfg.llm.docs = crate::context::load(&crate::context::dir());
+                cfg
+            }
             Err(e) => {
                 tracing::warn!("settings not applied: {e:#}");
                 return;
@@ -1103,13 +1111,21 @@ impl Core {
         let Some((root, model)) = next else { return };
         self.warmed = Some((root.clone(), model.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
+        let window = self.local_window.clone();
+        window.store(crate::local::DEFAULT_WINDOW, Ordering::Relaxed);
         self.warming = Some(tokio::spawn(async move {
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             loop {
                 match crate::local::warm(&root, &model, KEEP).await {
-                    Ok(()) => tracing::info!(%model, "local model loaded"),
+                    Ok(()) => {
+                        let tokens = crate::local::window(&root, &model).await;
+                        tracing::info!(%model, ?tokens, "local model loaded");
+                        if let Some(t) = tokens {
+                            window.store(t, Ordering::Relaxed);
+                        }
+                    }
                     Err(e) => tracing::warn!(%model, "local model not loaded: {e:#}"),
                 }
                 tokio::time::sleep(AGAIN).await;
@@ -1201,6 +1217,10 @@ impl Core {
         let ui = self.ui.clone();
         let portal = self.portal.clone();
         let llm = self.cfg.llm.clone();
+        let budget = match local_model(&self.cfg) {
+            Some(_) => Budget::local(self.local_window.load(Ordering::Relaxed)),
+            None => Budget::CLOUD,
+        };
         let started = self.feed.started;
         let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let live = self.ask_gen.clone();
@@ -1232,7 +1252,9 @@ impl Core {
                     None => None,
                 }
             };
-            let job = AskJob { kind, find_question, llm: &llm, started, upto, began };
+            let image = llm.screenshot && router.wants_image();
+            let job =
+                AskJob { kind, find_question, llm: &llm, started, upto, began, budget, image };
             let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
             if !current() {
                 return;
@@ -1257,6 +1279,47 @@ struct AskJob<'a> {
     upto: u64,
     /// When the ask was made.
     began: Instant,
+    budget: Budget,
+    /// Whether a screenshot may go with it.
+    image: bool,
+}
+
+/// How much of each part one ask may send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    /// Of each document.
+    pub docs: usize,
+    /// Of earlier answers.
+    history: usize,
+    /// Of the whole prompt; the transcript gets what is left.
+    total: Option<usize>,
+    /// The transcript always gets this much, however long the rest is.
+    floor: usize,
+}
+
+impl Budget {
+    const CLOUD: Self =
+        Self { docs: crate::config::DOC_CHARS, history: HISTORY_CHARS, total: None, floor: 0 };
+    /// Room kept for the answer.
+    const ANSWER_TOKENS: usize = 512;
+    /// A screenshot counts as this much text: Gemma 3 takes 256 tokens per image.
+    const IMAGE: usize = 600;
+
+    /// For a local model with a window of `tokens`. Ollama drops the middle of a longer prompt,
+    /// system prompt and question with it. Russian, English and transcripts measured 2.2 to 3
+    /// characters a token on Gemma 3 and Qwen 2.5.
+    pub const fn local(tokens: usize) -> Self {
+        let total = tokens.saturating_sub(Self::ANSWER_TOKENS) * 22 / 10;
+        Self { docs: total / 4, history: total / 12, total: Some(total), floor: total / 5 }
+    }
+
+    /// How long the transcript may be when the rest of the prompt takes `used` characters.
+    fn transcript(&self, used: usize, max: usize) -> usize {
+        match self.total {
+            None => max,
+            Some(total) => total.saturating_sub(used).max(self.floor).min(max),
+        }
+    }
 }
 
 /// What an ask sends from the transcript.
@@ -1268,7 +1331,12 @@ struct Said {
 }
 
 impl AskJob<'_> {
-    fn read(&self, transcript: &Mutex<Transcript>) -> Said {
+    fn question(&self, transcript: &Mutex<Transcript>) -> Option<String> {
+        let tr = transcript.lock().expect("transcript lock");
+        self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten()
+    }
+
+    fn read(&self, transcript: &Mutex<Transcript>, chars: usize) -> Said {
         let tr = transcript.lock().expect("transcript lock");
         let window = Duration::from_secs(u64::from(self.llm.context_secs));
         let from = if window.is_zero() {
@@ -1278,7 +1346,7 @@ impl AskJob<'_> {
         };
         Said {
             question: self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten(),
-            text: tr.render_since(self.llm.max_transcript_chars, from),
+            text: tr.render_since(chars, from),
             drafts: tr.drafts(self.upto),
         }
     }
@@ -1297,15 +1365,20 @@ async fn answer(
     current: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), crate::llm::LlmError> {
     let llm = job.llm;
-    let said = job.read(transcript);
-    hub.ask_begin(job.kind, said.question.as_deref(), llm.remember);
-    let image = shot.await;
+    hub.ask_begin(job.kind, job.question(transcript).as_deref(), llm.remember);
     let task = match job.kind {
         AskKind::Hint => &llm.task,
         AskKind::Solve => &llm.solve_task,
     };
     let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
-    let prompt = |text: &str, image| build_prompt(&llm.system(), task, text, &history, image);
+    let system = llm.system_with(job.budget.docs);
+    let earlier = render_history(&history, job.budget.history);
+    let used = [&system, task, &earlier].iter().map(|s| s.chars().count()).sum::<usize>()
+        + if job.image { Budget::IMAGE } else { 0 };
+    let chars = job.budget.transcript(used, llm.max_transcript_chars);
+    let said = job.read(transcript, chars);
+    let image = shot.await;
+    let prompt = |text: &str, image| build_prompt(&system, task, text, &earlier, image);
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
         let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);
@@ -1323,7 +1396,7 @@ async fn answer(
     match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
         Some(result) => result,
         None => {
-            let again = job.read(transcript);
+            let again = job.read(transcript, chars);
             tracing::info!("the accurate text changed a term; asking again");
             hub.answer_again(again.question.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
@@ -1516,19 +1589,19 @@ fn render_history(history: &[Turn], budget: usize) -> String {
 /// How much of earlier turns goes into one ask; the newest are kept.
 pub const HISTORY_CHARS: usize = 12_000;
 
+/// `earlier` is the conversation so far, from `render_history`.
 pub fn build_prompt(
     system: &str,
     task: &str,
     transcript: &str,
-    history: &[Turn],
+    earlier: &str,
     image: Option<Vec<u8>>,
 ) -> Prompt {
     let body = if transcript.trim().is_empty() { "(nothing transcribed yet)" } else { transcript };
     let mut text = format!("{task}\n\n");
-    let earlier = render_history(history, HISTORY_CHARS);
     if !earlier.is_empty() {
         text.push_str("Earlier in this conversation you were asked and answered, oldest first:\n");
-        text.push_str(&earlier);
+        text.push_str(earlier);
         text.push('\n');
     }
     text.push_str(&format!("Meeting transcript, oldest first:\n{body}\n"));
@@ -1543,6 +1616,16 @@ pub fn build_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prompt_of(
+        system: &str,
+        task: &str,
+        text: &str,
+        history: &[Turn],
+        image: Option<Vec<u8>>,
+    ) -> Prompt {
+        build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image)
+    }
 
     fn soon(ms: u64) -> tokio::time::Instant {
         tokio::time::Instant::now() + Duration::from_millis(ms)
@@ -1952,6 +2035,81 @@ mod tests {
 
     /// An OpenAI-style endpoint that sends "Hel" after `delay_ms` and "lo" 300 ms later, and
     /// the prompts it got.
+    #[test]
+    fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
+        // 4096 tokens less 512 for the answer, at 2.2 characters a token.
+        let l = Budget::local(4096);
+        assert_eq!((l.total, l.docs, l.history, l.floor), (Some(7_884), 1_971, 657, 1_576));
+        assert_eq!(l.transcript(4_000, 60_000), 3_884);
+        assert_eq!(l.transcript(6_308, 60_000), 1_576);
+        assert_eq!(l.transcript(6_309, 60_000), 1_576, "never below the floor");
+        assert_eq!(l.transcript(50_000, 60_000), 1_576);
+        assert_eq!(l.transcript(0, 1_000), 1_000, "nor above the config's own limit");
+        assert_eq!(Budget::local(8192).total, Some(16_896), "a bigger window, more room");
+        assert_eq!(Budget::local(100).total, Some(0));
+        assert_eq!(Budget::CLOUD.transcript(50_000, 60_000), 60_000);
+    }
+
+    /// A long meeting with a long CV: what a local model gets must stay within its window and
+    /// still hold the start of the CV and the question just asked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
+        let (router, got) = llm_server(0).await;
+        let hub = Hub::new(8);
+        let transcript = Arc::new(Mutex::new(Transcript::default()));
+        {
+            let mut tr = transcript.lock().unwrap();
+            for i in 0..800u64 {
+                let line = format!("обсуждаем задачу номер {i}, надо поправить конфиг и выкатить");
+                tr.confirm(i, Duration::from_secs(i), Some(Speaker::Them), Some(&line));
+            }
+            tr.confirm(
+                800,
+                Duration::from_secs(800),
+                Some(Speaker::Them),
+                Some("Сколько лет вы пишете на Go?"),
+            );
+        }
+        let left = Left {
+            finals: Arc::default(),
+            drafts: Arc::default(),
+            draft_up: Arc::new(AtomicBool::new(false)),
+            loaded: Arc::new(AtomicBool::new(true)),
+        };
+        let mut llm = crate::config::LlmConfig::default();
+        llm.docs.cv =
+            format!("Иван, Go 6 лет\n{}", "Компания: платежи, Kafka, PostgreSQL.\n".repeat(400));
+        llm.docs.client = "Клиент: банк\n".repeat(600);
+        let local = Budget::local(4096);
+        for budget in [local, Budget::CLOUD] {
+            got.lock().unwrap().clear();
+            let job = AskJob {
+                kind: AskKind::Hint,
+                find_question: false,
+                llm: &llm,
+                started: Instant::now(),
+                upto: 800,
+                began: Instant::now(),
+                budget,
+                image: true,
+            };
+            answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+            let body: serde_json::Value = serde_json::from_str(&got.lock().unwrap()[0]).unwrap();
+            let text = |i: usize| body["messages"][i]["content"].as_str().unwrap().to_owned();
+            let (system, user) = (text(0), text(1));
+            let all = system.chars().count() + user.chars().count();
+            assert!(system.contains("Иван, Go 6 лет") && system.contains("Клиент: банк"));
+            assert!(user.trim_end().ends_with("Сколько лет вы пишете на Go?"), "{user}");
+            if budget == local {
+                assert!(all + Budget::IMAGE <= 7_884 + 200, "{all} characters for a local model");
+                assert!(user.contains("earlier part of the meeting omitted"));
+                assert!(user.chars().count() > local.floor);
+            } else {
+                assert!(all > 40_000, "a cloud model gets it all: {all}");
+            }
+        }
+    }
+
     async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
         use axum::routing::post;
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -2026,6 +2184,8 @@ mod tests {
             started: Instant::now(),
             upto: 1,
             began: Instant::now(),
+            budget: Budget::CLOUD,
+            image: false,
         };
         let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
         assert!(result.is_ok(), "{result:?}");
@@ -2103,6 +2263,7 @@ mod tests {
             stt_threads,
             warming: None,
             warmed: None,
+            local_window: Arc::new(crate::local::DEFAULT_WINDOW.into()),
         }
     }
 
@@ -2245,9 +2406,12 @@ mod tests {
             .await
             .expect("the listener ends once its recognisers have nothing to take")
             .unwrap();
-        for t in threads {
-            assert!(t.is_finished(), "both recogniser threads end");
+        // The channel closes as a thread lets go of it, a moment before the thread is done.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while threads.iter().any(|t| !t.is_finished()) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        assert!(threads.iter().all(|t| t.is_finished()), "both recogniser threads end");
     }
 
     #[tokio::test]
@@ -2358,12 +2522,12 @@ mod tests {
             turn(AskKind::Hint, Some("what is a thread?"), "a light process"),
             turn(AskKind::Solve, None, "two pointers"),
         ];
-        let p = build_prompt("sys", "task", "[00:00:01] hi", &history, None);
+        let p = prompt_of("sys", "task", "[00:00:01] hi", &history, None);
         let at = |s: &str| p.text.find(s).unwrap_or_else(|| panic!("{s} missing in {}", p.text));
         assert!(at("what is a thread?") < at("a light process"));
         assert!(at("a light process") < at("two pointers"));
         assert!(at("two pointers") < at("[00:00:01] hi"));
-        let none = build_prompt("sys", "task", "[00:00:01] hi", &[], None);
+        let none = prompt_of("sys", "task", "[00:00:01] hi", &[], None);
         assert!(!none.text.contains("Earlier"), "{}", none.text);
     }
 
@@ -2372,11 +2536,11 @@ mod tests {
         let old = "o".repeat(HISTORY_CHARS);
         let history =
             [turn(AskKind::Hint, Some("old q"), &old), turn(AskKind::Hint, Some("new q"), "new a")];
-        let p = build_prompt("sys", "task", "t", &history, None);
+        let p = prompt_of("sys", "task", "t", &history, None);
         assert!(p.text.contains("new a"));
         assert!(!p.text.contains("old q"), "the oldest turn that does not fit is dropped");
         let failed = Turn { error: Some("boom".into()), ..turn(AskKind::Hint, Some("q"), "") };
-        let p = build_prompt("sys", "task", "t", &[failed], None);
+        let p = prompt_of("sys", "task", "t", &[failed], None);
         assert!(!p.text.contains("Earlier"), "a turn with no answer adds nothing");
     }
 
@@ -2385,7 +2549,7 @@ mod tests {
         let long = format!("step one {}", "x".repeat(HISTORY_CHARS));
         let history =
             [turn(AskKind::Hint, Some("older"), "short"), turn(AskKind::Solve, None, &long)];
-        let p = build_prompt("sys", "task", "t", &history, None);
+        let p = prompt_of("sys", "task", "t", &history, None);
         assert!(p.text.contains("step one"), "the answer a follow-up is about must be there");
         assert!(p.text.chars().count() < HISTORY_CHARS + 400, "{}", p.text.chars().count());
     }
@@ -2398,7 +2562,7 @@ mod tests {
             turn(AskKind::Hint, Some("middle"), &huge),
             turn(AskKind::Hint, Some("newest"), "also kept"),
         ];
-        let p = build_prompt("sys", "task", "t", &history, None);
+        let p = prompt_of("sys", "task", "t", &history, None);
         assert!(p.text.contains("\"newest\"") && p.text.contains("\"oldest\""), "{}", p.text);
         assert!(!p.text.contains("\"middle\""));
     }
@@ -2406,18 +2570,18 @@ mod tests {
     #[test]
     fn a_cut_answer_says_so() {
         let cut = Turn { cut: true, ..turn(AskKind::Hint, Some("q"), "half an ans") };
-        let p = build_prompt("sys", "task", "t", &[cut], None);
+        let p = prompt_of("sys", "task", "t", &[cut], None);
         assert!(p.text.contains("half an ans") && p.text.contains("cut off"), "{}", p.text);
-        let whole = build_prompt("sys", "task", "t", &[turn(AskKind::Hint, None, "a")], None);
+        let whole = prompt_of("sys", "task", "t", &[turn(AskKind::Hint, None, "a")], None);
         assert!(!whole.text.contains("cut off"));
     }
 
     #[test]
     fn prompt_marks_empty_transcript_and_image() {
-        let p = build_prompt("sys", "task", "  ", &[], Some(vec![1]));
+        let p = prompt_of("sys", "task", "  ", &[], Some(vec![1]));
         assert!(p.text.contains("(nothing transcribed yet)"));
         assert!(p.text.contains("screenshot"));
-        let q = build_prompt("sys", "task", "[00:00:01] hi", &[], None);
+        let q = prompt_of("sys", "task", "[00:00:01] hi", &[], None);
         assert!(q.text.contains("[00:00:01] hi"));
         assert!(!q.text.contains("screenshot"));
         assert_eq!(q.system, "sys");

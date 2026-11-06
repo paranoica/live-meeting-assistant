@@ -133,9 +133,23 @@ summarised instead of answering.
 
 LMA loads the local model once Whisper is on the GPU and keeps it loaded while it is the
 provider that would answer, so the first Hint does not wait ~10 s for it. Loaded the other way
-round, a 4B model can leave Whisper no video memory, and recognition falls back to Parakeet. "Thinking"
-models (`qwen3-vl:4b`, `qwen3:*`) reason for half a minute before the first word and do not
-suit a live call.
+round, a 4B model can leave Whisper no video memory, and recognition falls back to Parakeet.
+"Thinking" models (`qwen3-vl:4b`, `qwen3:*`) reason for half a minute before the first word and
+do not suit a live call.
+
+Ollama gives a model a window of 4096 tokens and silently drops the middle of a longer prompt,
+the system prompt and the question with it. For a local model LMA fits the whole prompt into
+the window Ollama reports: ~7900 characters at 4096 tokens, of which up to ~2000 for each
+document and the newest part of the meeting for the rest. A bigger window
+(`OLLAMA_CONTEXT_LENGTH=8192` for `ollama serve`) gives twice the room and takes more video
+memory.
+
+### Documents for hints
+
+The settings window (Answers and prompts) takes a CV and a document about the client and its
+product: PDF (through `pdftotext` from poppler), Markdown or plain text. LMA keeps their text in
+`~/.local/share/lma/context/` and adds it to the system prompt of every ask, so a question about
+your experience is answered from the CV. A cloud model gets up to 20 000 characters of each.
 
 ## Use
 
