@@ -1,7 +1,5 @@
-//! Audio capture: microphone plus system output, delivered as one 16 kHz mono stream.
+//! Audio capture: the microphone and the system output as separate 16 kHz mono streams.
 
-pub mod chunker;
-pub mod mix;
 pub mod utter;
 pub mod virtual_sink;
 
@@ -12,15 +10,19 @@ use pw::spa;
 use pw::spa::pod::Pod;
 use tokio::sync::mpsc;
 
-use mix::Channel;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Mic,
+    System,
+}
 
 pub const SAMPLE_RATE: u32 = 16_000;
 
 /// Which streams to open.
 #[derive(Debug, Clone)]
 pub enum Plan {
-    /// The default source (mic) and the monitor of the default sink (system output).
-    MicAndSystem,
+    /// The default source (mic) and/or the monitor of the default sink (system output).
+    Streams { mic: bool, system: bool },
     /// The monitor of one named sink (the virtual mix).
     SinkMonitor(String),
 }
@@ -88,9 +90,13 @@ fn run(
 
     let mut streams = Vec::new();
     match plan {
-        Plan::MicAndSystem => {
-            streams.push(open(&core, Channel::Mic, None, tx)?);
-            streams.push(open(&core, Channel::System, Some(None), tx)?);
+        Plan::Streams { mic, system } => {
+            if *mic {
+                streams.push(open(&core, Channel::Mic, None, tx)?);
+            }
+            if *system {
+                streams.push(open(&core, Channel::System, Some(None), tx)?);
+            }
         }
         Plan::SinkMonitor(sink) => {
             streams.push(open(&core, Channel::Mic, Some(Some(sink.as_str())), tx)?);

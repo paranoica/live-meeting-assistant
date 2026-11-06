@@ -2,19 +2,25 @@
 # Every key is optional; missing keys take the defaults shown here.
 
 [audio]
-# "pipewire": mic + system output captured as two PipeWire streams and mixed inside LMA.
-#             Nothing in the system audio graph changes.
+# "pipewire": mic and system output captured as two PipeWire streams; the mic is "me", the
+#             call's sound is "them". Nothing in the system audio graph changes.
 # "virtual-sink": a null sink named `sink_name` with the mic and the default sink's monitor
-#             looped into it (pactl); visible in pavucontrol, removed on exit.
+#             looped into it (pactl); one mixed stream, so voices are not told apart.
 mode = "pipewire"
-chunk_ms = 2000
-max_lag_ms = 200
+source = "both"       # both | system (the mic is never opened) | mic
 sink_name = "lma_mix"
 loopback_latency_ms = 20
 
 [stt]
+# placeholder: no recognition, only "[speech 2.0s]" markers.
+# whisper: Whisper large-v3-turbo on the GPU (Vulkan); build with --features whisper.
+# parakeet: NVIDIA Parakeet v3, Russian and English, on the CPU; build with --features sherpa.
+# gigaam: Sber GigaAM v3, Russian only, on the CPU; build with --features sherpa.
 engine = "placeholder"
-silence_dbfs = -45.0
+# model = "/path/to/model"   # default: the usual name in ~/.local/share/lma/models
+gpu = true            # whisper only
+threads = 4           # parakeet and gigaam
+silence_dbfs = -45.0  # quieter than this is not speech
 language = "auto"     # auto (Russian or English per utterance) | ru | en
 dictionaries = ["it"] # term lists that help spell domain words: it, med
 words = ""            # your own words: project names, surnames, abbreviations

@@ -1,14 +1,73 @@
-//! Speech-to-text seam. The placeholder stands in for a local Whisper model.
+//! Speech-to-text: one utterance of 16 kHz mono samples in, its text out.
 
-/// Turns one window of 16 kHz mono samples into text; empty text means "nothing said".
-pub trait Transcriber: Send {
+use std::path::{Path, PathBuf};
+
+use crate::config::SttConfig;
+
+/// Anything that turns one utterance into text; empty text means nothing was said.
+pub trait Hear: Send {
     /// # Errors
-    /// Engine-specific failures; the caller logs them and keeps listening.
-    fn transcribe_chunk(&mut self, audio_data: &[f32]) -> anyhow::Result<String>;
+    /// Engine failures on this audio; the caller logs them and keeps listening.
+    fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard>;
 }
 
-/// Reports speech-like energy instead of words, so the whole pipeline can run before a model is
-/// wired in. Replace with a whisper.cpp (whisper-rs) or sherpa-onnx engine behind the same trait.
+/// One utterance as the recogniser heard it.
+pub struct Heard {
+    pub text: String,
+    /// Two-letter code, when the engine detects the language.
+    pub lang: Option<&'static str>,
+}
+
+#[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(dead_code))]
+/// The model file or directory for `engine`: `stt.model` when set, else the default name in
+/// `~/.local/share/lma/models`.
+pub fn model_path(cfg: &SttConfig) -> PathBuf {
+    if let Some(p) = &cfg.model {
+        return p.clone();
+    }
+    let name = match cfg.engine.as_str() {
+        "whisper" => "ggml-large-v3-turbo-q5_0.bin",
+        "parakeet" => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        "gigaam" => "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
+        _ => "",
+    };
+    crate::config::Config::data_dir().join("models").join(name)
+}
+
+/// Loads the configured engine; slow for real models, so call it off the async runtime.
+///
+/// # Errors
+/// When the engine is not built in or its model does not load.
+pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
+    #[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(unused))]
+    let need = |p: &Path| {
+        anyhow::ensure!(p.exists(), "speech model not found at {}; see the README", p.display());
+        Ok(p.to_path_buf())
+    };
+    Ok(match cfg.engine.as_str() {
+        "placeholder" => {
+            Box::new(Placeholder { silence_dbfs: cfg.silence_dbfs, ..Placeholder::default() })
+        }
+        #[cfg(feature = "whisper")]
+        "whisper" => {
+            let path = need(&model_path(cfg))?;
+            let prompt = vocabulary(&cfg.dictionaries, &cfg.words);
+            Box::new(whisper::Whisper::new(&path, cfg.gpu, &cfg.language, prompt)?)
+        }
+        #[cfg(feature = "sherpa")]
+        "parakeet" | "gigaam" => {
+            let path = need(&model_path(cfg))?;
+            Box::new(sherpa::Sherpa::new(&path, cfg.threads)?)
+        }
+        other => {
+            anyhow::bail!(
+                "stt.engine {other:?} is not built into this lma (features: whisper, sherpa)"
+            )
+        }
+    })
+}
+
+/// Reports speech-like energy instead of words, so the pipeline runs with no model at all.
 pub struct Placeholder {
     pub sample_rate: u32,
     pub silence_dbfs: f32,
@@ -20,17 +79,20 @@ impl Default for Placeholder {
     }
 }
 
-impl Transcriber for Placeholder {
-    fn transcribe_chunk(&mut self, audio_data: &[f32]) -> anyhow::Result<String> {
-        let level = dbfs(audio_data);
-        if level < self.silence_dbfs {
-            return Ok(String::new());
-        }
-        let secs = audio_data.len() as f32 / self.sample_rate as f32;
-        Ok(format!("[speech {secs:.1}s, {level:.0} dBFS]"))
+impl Hear for Placeholder {
+    fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
+        let level = dbfs(audio);
+        let text = if level < self.silence_dbfs {
+            String::new()
+        } else {
+            let secs = audio.len() as f32 / self.sample_rate as f32;
+            format!("[speech {secs:.1}s, {level:.0} dBFS]")
+        };
+        Ok(Heard { text, lang: None })
     }
 }
 
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
 /// Terms the recogniser should spell the way people in the field write them. Whisper takes
 /// them as the text that came before the audio, so a mixed Russian and English list also
 /// shows it that Latin terms stay Latin inside Russian speech.
@@ -39,13 +101,14 @@ const IT_TERMS: &str = "Созвон команды разработки: деп
 Kubernetes, Docker, CI/CD, GitHub, GitLab, Jira, Grafana, Prometheus, Kafka, Redis, PostgreSQL, \
 Terraform, React, TypeScript, Python, Go, Rust.";
 
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
 const MED_TERMS: &str = "Medical terms: ECG, troponin, myocardial infarction, tachycardia, \
 dyspnea, hypertension, diabetes mellitus, anticoagulation, heparin, apixaban, enoxaparin, \
 CT angiography, pulmonary embolism, saturation; ЭКГ, тахикардия, одышка, гипертензия, \
 антикоагулянты, тромбоэмболия, сатурация.";
 
-/// The vocabulary hint for the recogniser: the chosen built-in lists and the user's words.
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+/// The vocabulary hint for the recogniser: the chosen built-in lists and the user's words.
 pub fn vocabulary(dictionaries: &[String], words: &str) -> String {
     let mut parts: Vec<&str> = dictionaries
         .iter()
@@ -71,14 +134,6 @@ pub fn dbfs(samples: &[f32]) -> f32 {
     10.0 * mean_sq.log10()
 }
 
-/// One utterance as the recogniser heard it.
-#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-pub struct Heard {
-    pub text: String,
-    /// Two-letter code, when the engine detects the language.
-    pub lang: Option<&'static str>,
-}
-
 #[cfg(feature = "whisper")]
 pub mod whisper {
     use std::path::Path;
@@ -88,7 +143,7 @@ pub mod whisper {
         FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
     };
 
-    use super::{Heard, Transcriber};
+    use super::{Hear, Heard};
 
     /// whisper.cpp through whisper-rs, on the GPU through Vulkan when there is one.
     pub struct Whisper {
@@ -141,9 +196,7 @@ pub mod whisper {
             Ok(Heard { text: text.trim().to_owned(), lang })
         }
 
-        /// # Errors
-        /// When whisper.cpp fails on this audio.
-        pub fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
+        fn hear_either(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
             if self.language != "auto" {
                 let lang = self.language.clone();
                 return self.run(audio, &lang);
@@ -158,25 +211,10 @@ pub mod whisper {
         }
     }
 
-    impl Transcriber for Whisper {
-        fn transcribe_chunk(&mut self, audio_data: &[f32]) -> anyhow::Result<String> {
-            Ok(self.hear(audio_data)?.text)
+    impl Hear for Whisper {
+        fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
+            self.hear_either(audio)
         }
-    }
-}
-
-/// Anything that turns one utterance into text.
-#[cfg(any(feature = "whisper", feature = "sherpa"))]
-pub trait Hear: Send {
-    /// # Errors
-    /// Engine failures on this audio.
-    fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard>;
-}
-
-#[cfg(feature = "whisper")]
-impl Hear for whisper::Whisper {
-    fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
-        whisper::Whisper::hear(self, audio)
     }
 }
 
@@ -276,14 +314,14 @@ mod tests {
         assert_eq!(dbfs(&[]), f32::NEG_INFINITY);
         assert_eq!(dbfs(&[0.0; 16]), f32::NEG_INFINITY);
         let mut p = Placeholder::default();
-        assert_eq!(p.transcribe_chunk(&[]).unwrap(), "");
-        assert_eq!(p.transcribe_chunk(&[0.0; 32000]).unwrap(), "");
+        assert_eq!(p.hear(&[]).unwrap().text, "");
+        assert_eq!(p.hear(&[0.0; 32000]).unwrap().text, "");
     }
 
     #[test]
     fn audible_chunk_is_reported_with_duration() {
         let mut p = Placeholder::default();
-        let out = p.transcribe_chunk(&[0.1; 32000]).unwrap();
+        let out = p.hear(&[0.1; 32000]).unwrap().text;
         assert_eq!(out, "[speech 2.0s, -20 dBFS]");
     }
 
@@ -291,8 +329,8 @@ mod tests {
     fn level_just_above_and_just_below_the_threshold() {
         // 0.5 full-scale is -6.0206 dBFS.
         let mut above = Placeholder { sample_rate: 16000, silence_dbfs: -6.03 };
-        assert!(!above.transcribe_chunk(&[0.5; 160]).unwrap().is_empty());
+        assert!(!above.hear(&[0.5; 160]).unwrap().text.is_empty());
         let mut below = Placeholder { sample_rate: 16000, silence_dbfs: -6.01 };
-        assert!(below.transcribe_chunk(&[0.5; 160]).unwrap().is_empty());
+        assert!(below.hear(&[0.5; 160]).unwrap().text.is_empty());
     }
 }

@@ -595,7 +595,10 @@ mod tests {
         let (_, mut rx) = hub.subscribe();
         hub.subtitle(Some(Speaker::Them), "how do you deploy?");
         let json = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
-        assert_eq!(json, serde_json::json!({"type": "subtitle", "who": "them", "text": "how do you deploy?"}));
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "subtitle", "who": "them", "text": "how do you deploy?"})
+        );
         assert_eq!(hub.snapshot().subtitles[0].who, Some(Speaker::Them));
     }
 

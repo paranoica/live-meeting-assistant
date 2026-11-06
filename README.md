@@ -49,6 +49,27 @@ export ANTHROPIC_API_KEY=...   # and/or OPENAI_API_KEY, GEMINI_API_KEY, DEEPSEEK
 lma check-config         # shows which providers have keys
 ```
 
+### Speech recognition
+
+Without a model LMA runs with a placeholder that only marks where someone spoke. Real
+recognition is a build feature plus a model in `~/.local/share/lma/models`:
+
+| `stt.engine` | Build | Model | Runs on |
+|---|---|---|---|
+| `parakeet` | `--features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; Russian, English and 23 more |
+| `gigaam` | `--features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
+| `whisper` | `--features whisper` (needs `cmake`, `vulkan-headers`) | `ggml-large-v3-turbo-q5_0.bin` | GPU through Vulkan |
+
+```sh
+cd ~/.local/share/lma/models   # mkdir -p first
+curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj
+curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+```
+
+`lma bench-stt DIR` (with the `whisper` feature; add `--engine sherpa --model <dir>` for the
+others) measures error rates and latency on recordings with known text; see
+`apps/lma/bench/texts/README.md`.
+
 ## Use
 
 ```sh
@@ -106,14 +127,16 @@ system output ────┘  (monitor of the default sink)
   hotkey / `lma ask` ──► screenshot (portal) + transcript ──► LLM router ──► overlay + phone page
 ```
 
-- **Audio.** Default `mode = "pipewire"`: two capture streams, mixed inside LMA, nothing in the
-  system audio graph changes. `mode = "virtual-sink"`: a `module-null-sink` named `lma_mix` with
+- **Audio.** Default `mode = "pipewire"`: two capture streams, the microphone ("me") and the
+  system output ("them"), kept apart; nothing in the system audio graph changes.
+  `audio.source = "system"` never opens the microphone. `mode = "virtual-sink"`: a `module-null-sink` named `lma_mix` with
   the mic and the default sink's monitor looped into it via `pactl`, visible in pavucontrol and
   unloaded on exit (loopbacks first, so nothing ever plays the mic aloud). After a crash
   (`kill -9`) the next start removes the leftovers.
-- **Speech to text.** `stt.rs` holds the `Transcriber` trait and a placeholder that reports
-  speech energy (`[speech 2.0s, -21 dBFS]`) so the whole pipeline runs today. A local Whisper
-  (whisper.cpp via `whisper-rs`) plugs in behind the same trait.
+- **Speech to text.** Each stream is cut into utterances by loudness (`audio/utter.rs`: 600 ms
+  of quiet ends one, 15 s at most) and recognised one at a time on a thread of its own
+  (`stt.rs`: Whisper, Parakeet, GigaAM or the placeholder). The transcript the model gets marks
+  each line `Me:` or `Them:`.
 - **LLM.** `llm/` speaks three wire dialects — Anthropic Messages, OpenAI Chat Completions (also
   DeepSeek, OpenRouter, Ollama, LM Studio, vLLM) and Gemini — with streaming. Providers are
   tried in `llm.order`; one without a key is skipped, one that fails before its first token

@@ -26,12 +26,22 @@ pub enum AudioMode {
     VirtualSink,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioSource {
+    /// The microphone (me) and the call's sound (them).
+    #[default]
+    Both,
+    System,
+    Mic,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AudioConfig {
     pub mode: AudioMode,
-    pub chunk_ms: u32,
-    pub max_lag_ms: u32,
+    /// Which sounds to listen to; with `system` alone the microphone is never opened.
+    pub source: AudioSource,
     pub sink_name: String,
     pub loopback_latency_ms: u32,
 }
@@ -40,8 +50,7 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             mode: AudioMode::Pipewire,
-            chunk_ms: 2000,
-            max_lag_ms: 200,
+            source: AudioSource::Both,
             sink_name: "lma_mix".into(),
             loopback_latency_ms: 20,
         }
@@ -51,7 +60,16 @@ impl Default for AudioConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SttConfig {
+    /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU) or `gigaam`
+    /// (Russian, CPU); the last three need the matching build feature.
     pub engine: String,
+    /// The model file (whisper) or directory (parakeet, gigaam); unset uses the default name
+    /// in `~/.local/share/lma/models`.
+    pub model: Option<PathBuf>,
+    /// Whisper on the GPU.
+    pub gpu: bool,
+    /// CPU threads for parakeet and gigaam.
+    pub threads: i32,
     pub silence_dbfs: f32,
     /// `auto` picks Russian or English per utterance.
     pub language: String,
@@ -65,6 +83,9 @@ impl Default for SttConfig {
     fn default() -> Self {
         Self {
             engine: "placeholder".into(),
+            model: None,
+            gpu: true,
+            threads: 4,
             silence_dbfs: -45.0,
             language: "auto".into(),
             dictionaries: vec!["it".into()],
@@ -365,14 +386,6 @@ impl Config {
 
     fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            (100..=30_000).contains(&self.audio.chunk_ms),
-            "audio.chunk_ms must be 100..=30000"
-        );
-        anyhow::ensure!(
-            (20..=5000).contains(&self.audio.max_lag_ms),
-            "audio.max_lag_ms must be 20..=5000"
-        );
-        anyhow::ensure!(
             self.stt.silence_dbfs.is_finite() && (-120.0..=0.0).contains(&self.stt.silence_dbfs),
             "stt.silence_dbfs must be a number in -120..=0"
         );
@@ -397,9 +410,14 @@ impl Config {
             "audio.sink_name may hold only letters, digits, '_' and '-'"
         );
         anyhow::ensure!(
-            self.stt.engine == "placeholder",
-            "stt.engine: only \"placeholder\" exists yet"
+            ["placeholder", "whisper", "parakeet", "gigaam"].contains(&self.stt.engine.as_str()),
+            "stt.engine must be placeholder, whisper, parakeet or gigaam"
         );
+        anyhow::ensure!(
+            ["auto", "ru", "en"].contains(&self.stt.language.as_str()),
+            "stt.language must be auto, ru or en"
+        );
+        anyhow::ensure!((1..=32).contains(&self.stt.threads), "stt.threads must be 1..=32");
         anyhow::ensure!(
             (CARD_MIN.0..=CARD_MAX).contains(&self.overlay.width),
             "overlay.width must be {}..={CARD_MAX} pixels",
@@ -507,7 +525,9 @@ mod tests {
     #[test]
     fn unknown_keys_and_bad_values_are_rejected() {
         assert!(parse("[audio]\nmod = \"pipewire\"\n").is_err());
-        assert!(parse("[audio]\nchunk_ms = 50\n").is_err());
+        assert!(parse("[audio]\nsource = \"speakers\"\n").is_err());
+        assert!(parse("[stt]\nengine = \"vosk\"\n").is_err());
+        assert!(parse("[stt]\nlanguage = \"de\"\n").is_err());
         assert!(parse("[audio]\nsink_name = \"x y\"\n").is_err());
         assert!(parse("[llm]\norder = [\"ghost\"]\n").is_err());
         let old = parse("[overlay]\nwidth = 0.5\n").unwrap_err().to_string();
@@ -520,7 +540,6 @@ mod tests {
         assert!(parse("[overlay]\nheight = 0\n").is_err());
         assert!(parse("[overlay]\nfont_size = nan\n").is_err());
         assert!(parse("[stt]\nsilence_dbfs = nan\n").is_err());
-        assert!(parse("[audio]\nmax_lag_ms = 0\n").is_err());
         assert!(parse("[llm]\norder = [\"claude\", \"claude\"]\n").is_err());
     }
 
@@ -532,9 +551,10 @@ mod tests {
     }
 
     #[test]
-    fn chunk_ms_bounds_are_inclusive() {
-        assert!(parse("[audio]\nchunk_ms = 100\n").is_ok());
-        assert!(parse("[audio]\nchunk_ms = 30000\n").is_ok());
-        assert!(parse("[audio]\nchunk_ms = 30001\n").is_err());
+    fn stt_threads_bounds_are_inclusive() {
+        assert!(parse("[stt]\nthreads = 1\n").is_ok());
+        assert!(parse("[stt]\nthreads = 32\n").is_ok());
+        assert!(parse("[stt]\nthreads = 0\n").is_err());
+        assert!(parse("[stt]\nthreads = 33\n").is_err());
     }
 }
