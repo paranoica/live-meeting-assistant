@@ -252,6 +252,21 @@ impl Hub {
         });
     }
 
+    /// The ask started over with corrected words: what the first request began is dropped.
+    pub fn answer_again(&self, question: Option<&str>) {
+        self.apply_snapshot(|s| {
+            s.answer.clear();
+            s.error = None;
+            s.answering = true;
+            s.provider = None;
+            s.first_token_ms = None;
+            if question.is_some() {
+                s.question = question.map(str::to_owned);
+                s.show_question = true;
+            }
+        });
+    }
+
     pub fn first_token(&self, ms: u64) {
         self.apply_snapshot(|s| s.first_token_ms = Some(ms));
     }

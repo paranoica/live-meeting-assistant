@@ -199,9 +199,9 @@ impl Backlog {
         }
     }
 
-    /// Until every utterance up to `upto` is in, or `deadline` passes. Later ones do not
-    /// count: someone who keeps talking must not hold an ask up.
-    async fn wait(&self, upto: u64, deadline: tokio::time::Instant) {
+    /// Until every utterance up to `upto` is in (true), or `deadline` passes. Later ones do
+    /// not count: someone who keeps talking must not hold an ask up.
+    async fn wait(&self, upto: u64, deadline: tokio::time::Instant) -> bool {
         let all_in = async {
             loop {
                 let settled = self.settled.notified();
@@ -211,7 +211,7 @@ impl Backlog {
                 settled.await;
             }
         };
-        let _ = tokio::time::timeout_at(deadline, all_in).await;
+        tokio::time::timeout_at(deadline, all_in).await.is_ok()
     }
 }
 
@@ -981,67 +981,17 @@ impl Core {
             if !current() {
                 return;
             }
-            let question = find_question
-                .then(|| {
-                    transcript.lock().expect("transcript lock").last_question(3).map(str::to_owned)
-                })
-                .flatten();
-            hub.ask_begin(kind, question.as_deref(), llm.remember);
-            let window = Duration::from_secs(u64::from(llm.context_secs));
-            let from = if window.is_zero() {
-                Duration::ZERO
-            } else {
-                started.elapsed().saturating_sub(window)
-            };
-            let text = transcript
-                .lock()
-                .expect("transcript lock")
-                .render_since(llm.max_transcript_chars, from);
-            let image = if llm.screenshot && router.wants_image() {
+            let shot = async {
+                if !(llm.screenshot && router.wants_image()) {
+                    return None;
+                }
                 match portal.as_ref() {
                     Some(conn) => grab_screen(conn, ui.as_ref(), llm.max_image_edge).await,
                     None => None,
                 }
-            } else {
-                None
             };
-            let task = match kind {
-                AskKind::Hint => &llm.task,
-                AskKind::Solve => &llm.solve_task,
-            };
-            let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
-            let prompt = build_prompt(&llm.system(), task, &text, &history, image);
-            let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
-            // Consumed in this same task: aborting a superseded ask must also drop its queued
-            // deltas, or they would land in the next answer.
-            let consume = async {
-                let mut first = true;
-                while let Some(ev) = rx.recv().await {
-                    if !current() {
-                        break;
-                    }
-                    match ev {
-                        LlmEvent::Started { provider, image_sent } => {
-                            hub.answer_start(Some(&provider));
-                            if !image_sent {
-                                tracing::info!("{provider}: answering without the screenshot");
-                            }
-                        }
-                        LlmEvent::Delta(t) => {
-                            if first {
-                                first = false;
-                                let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(0);
-                                hub.first_token(ms);
-                            }
-                            hub.answer_delta(&t);
-                        }
-                        LlmEvent::Skipped { provider, reason } => {
-                            hub.status(&format!("{provider} failed: {reason}"));
-                        }
-                    }
-                }
-            };
-            let (result, ()) = tokio::join!(router.ask(&prompt, tx), consume);
+            let job = AskJob { kind, find_question, llm: &llm, started, upto, began };
+            let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
             if !current() {
                 return;
             }
@@ -1052,6 +1002,156 @@ impl Core {
             hub.status(if hub.snapshot().recording { "listening" } else { "paused" });
         }));
     }
+}
+
+/// One ask, once the words said before it are in.
+struct AskJob<'a> {
+    kind: AskKind,
+    find_question: bool,
+    llm: &'a crate::config::LlmConfig,
+    /// The meeting clock's start.
+    started: Instant,
+    /// The newest utterance said before the ask.
+    upto: u64,
+    /// When the ask was made.
+    began: Instant,
+}
+
+/// What an ask sends from the transcript.
+struct Said {
+    question: Option<String>,
+    text: String,
+    /// Utterances that went in as drafts, with their draft text.
+    drafts: Vec<(u64, String)>,
+}
+
+impl AskJob<'_> {
+    fn read(&self, transcript: &Mutex<Transcript>) -> Said {
+        let tr = transcript.lock().expect("transcript lock");
+        let window = Duration::from_secs(u64::from(self.llm.context_secs));
+        let from = if window.is_zero() {
+            Duration::ZERO
+        } else {
+            self.started.elapsed().saturating_sub(window)
+        };
+        Said {
+            question: self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten(),
+            text: tr.render_since(self.llm.max_transcript_chars, from),
+            drafts: tr.drafts(self.upto),
+        }
+    }
+}
+
+/// Asks and streams the answer into the hub. With `wait_for = "speculate"` it asks with the
+/// drafts at once; if the accurate text then changes a term in them before any answer text has
+/// come, that request is dropped and the question asked again, once, with the accurate text.
+async fn answer(
+    job: AskJob<'_>,
+    hub: &Hub,
+    router: &Router,
+    transcript: &Mutex<Transcript>,
+    left: &Left,
+    shot: impl std::future::Future<Output = Option<Vec<u8>>>,
+    current: &(dyn Fn() -> bool + Sync),
+) -> Result<(), crate::llm::LlmError> {
+    let llm = job.llm;
+    let said = job.read(transcript);
+    hub.ask_begin(job.kind, said.question.as_deref(), llm.remember);
+    let image = shot.await;
+    let task = match job.kind {
+        AskKind::Hint => &llm.task,
+        AskKind::Solve => &llm.solve_task,
+    };
+    let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
+    let prompt = |text: &str, image| build_prompt(&llm.system(), task, text, &history, image);
+    let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
+    let corrected = async {
+        let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);
+        if !left.finals.wait(job.upto, deadline).await {
+            return false;
+        }
+        let tr = transcript.lock().expect("transcript lock");
+        said.drafts.iter().any(|(id, draft)| {
+            tr.text_of(*id).is_some_and(|now| crate::transcript::changes_meaning(draft, now))
+        })
+    };
+    let first = prompt(&said.text, image.clone());
+    match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
+        Some(result) => result,
+        None => {
+            let again = job.read(transcript);
+            tracing::info!("the accurate text changed a term; asking again");
+            hub.answer_again(again.question.as_deref());
+            let none: Option<std::future::Ready<bool>> = None;
+            stream(router, &prompt(&again.text, image), hub, job.began, current, none)
+                .await
+                .unwrap_or(Ok(()))
+        }
+    }
+}
+
+/// Streams one request into the hub. `None` when `restart` said yes before any answer text
+/// came; the request is dropped then.
+async fn stream(
+    router: &Router,
+    prompt: &crate::llm::Prompt,
+    hub: &Hub,
+    began: Instant,
+    current: &(dyn Fn() -> bool + Sync),
+    restart: Option<impl std::future::Future<Output = bool>>,
+) -> Option<Result<(), crate::llm::LlmError>> {
+    // Consumed in this same task: aborting a superseded ask must also drop its queued
+    // deltas, or they would land in the next answer.
+    let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
+    let ask = router.ask(prompt, tx);
+    tokio::pin!(ask);
+    let restart = async {
+        match restart {
+            Some(r) => r.await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(restart);
+    let (mut result, mut texted, mut watching) = (None, false, true);
+    loop {
+        tokio::select! {
+            // Events first: a delta already sent means the answer has begun.
+            biased;
+            ev = rx.recv() => {
+                let Some(ev) = ev else { break };
+                if !current() {
+                    break;
+                }
+                match ev {
+                    LlmEvent::Started { provider, image_sent } => {
+                        hub.answer_start(Some(&provider));
+                        if !image_sent {
+                            tracing::info!("{provider}: answering without the screenshot");
+                        }
+                    }
+                    LlmEvent::Delta(t) => {
+                        if !texted {
+                            texted = true;
+                            let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(0);
+                            hub.first_token(ms);
+                        }
+                        hub.answer_delta(&t);
+                    }
+                    LlmEvent::Skipped { provider, reason } => {
+                        hub.status(&format!("{provider} failed: {reason}"));
+                    }
+                }
+            }
+            r = &mut ask, if result.is_none() => result = Some(r),
+            again = &mut restart, if watching && !texted => {
+                if again {
+                    return None;
+                }
+                watching = false;
+            }
+        }
+    }
+    Some(result.unwrap_or(Ok(())))
 }
 
 /// Waits for the words said up to utterance `upto` in the text `wait_for` asks for. The
@@ -1203,6 +1303,8 @@ mod tests {
     fn soon(ms: u64) -> tokio::time::Instant {
         tokio::time::Instant::now() + Duration::from_millis(ms)
     }
+
+    use futures_util::StreamExt;
 
     #[tokio::test]
     async fn an_ask_waits_for_the_words_said_before_it_but_not_forever() {
@@ -1441,6 +1543,118 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(loaded.lock().unwrap().is_some_and(|at| at >= t), "loaded once the old ended");
+    }
+
+    /// An OpenAI-style endpoint that sends "Hel" after `delay_ms` and "lo" 300 ms later, and
+    /// the prompts it got.
+    async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
+        use axum::routing::post;
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let seen = got.clone();
+        let app = axum::Router::new().route(
+            "/x/chat/completions",
+            post(move |body: String| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock().unwrap().push(body);
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    let chunks = [
+                        (0, "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n"),
+                        (300, "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n"),
+                        (0, "data: [DONE]\n\n"),
+                    ];
+                    let body = futures_util::stream::iter(chunks).then(|(ms, c)| async move {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        Ok::<_, std::convert::Infallible>(c)
+                    });
+                    ([("content-type", "text/event-stream")], axum::body::Body::from_stream(body))
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let provider = crate::llm::ProviderConfig {
+            name: "mock".into(),
+            kind: crate::llm::Kind::Openai,
+            model: "m".into(),
+            base_url: Some(format!("http://{addr}/x")),
+            api_key_env: None,
+            images: true,
+            max_tokens: None,
+            effort: None,
+            fallbacks: true,
+            extra_body: None,
+        };
+        (Router::new(vec![provider], Timeouts::default()).unwrap(), got)
+    }
+
+    /// Asks about one drafted utterance whose accurate text, `fixed`, comes after `fix_ms`.
+    async fn speculate(
+        wait_for: WaitFor,
+        llm_ms: u64,
+        fixed: &'static str,
+        fix_ms: u64,
+    ) -> (Vec<String>, ViewStateAnswer) {
+        let (router, got) = llm_server(llm_ms).await;
+        let hub = Hub::new(8);
+        let transcript = Arc::new(Mutex::new(Transcript::default()));
+        transcript.lock().unwrap().draft(1, Duration::from_secs(1), None, "отвалился Рейдис");
+        let left = Left {
+            finals: Arc::default(),
+            drafts: Arc::default(),
+            draft_up: Arc::new(AtomicBool::new(true)),
+        };
+        left.finals.add(1);
+        let (tr, l) = (transcript.clone(), left.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(fix_ms)).await;
+            tr.lock().unwrap().confirm(1, Duration::from_secs(1), None, Some(fixed));
+            l.finals.done(1);
+        });
+        let llm = crate::config::LlmConfig { wait_for, ..Default::default() };
+        let job = AskJob {
+            kind: AskKind::Hint,
+            find_question: false,
+            llm: &llm,
+            started: Instant::now(),
+            upto: 1,
+            began: Instant::now(),
+        };
+        let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
+        assert!(result.is_ok(), "{result:?}");
+        let s = hub.snapshot();
+        let prompts = got.lock().unwrap().clone();
+        (prompts, ViewStateAnswer { answer: s.answer, first_token: s.first_token_ms })
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct ViewStateAnswer {
+        answer: String,
+        first_token: Option<u64>,
+    }
+
+    #[tokio::test]
+    async fn a_corrected_term_before_the_answer_asks_again_once_with_the_accurate_text() {
+        let (prompts, s) = speculate(WaitFor::Speculate, 400, "отвалился Redis", 50).await;
+        assert_eq!(prompts.len(), 2, "{prompts:?}");
+        assert!(prompts[0].contains("Рейдис") && prompts[1].contains("Redis"), "{prompts:?}");
+        assert_eq!(s.answer, "Hello", "only the second answer");
+        assert!(s.first_token.is_some_and(|ms| ms >= 400), "{s:?}");
+    }
+
+    #[tokio::test]
+    async fn no_second_request_when_it_would_not_change_the_answer() {
+        let (prompts, s) = speculate(WaitFor::Speculate, 300, "Отвалился рейдис.", 50).await;
+        assert_eq!(prompts.len(), 1, "case and punctuation only");
+        assert_eq!(s.answer, "Hello");
+        let (prompts, s) = speculate(WaitFor::Speculate, 0, "отвалился Redis", 150).await;
+        assert_eq!(prompts.len(), 1, "the answer had already begun");
+        assert_eq!(s.answer, "Hello");
+        let (prompts, _) = speculate(WaitFor::Draft, 300, "отвалился Redis", 50).await;
+        assert_eq!(prompts.len(), 1, "draft only never asks again");
+        let (prompts, _) = speculate(WaitFor::Speculate, 300, "отвалился Redis", 5000).await;
+        assert_eq!(prompts.len(), 1, "an accurate text that never comes in time");
     }
 
     fn placeholder() -> SttConfig {

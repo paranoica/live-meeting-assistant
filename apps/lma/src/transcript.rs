@@ -91,6 +91,19 @@ impl Transcript {
         }
     }
 
+    /// Utterances up to `upto` that still have only their draft, with that text.
+    pub fn drafts(&self, upto: u64) -> Vec<(u64, String)> {
+        self.segments
+            .iter()
+            .filter(|s| s.draft && s.id <= upto)
+            .map(|s| (s.id, s.text.clone()))
+            .collect()
+    }
+
+    pub fn text_of(&self, id: u64) -> Option<&str> {
+        self.find(id).map(|i| self.segments[i].text.as_str())
+    }
+
     /// Recent utterances are the ones being corrected, so the search starts at the end.
     fn find(&self, id: u64) -> Option<usize> {
         self.segments.iter().rposition(|s| s.id == id)
@@ -150,6 +163,56 @@ impl Transcript {
         out.push_str(&lines.join("\n"));
         out
     }
+}
+
+/// Whether the accurate text of an utterance says something the draft did not, enough to be
+/// worth a second paid request: a word that differs is a term (Latin letters, digits, an
+/// abbreviation), or more than a fifth of the words differ. Case, punctuation and ё do not
+/// count.
+pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
+    fn words(t: &str) -> Vec<&str> {
+        t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
+    }
+    fn norm(w: &str) -> String {
+        w.to_lowercase().replace('ё', "е")
+    }
+    fn term(w: &str) -> bool {
+        w.chars().any(|c| c.is_ascii_alphabetic() || c.is_ascii_digit())
+            || (w.chars().count() >= 2 && w.chars().all(char::is_uppercase))
+    }
+    let (a, b) = (words(draft), words(accurate));
+    let (na, nb): (Vec<_>, Vec<_>) =
+        (a.iter().map(|w| norm(w)).collect(), b.iter().map(|w| norm(w)).collect());
+    // Longest common subsequence of words; whatever is outside it changed.
+    let mut len = vec![vec![0usize; nb.len() + 1]; na.len() + 1];
+    for i in (0..na.len()).rev() {
+        for j in (0..nb.len()).rev() {
+            len[i][j] = if na[i] == nb[j] {
+                len[i + 1][j + 1] + 1
+            } else {
+                len[i + 1][j].max(len[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let (mut kept_a, mut kept_b) = (vec![false; na.len()], vec![false; nb.len()]);
+    while i < na.len() && j < nb.len() {
+        if na[i] == nb[j] {
+            (kept_a[i], kept_b[j]) = (true, true);
+            (i, j) = (i + 1, j + 1);
+        } else if len[i + 1][j] >= len[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let changed_a = a.iter().zip(&kept_a).filter(|(_, k)| !**k).map(|(w, _)| *w);
+    let changed_b = b.iter().zip(&kept_b).filter(|(_, k)| !**k).map(|(w, _)| *w);
+    if changed_a.clone().chain(changed_b.clone()).any(term) {
+        return true;
+    }
+    let changed = changed_a.count().max(changed_b.count());
+    changed * 5 > nb.len().max(1)
 }
 
 /// Whether a transcribed line reads as a question to answer. Speech recognition usually adds
@@ -221,6 +284,52 @@ mod tests {
 
     fn texts(tr: &Transcript) -> Vec<(u64, &str, bool)> {
         tr.segments.iter().map(|s| (s.id, s.text.as_str(), s.draft)).collect()
+    }
+
+    #[test]
+    fn a_term_or_a_good_part_of_the_words_is_worth_asking_again() {
+        // Pairs from our recordings: Parakeet's draft, then Whisper's text.
+        for (draft, accurate) in [
+            (
+                "Похоже, отвалился Рейдис, и сессии не читается.",
+                "Похоже, отвалился Redis и сессии не читается.",
+            ),
+            ("Откатили релиз через Аргу Сиди.", "Откатили релиз через Argo CD."),
+            ("Там 500 от API.", "Там пятисотки от API."),
+            ("Если у вас вопросы к нам.", "Есть ли у вас вопросы к нам?"),
+            ("Yeah, Slowton Clear. Let's go start.", "Yes, loud and clear. Let's get started."),
+        ] {
+            assert!(changes_meaning(draft, accurate), "{draft} -> {accurate}");
+        }
+        for (draft, accurate) in [
+            (
+                "Думаю, если завтра закроем все вопросы, то успеваем.",
+                "Думаю, если завтра закрываем все вопросы, то успеваем.",
+            ),
+            (
+                "Слушай, а по срокам мы вообще успеваем к пятнице.",
+                "Слушай, а по срокам мы вообще успеваем к пятнице?",
+            ),
+            ("Сейчас все зеленое", "Сейчас всё зелёное."),
+            ("Redis упал", "redis упал"),
+            ("", ""),
+        ] {
+            assert!(!changes_meaning(draft, accurate), "{draft} -> {accurate}");
+        }
+        assert!(changes_meaning("", "Redis"), "a word only the accurate pass heard");
+        assert!(changes_meaning("ок", "ок да"), "one word of two is more than a fifth");
+    }
+
+    #[test]
+    fn only_utterances_still_in_draft_are_listed() {
+        let mut tr = Transcript::default();
+        tr.draft(1, t(1), None, "один");
+        tr.draft(2, t(2), None, "два");
+        tr.draft(3, t(3), None, "три");
+        tr.confirm(2, t(2), None, Some("два!"));
+        assert_eq!(tr.drafts(2), [(1, "один".to_owned())], "3 came after the ask");
+        assert_eq!(tr.text_of(2), Some("два!"));
+        assert_eq!(tr.text_of(9), None);
     }
 
     #[test]
