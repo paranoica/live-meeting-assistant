@@ -21,6 +21,11 @@ pub enum Command {
     Url,
     Status,
     Quit,
+    ZoomIn,
+    ZoomOut,
+    OpacityUp,
+    OpacityDown,
+    Settings,
 }
 
 impl Command {
@@ -37,6 +42,11 @@ impl Command {
             "url" => Self::Url,
             "status" => Self::Status,
             "quit" => Self::Quit,
+            "zoom-in" => Self::ZoomIn,
+            "zoom-out" => Self::ZoomOut,
+            "opacity-up" => Self::OpacityUp,
+            "opacity-down" => Self::OpacityDown,
+            "settings" => Self::Settings,
             _ => return None,
         })
     }
@@ -54,6 +64,11 @@ impl Command {
             Self::Url => "url",
             Self::Status => "status",
             Self::Quit => "quit",
+            Self::ZoomIn => "zoom-in",
+            Self::ZoomOut => "zoom-out",
+            Self::OpacityUp => "opacity-up",
+            Self::OpacityDown => "opacity-down",
+            Self::Settings => "settings",
         }
     }
 }
@@ -183,6 +198,17 @@ mod tests {
         assert_eq!(Command::parse("ask\n"), Some(Command::Ask));
         assert_eq!(Command::parse("trigger"), Some(Command::Ask));
         assert_eq!(Command::parse(" quit "), Some(Command::Quit));
+        for (word, cmd) in [
+            ("zoom-in", Command::ZoomIn),
+            ("zoom-out", Command::ZoomOut),
+            ("opacity-up", Command::OpacityUp),
+            ("opacity-down", Command::OpacityDown),
+            ("settings", Command::Settings),
+        ] {
+            assert_eq!(Command::parse(word), Some(cmd));
+            assert_eq!(cmd.name(), word);
+        }
+        assert_eq!(Command::parse("zoom"), None);
         assert_eq!(Command::parse(""), None);
         assert_eq!(Command::parse("ASK"), None);
         assert_eq!(Command::parse("ask; rm -rf ~"), None);

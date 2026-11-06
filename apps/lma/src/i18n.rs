@@ -128,7 +128,21 @@ pub fn accel_label(accel: &str) -> String {
         });
         rest = &after[end + 1..];
     }
-    if !rest.is_empty() {
+    let symbol = match rest {
+        "equal" => Some("="),
+        "minus" => Some("-"),
+        "plus" => Some("+"),
+        "bracketleft" => Some("["),
+        "bracketright" => Some("]"),
+        "comma" => Some(","),
+        "period" => Some("."),
+        "slash" => Some("/"),
+        "semicolon" => Some(";"),
+        _ => None,
+    };
+    if let Some(sym) = symbol {
+        parts.push(sym.to_owned());
+    } else if !rest.is_empty() {
         let mut key = rest.chars();
         let first = key.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
         parts.push(first + key.as_str());
@@ -168,5 +182,11 @@ mod tests {
         assert_eq!(accel_label("Press Ctrl+H"), "Press Ctrl+H");
         assert_eq!(accel_label("<Control><Alt>"), "Ctrl+Alt");
         assert_eq!(accel_label(""), "");
+        assert_eq!(accel_label("<Control><Alt>equal"), "Ctrl+Alt+=");
+        assert_eq!(accel_label("<Control><Alt>minus"), "Ctrl+Alt+-");
+        assert_eq!(accel_label("<Control><Alt>bracketleft"), "Ctrl+Alt+[");
+        assert_eq!(accel_label("<Control><Alt>bracketright"), "Ctrl+Alt+]");
+        assert_eq!(accel_label("<Control><Alt>comma"), "Ctrl+Alt+,");
+        assert_eq!(accel_label("<Control><Alt>Left"), "Ctrl+Alt+Left");
     }
 }

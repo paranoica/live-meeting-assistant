@@ -167,6 +167,11 @@ pub struct HotkeyConfig {
     pub focus: String,
     pub record: String,
     pub clear: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
+    pub opacity_up: String,
+    pub opacity_down: String,
+    pub settings: String,
 }
 
 impl Default for HotkeyConfig {
@@ -179,6 +184,11 @@ impl Default for HotkeyConfig {
             focus: "<Control><Alt>f".into(),
             record: "<Control><Alt>r".into(),
             clear: "<Control><Alt>c".into(),
+            zoom_in: "<Control><Alt>equal".into(),
+            zoom_out: "<Control><Alt>minus".into(),
+            opacity_up: "<Control><Alt>bracketright".into(),
+            opacity_down: "<Control><Alt>bracketleft".into(),
+            settings: "<Control><Alt>comma".into(),
         }
     }
 }

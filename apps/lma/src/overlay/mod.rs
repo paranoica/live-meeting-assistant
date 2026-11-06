@@ -40,6 +40,9 @@ pub enum UiEvent {
     ShotShow,
     Toggle,
     Focus,
+    /// Steps from the global shortcuts, the same as the panel's own buttons.
+    Zoom(f32),
+    Opacity(f32),
     Quit,
 }
 
@@ -540,6 +543,8 @@ impl ApplicationHandler<UiEvent> for Overlay {
                 self.apply_visibility();
             }
             UiEvent::Focus => self.set_focus(!self.focus),
+            UiEvent::Zoom(step) => self.act(Action::Zoom(step)),
+            UiEvent::Opacity(step) => self.act(Action::Opacity(step)),
             UiEvent::Quit => el.exit(),
         }
     }

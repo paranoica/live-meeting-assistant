@@ -58,7 +58,9 @@ lma solve                # Solve the task on the screen (code, a test question, 
 lma toggle               # hide/show the overlay
 lma focus                # make the overlay clickable and draggable, or click-through again
 lma record               # pause/resume listening; paused, the microphone is released
-lma clear                # clear the answer
+lma clear                # new conversation: the model forgets earlier answers
+lma zoom-in / zoom-out   # overlay size; opacity-up / opacity-down for transparency
+lma settings             # open the config file
 lma url                  # print the phone page URL again
 lma status
 lma quit                 # or Ctrl+C
@@ -71,7 +73,10 @@ lma quit                 # or Ctrl+C
 | Ctrl+Alt+H | Show/Hide |
 | Ctrl+Alt+F | Focus: clickable and draggable panel |
 | Ctrl+Alt+R | Pause/resume recording |
-| Ctrl+Alt+C | Clear the answer |
+| Ctrl+Alt+C | New conversation |
+| Ctrl+Alt+= / Ctrl+Alt+- | Overlay bigger / smaller |
+| Ctrl+Alt+] / Ctrl+Alt+[ | More opaque / more transparent |
+| Ctrl+Alt+, | Settings |
 
 Hotkeys come from the GlobalShortcuts portal: on the first `lma run` GNOME shows an
 **Add Keyboard Shortcuts** dialog; press **Add** (you can change the keys there, and the panel

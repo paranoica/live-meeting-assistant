@@ -1,5 +1,6 @@
 //! Wires capture, transcription, the control surfaces and the LLM router together.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ use crate::{portal, web};
 
 pub struct Options {
     pub config: Config,
+    pub config_path: std::path::PathBuf,
     pub overlay: bool,
     pub web: bool,
 }
@@ -81,6 +83,7 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
 
 struct Core {
     cfg: Config,
+    config_path: std::path::PathBuf,
     hub: Hub,
     ui: Option<Proxy>,
     router: Arc<Router>,
@@ -111,6 +114,8 @@ async fn core(
     (cmd_tx, mut cmd_rx): (mpsc::Sender<Command>, mpsc::Receiver<Command>),
 ) -> anyhow::Result<()> {
     let cfg = opts.config;
+    let config_path = opts.config_path;
+    hub.set_hotkeys(configured_labels(&cfg.hotkeys));
     let sock = control::socket_path()?;
     let listener = control::bind(&sock).await?;
     let (req_tx, mut req_rx) = mpsc::channel::<control::Request>(16);
@@ -199,8 +204,19 @@ async fn core(
     let audio = Some(start_audio(&cfg, feed.clone())?);
     hub.recording(true);
 
-    let mut core =
-        Core { cfg, hub, ui, router, transcript, portal, url, asking: None, audio, feed };
+    let mut core = Core {
+        cfg,
+        config_path,
+        hub,
+        ui,
+        router,
+        transcript,
+        portal,
+        url,
+        asking: None,
+        audio,
+        feed,
+    };
     core.hub.status("listening");
 
     loop {
@@ -239,6 +255,35 @@ struct AudioGuard {
     _sink: Option<VirtualSink<SystemPactl>>,
 }
 
+const ZOOM_STEP: f32 = 0.1;
+const OPACITY_STEP: f32 = 0.1;
+
+/// Until the settings window exists, the config file opens in the desktop's editor.
+fn open_settings(path: &std::path::Path) -> String {
+    if !path.exists() {
+        return format!("err no config file at {}; run `lma init-config`", path.display());
+    }
+    match std::process::Command::new("xdg-open")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => "ok settings".into(),
+        Err(e) => format!("err xdg-open: {e}"),
+    }
+}
+
+/// What each shortcut is set to in the config, as people write it; the portal's own labels
+/// replace these once the desktop has bound them.
+fn configured_labels(h: &crate::config::HotkeyConfig) -> BTreeMap<String, String> {
+    shortcuts(h)
+        .into_iter()
+        .map(|s| (s.id.to_owned(), crate::i18n::accel_label(&s.trigger)))
+        .collect()
+}
+
 /// Shortcut ids double as the keys of `ViewState::hotkeys`.
 fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     let s = |id, description, trigger: &String, command| portal::Shortcut {
@@ -253,7 +298,17 @@ fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
         s("toggle", "Show or hide the overlay", &h.toggle, Command::Toggle),
         s("focus", "Make the overlay clickable, or click-through again", &h.focus, Command::Focus),
         s("record", "Pause or resume listening", &h.record, Command::Record),
-        s("clear", "Clear the answer", &h.clear, Command::Clear),
+        s("clear", "Start a new conversation", &h.clear, Command::Clear),
+        s("zoom_in", "Make the overlay bigger", &h.zoom_in, Command::ZoomIn),
+        s("zoom_out", "Make the overlay smaller", &h.zoom_out, Command::ZoomOut),
+        s("opacity_up", "Make the overlay more opaque", &h.opacity_up, Command::OpacityUp),
+        s(
+            "opacity_down",
+            "Make the overlay more transparent",
+            &h.opacity_down,
+            Command::OpacityDown,
+        ),
+        s("settings", "Open the settings", &h.settings, Command::Settings),
     ]
 }
 
@@ -365,6 +420,11 @@ impl Core {
                 self.hub.status(self.idle_status());
                 "ok".into()
             }
+            Command::ZoomIn => self.to_overlay(UiEvent::Zoom(ZOOM_STEP)),
+            Command::ZoomOut => self.to_overlay(UiEvent::Zoom(-ZOOM_STEP)),
+            Command::OpacityUp => self.to_overlay(UiEvent::Opacity(OPACITY_STEP)),
+            Command::OpacityDown => self.to_overlay(UiEvent::Opacity(-OPACITY_STEP)),
+            Command::Settings => open_settings(&self.config_path),
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
             Command::Status => {
                 let s = self.hub.snapshot();
@@ -663,6 +723,30 @@ mod tests {
     #[test]
     fn non_png_is_an_error() {
         assert!(downscale_png(b"not a png", 100).is_err());
+    }
+
+    #[test]
+    fn every_configured_hotkey_is_a_shortcut() {
+        let h = crate::config::HotkeyConfig::default();
+        let list = shortcuts(&h);
+        let ids: Vec<_> = list.iter().map(|s| s.id).collect();
+        for id in ["ask", "solve", "toggle", "focus", "record", "clear"] {
+            assert!(ids.contains(&id), "{id}");
+        }
+        for (id, cmd, trigger) in [
+            ("zoom_in", Command::ZoomIn, "<Control><Alt>equal"),
+            ("zoom_out", Command::ZoomOut, "<Control><Alt>minus"),
+            ("opacity_up", Command::OpacityUp, "<Control><Alt>bracketright"),
+            ("opacity_down", Command::OpacityDown, "<Control><Alt>bracketleft"),
+            ("settings", Command::Settings, "<Control><Alt>comma"),
+        ] {
+            let s = list.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("{id} missing"));
+            assert_eq!((s.command, s.trigger.as_str()), (cmd, trigger));
+        }
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len());
     }
 
     fn turn(kind: AskKind, q: Option<&str>, a: &str) -> Turn {

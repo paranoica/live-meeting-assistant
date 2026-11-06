@@ -28,6 +28,7 @@ lma — Linux Meeting Assistant
 USAGE:
     lma run [--config PATH] [--no-overlay] [--no-web]
     lma ask | solve | toggle | focus | record | auto | clear | url | status | quit
+    lma zoom-in | zoom-out | opacity-up | opacity-down | settings
     lma init-config [--force]
     lma check-config [--config PATH]
     lma setup
@@ -41,7 +42,10 @@ COMMANDS:
     record        pause or resume listening; paused, the microphone is released
     auto          answer by itself when someone asks a question (needs real speech
                   recognition)
-    clear         clear the current answer
+    clear         start a new conversation: drop the answers the model remembers
+    zoom-in, zoom-out         make the overlay bigger or smaller
+    opacity-up, opacity-down  make the overlay more opaque or more transparent
+    settings      open the config file
     url           print the phone page address
     status        one-line state of the running instance
     quit          stop the running instance
@@ -75,9 +79,11 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
     match cmd {
         "run" => {
             let flags = Flags::parse(rest, &["--no-overlay", "--no-web"])?;
-            let config = Config::load(&flags.config_path())?;
+            let config_path = flags.config_path();
+            let config = Config::load(&config_path)?;
             app::run(app::Options {
                 config,
+                config_path,
                 overlay: !flags.has("--no-overlay"),
                 web: !flags.has("--no-web"),
             })
