@@ -33,5 +33,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.8"
 wgpu = "29"
+whisper-rs = { version = "0.16", features = ["vulkan"], optional = true }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
 x11rb = { version = "0.14.0", features = ["shape", "xfixes"] }
+
+[features]
+whisper = ["dep:whisper-rs"]

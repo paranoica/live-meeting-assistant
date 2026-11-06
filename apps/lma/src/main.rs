@@ -3,6 +3,7 @@
 
 mod app;
 mod audio;
+mod bench;
 mod config;
 mod control;
 mod hub;
@@ -14,6 +15,7 @@ mod portal;
 mod stt;
 mod transcript;
 mod web;
+mod wer;
 mod x11;
 
 use std::path::PathBuf;
@@ -133,6 +135,8 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             );
             Ok(())
         }
+        #[cfg(feature = "whisper")]
+        "bench-stt" => bench_stt(rest),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
@@ -152,6 +156,37 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// `lma bench-stt [--model PATH] [--cpu] [--lang auto|ru|en] [--no-vocab] [--texts DIR] DIR`
+#[cfg(feature = "whisper")]
+fn bench_stt(args: &[String]) -> anyhow::Result<()> {
+    let models = config::Config::data_dir().join("models");
+    let mut o = bench::Options {
+        dir: PathBuf::new(),
+        texts: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/texts"),
+        model: models.join("ggml-large-v3-turbo-q5_0.bin"),
+        vad: models.join("ggml-silero-v5.1.2.bin"),
+        gpu: true,
+        language: "auto".into(),
+        vocabulary: stt::vocabulary(&["it".into(), "med".into()], ""),
+    };
+    let mut it = args.iter();
+    let mut dir = None;
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
+        match a.as_str() {
+            "--model" => o.model = PathBuf::from(value()?),
+            "--texts" => o.texts = PathBuf::from(value()?),
+            "--lang" => o.language = value()?,
+            "--cpu" => o.gpu = false,
+            "--no-vocab" => o.vocabulary.clear(),
+            _ if a.starts_with("--") => anyhow::bail!("unknown flag {a}"),
+            _ => dir = Some(PathBuf::from(a)),
+        }
+    }
+    o.dir = dir.ok_or_else(|| anyhow::anyhow!("which directory of .wav files?"))?;
+    bench::run(&o)
 }
 
 struct Flags {
