@@ -101,6 +101,28 @@ that echo.
 `apps/lma/bench/texts/README.md`); `--dicts it,med`, `--prompt TEXT` and `--no-vocab` change
 Whisper's term hint, `--detect PATH` and `--no-detect` the language detector.
 
+### Answers without an API key
+
+When no provider has a key, answers come from a local model through
+[Ollama](https://ollama.com) (`ollama serve` on 127.0.0.1:11434). The settings window's Models
+section lists the measured models, downloads one and takes any other name from the Ollama
+library. Measured beside Whisper on a GTX 1060 6 GB, warm, on eight interview questions in
+Russian and English:
+
+| Model | Whole answer | Right | Sees the screen |
+|---|---|---|---|
+| `gemma3:4b` (default) | ~2 s | ~75% | yes |
+| `qwen2.5:3b` | ~1 s | ~55% | no |
+| `qwen2.5:1.5b` | ~0.8 s | ~50% | no |
+| `qwen3-vl:4b-instruct` | ~5.5 s | ~85% | yes |
+| `llama3.2:3b` | ~4.6 s | ~25% | no |
+
+LMA loads the local model once Whisper is on the GPU and keeps it loaded while it is the
+provider that would answer, so the first Hint does not wait ~10 s for it. Loaded the other way
+round, a 4B model can leave Whisper no video memory, and whisper.cpp then aborts. "Thinking"
+models (`qwen3-vl:4b`, `qwen3:*`) reason for half a minute before the first word and do not
+suit a live call.
+
 ## Use
 
 ```sh

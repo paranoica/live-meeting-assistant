@@ -43,6 +43,10 @@ pub struct SettingsWindow {
     saved: bool,
     error: Option<String>,
     tx: mpsc::Sender<Settings>,
+    /// The local model server, asked once the Models section is opened.
+    ollama: Option<crate::local::Ollama>,
+    /// A model name typed in to pull.
+    custom_model: String,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -76,6 +80,8 @@ impl SettingsWindow {
             saved: true,
             error: None,
             tx,
+            ollama: None,
+            custom_model: String::new(),
         }
     }
 
@@ -420,15 +426,24 @@ impl SettingsWindow {
             Err(_) => cfg.llm.providers.iter().map(|p| p.name.clone()).collect(),
         };
         let mut moved = None;
+        let mut local_row = None;
         egui::Grid::new("providers").num_columns(5).spacing([10.0, 8.0]).show(ui, |ui| {
             for (i, name) in order.iter().enumerate() {
                 let Some(p) = cfg.llm.providers.iter().find(|p| &p.name == name) else { continue };
                 ui.label(format!("{}", i + 1));
                 ui.label(&p.name);
-                let mut model = p.model.clone();
-                if ui.add(egui::TextEdit::singleline(&mut model).desired_width(220.0)).changed() {
-                    self.settings.models.insert(p.name.clone(), model);
-                    self.touch();
+                if crate::local::is_ollama(p) {
+                    local_row = Some(p.clone());
+                    if let Some(model) = self.local_choice(ui, ru, p) {
+                        self.choose_local(&p.name, &model);
+                    }
+                } else {
+                    let mut model = p.model.clone();
+                    if ui.add(egui::TextEdit::singleline(&mut model).desired_width(220.0)).changed()
+                    {
+                        self.settings.models.insert(p.name.clone(), model);
+                        self.touch();
+                    }
                 }
                 let key = match &p.api_key_env {
                     None => (t("ключ не нужен", "no key needed").to_owned(), true),
@@ -457,6 +472,135 @@ impl SettingsWindow {
             self.settings.order = Some(order);
             self.touch();
         }
+        if let Some(p) = local_row {
+            ui.add_space(12.0);
+            self.local_panel(ui, ru, &p);
+        }
+    }
+
+    /// Starts asking the local server once, with the window redrawn on every answer.
+    fn ollama(&mut self, p: &crate::llm::ProviderConfig) -> Option<crate::local::Ollama> {
+        if self.ollama.is_none() {
+            let root = crate::local::api_root(p)?;
+            let window = self.window.clone();
+            self.ollama = Some(crate::local::Ollama::start(root, move || window.request_redraw()));
+        }
+        self.ollama.clone()
+    }
+
+    /// The local model list: measured time and quality, and whether it is downloaded.
+    fn local_choice(
+        &mut self,
+        ui: &mut egui::Ui,
+        ru: bool,
+        p: &crate::llm::ProviderConfig,
+    ) -> Option<String> {
+        let status = self.ollama(p).map(|o| o.status.lock().expect("ollama lock").clone());
+        let installed = status.map(|s| s.installed).unwrap_or_default();
+        let mut names: Vec<String> =
+            crate::local::CATALOG.iter().map(|k| k.name.to_owned()).collect();
+        names.extend(installed.iter().filter(|n| crate::local::known(n).is_none()).cloned());
+        if !names.contains(&p.model) {
+            names.push(p.model.clone());
+        }
+        let label = |n: &str| local_label(n, installed.iter().any(|i| i == n), ru);
+        let mut chosen = p.model.clone();
+        egui::ComboBox::from_id_salt(("local", &p.name))
+            .selected_text(label(&p.model))
+            .width(380.0)
+            .show_ui(ui, |ui| {
+                for n in &names {
+                    ui.selectable_value(&mut chosen, n.clone(), label(n));
+                }
+            });
+        (chosen != p.model).then_some(chosen)
+    }
+
+    fn choose_local(&mut self, provider: &str, model: &str) {
+        let sees = self
+            .ollama
+            .as_ref()
+            .is_some_and(|o| o.status.lock().expect("ollama lock").sees.iter().any(|s| s == model));
+        let images = crate::local::known(model).map_or(sees, |k| k.images);
+        self.settings.models.insert(provider.to_owned(), model.to_owned());
+        self.settings.images.insert(provider.to_owned(), images);
+        self.touch();
+    }
+
+    /// Download, own models and the server's state, under the provider list.
+    fn local_panel(&mut self, ui: &mut egui::Ui, ru: bool, p: &crate::llm::ProviderConfig) {
+        let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+        let Some(ollama) = self.ollama(p) else { return };
+        let st = ollama.status.lock().expect("ollama lock").clone();
+        ui.label(RichText::new(t("Локальная модель (Ollama)", "Local model (Ollama)")).strong());
+        ui.label(
+            RichText::new(t(
+                "Время — весь ответ рядом с Whisper на GTX 1060; качество — доля верных ответов на 8 вопросов собеседования.",
+                "Time is the whole answer beside Whisper on a GTX 1060; quality is the share of 8 interview questions answered right.",
+            ))
+            .weak(),
+        );
+        match st.up {
+            Some(false) => {
+                ui.colored_label(
+                    Color32::from_rgb(240, 179, 91),
+                    t(
+                        "Ollama не отвечает: запустите `ollama serve`.",
+                        "Ollama does not answer: run `ollama serve`.",
+                    ),
+                );
+                if ui.button(t("Проверить ещё раз", "Check again")).clicked() {
+                    ollama.refresh();
+                }
+                return;
+            }
+            None => {
+                ui.label(t("Проверяю Ollama…", "Checking Ollama…"));
+                return;
+            }
+            Some(true) => {}
+        }
+        if let Some((name, done)) = &st.pulling {
+            ui.add(egui::ProgressBar::new(*done).text(format!("{name}: {:.0}%", done * 100.0)));
+        } else if !st.installed.iter().any(|n| n == &p.model) {
+            let size = crate::local::known(&p.model).map(|k| format!(" ({:.1} GB)", k.size_gb));
+            let text =
+                format!("{} {}{}", t("Скачать", "Download"), p.model, size.unwrap_or_default());
+            if ui.button(text).clicked() {
+                ollama.pull(&p.model);
+            }
+        }
+        if let Some(e) = &st.error {
+            ui.colored_label(Color32::from_rgb(240, 120, 110), e);
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(t("Своя модель", "Own model"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.custom_model)
+                    .hint_text("qwen2.5:7b")
+                    .desired_width(200.0),
+            );
+            let name = self.custom_model.trim().to_owned();
+            if ui
+                .add_enabled(
+                    !name.is_empty() && st.pulling.is_none(),
+                    egui::Button::new(t("Скачать и выбрать", "Download and use")),
+                )
+                .clicked()
+            {
+                ollama.pull(&name);
+                self.choose_local(&p.name, &name);
+                self.custom_model.clear();
+            }
+        });
+        ui.label(
+            RichText::new(t(
+                "Любое имя из ollama.com/library. Модели больше 4B рядом с Whisper в 6 ГБ видеопамяти не помещаются и отвечают медленно.",
+                "Any name from ollama.com/library. Models above 4B do not fit beside Whisper in 6 GB of video memory and answer slowly.",
+            ))
+            .weak(),
+        );
     }
 
     fn speech(&mut self, ui: &mut egui::Ui, ru: bool) {
@@ -658,6 +802,26 @@ impl SettingsWindow {
     }
 }
 
+/// "gemma3:4b — ~2 с, ~75%, видит экран", and whether it is downloaded.
+fn local_label(name: &str, installed: bool, ru: bool) -> String {
+    let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+    let mut out = name.to_owned();
+    match crate::local::known(name) {
+        Some(k) => {
+            let speed = if ru { format!("~{} с", k.secs) } else { format!("~{} s", k.secs) };
+            out.push_str(&format!(" — {speed}, ~{}%", k.quality));
+            if k.images {
+                out.push_str(t(", видит экран", ", sees the screen"));
+            }
+        }
+        None => out.push_str(t(" — своя", " — own")),
+    }
+    if !installed {
+        out.push_str(t(" (не скачана)", " (not downloaded)"));
+    }
+    out
+}
+
 /// A multi-line field with a character count and a "default" link; returns the new override
 /// (`None` back to the config) when something changed.
 fn text_area(
@@ -732,5 +896,21 @@ fn keys(
     if ui.button(t("Изменить сочетания в GNOME", "Change shortcuts in GNOME")).clicked()
     {
         asks.push(Ask::ConfigureKeys);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_local_model_says_how_fast_and_how_good_it_is() {
+        assert_eq!(
+            super::local_label("gemma3:4b", true, true),
+            "gemma3:4b — ~2 с, ~75%, видит экран"
+        );
+        assert_eq!(
+            super::local_label("qwen2.5:3b", false, false),
+            "qwen2.5:3b — ~1 s, ~55% (not downloaded)"
+        );
+        assert_eq!(super::local_label("mistral:7b", true, true), "mistral:7b — своя");
     }
 }

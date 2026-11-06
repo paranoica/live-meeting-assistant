@@ -92,7 +92,7 @@ images = false        # text-only: gets the transcript without the screenshot
 name = "ollama"
 kind = "openai"
 base_url = "http://127.0.0.1:11434/v1"
-model = "llama3.2-vision"
+model = "gemma3:4b"   # ~2 s per answer beside Whisper on a GTX 1060; the settings window lists others
 # No api_key_env: local, always tried when reached. On a machine shared with other users,
 # whoever listens on that port while Ollama is down gets the transcript and the screenshot.
 

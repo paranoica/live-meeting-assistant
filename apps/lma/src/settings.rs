@@ -28,6 +28,9 @@ pub struct Settings {
     /// Provider name to model.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, String>,
+    /// Provider name to whether its model takes the screenshot; set with a local model.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub images: BTreeMap<String, bool>,
     /// `stt.engine`.
     pub engine: Option<String>,
     /// `stt.language`.
@@ -106,6 +109,7 @@ impl Settings {
         set(&mut llm.order, self.order.as_ref());
         for p in &mut llm.providers {
             set(&mut p.model, self.models.get(&p.name));
+            set(&mut p.images, self.images.get(&p.name));
         }
         set(&mut cfg.stt.engine, self.engine.as_ref());
         set(&mut cfg.stt.language, self.speech_language.as_ref());
@@ -153,6 +157,7 @@ mod tests {
                 ("ghost".to_owned(), "x".to_owned()),
             ]
             .into(),
+            images: [("ollama".to_owned(), false)].into(),
             engine: Some("parakeet".into()),
             source: Some(AudioSource::System),
             show_drafts: Some(false),
@@ -167,6 +172,7 @@ mod tests {
         assert_eq!(cfg.llm.order, ["ollama", "claude"]);
         assert_eq!(cfg.llm.providers[1].model, "qwen3");
         assert_eq!(cfg.llm.providers[0].model, "opus", "untouched provider keeps its model");
+        assert!(!cfg.llm.providers[1].images && cfg.llm.providers[0].images);
         assert_eq!(cfg.stt.engine, "parakeet");
         assert_eq!(cfg.audio.source, AudioSource::System);
         assert_eq!((cfg.stt.show_drafts, cfg.llm.wait_for), (false, WaitFor::Speculate));

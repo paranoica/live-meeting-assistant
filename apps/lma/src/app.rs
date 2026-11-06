@@ -111,6 +111,8 @@ struct Core {
     /// The recogniser threads of the current engine setting; a new setting's threads wait
     /// for these to end before they load.
     stt_threads: Vec<std::thread::JoinHandle<()>>,
+    /// Keeps the local model loaded while it is the one that would answer.
+    warming: Option<JoinHandle<()>>,
 }
 
 /// What a (re)started capture feeds into.
@@ -152,6 +154,8 @@ struct Left {
     drafts: Arc<Backlog>,
     /// False when there is no draft pass or its engine failed to load.
     draft_up: Arc<AtomicBool>,
+    /// The final pass has loaded its engine, or failed to: the GPU holds what it will hold.
+    loaded: Arc<AtomicBool>,
 }
 
 /// One utterance on its way to a recogniser.
@@ -280,6 +284,7 @@ fn start_lanes(
         finals: Arc::default(),
         drafts: Arc::default(),
         draft_up: Arc::new(AtomicBool::new(draft.is_some())),
+        loaded: Arc::new(AtomicBool::new(false)),
     };
     let (fin_tx, fin_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
     let mut threads = vec![spawn_recogniser(
@@ -386,6 +391,9 @@ fn spawn_recogniser(
                 None
             }
         };
+        if pass == Pass::Final {
+            left.loaded.store(true, Ordering::SeqCst);
+        }
         let backlog = match pass {
             Pass::Final => &left.finals,
             Pass::Draft => &left.drafts,
@@ -649,7 +657,9 @@ async fn core(
         audio,
         feed,
         stt_threads,
+        warming: None,
     };
+    core.warm_local();
     core.hub.status("listening");
 
     loop {
@@ -960,7 +970,8 @@ impl Core {
                 .map(|p| p.iter().map(|p| (p.name.clone(), p.model.clone())).collect::<Vec<_>>())
                 .ok()
         };
-        if route(&cfg) != route(&self.cfg) {
+        let new_route = route(&cfg) != route(&self.cfg);
+        if new_route {
             match cfg.ordered_providers().and_then(|p| Router::new(p, Timeouts::default())) {
                 Ok(router) => self.router = Arc::new(router),
                 Err(e) => tracing::warn!("providers not changed: {e:#}"),
@@ -986,6 +997,9 @@ impl Core {
         let new_stt = stt(&cfg) != stt(&self.cfg);
         let new_source = cfg.audio.source != self.cfg.audio.source;
         self.cfg = cfg;
+        if new_route || new_stt {
+            self.warm_local();
+        }
         if new_stt {
             self.restart_recogniser();
         } else if new_source && self.audio.is_some() {
@@ -1013,6 +1027,36 @@ impl Core {
         if self.audio.is_some() {
             self.restart_capture();
         }
+    }
+
+    /// Loads the local model ahead of the first ask and keeps it loaded, when it is the first
+    /// provider that would answer. It waits for Whisper: loaded first, the model could leave
+    /// Whisper no room on the GPU.
+    fn warm_local(&mut self) {
+        const KEEP: Duration = Duration::from_secs(600);
+        if let Some(h) = self.warming.take() {
+            h.abort();
+        }
+        let usable = self
+            .cfg
+            .ordered_providers()
+            .ok()
+            .and_then(|p| p.into_iter().find(|p| crate::llm::resolve_key(p).is_ok()));
+        let Some(p) = usable.filter(crate::local::is_ollama) else { return };
+        let Some(root) = crate::local::api_root(&p) else { return };
+        let loaded = self.feed.lanes.left.loaded.clone();
+        self.warming = Some(tokio::spawn(async move {
+            while !loaded.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            loop {
+                match crate::local::warm(&root, &p.model, KEEP).await {
+                    Ok(()) => tracing::info!(model = %p.model, "local model loaded"),
+                    Err(e) => tracing::warn!(model = %p.model, "local model not loaded: {e:#}"),
+                }
+                tokio::time::sleep(KEEP - Duration::from_secs(60)).await;
+            }
+        }));
     }
 
     fn restart_capture(&mut self) {
@@ -1857,6 +1901,7 @@ mod tests {
             finals: Arc::default(),
             drafts: Arc::default(),
             draft_up: Arc::new(AtomicBool::new(true)),
+            loaded: Arc::new(AtomicBool::new(true)),
         };
         left.finals.add(1);
         let (tr, l) = (transcript.clone(), left.clone());
@@ -1948,6 +1993,7 @@ mod tests {
             audio: None,
             feed,
             stt_threads,
+            warming: None,
         }
     }
 

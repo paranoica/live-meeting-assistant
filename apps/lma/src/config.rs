@@ -496,18 +496,33 @@ impl Config {
 /// Used when the config file defines no providers. Only Claude has a model preset; the
 /// others need a model name in the config file because their line-ups change often.
 fn builtin_providers() -> Vec<ProviderConfig> {
-    vec![ProviderConfig {
-        name: "claude".into(),
-        kind: crate::llm::Kind::Anthropic,
-        model: "claude-opus-5-5".into(),
-        base_url: None,
-        api_key_env: Some("ANTHROPIC_API_KEY".into()),
-        images: true,
-        max_tokens: None,
-        effort: Some("low".into()),
-        fallbacks: true,
-        extra_body: None,
-    }]
+    vec![
+        ProviderConfig {
+            name: "claude".into(),
+            kind: crate::llm::Kind::Anthropic,
+            model: "claude-opus-5-5".into(),
+            base_url: None,
+            api_key_env: Some("ANTHROPIC_API_KEY".into()),
+            images: true,
+            max_tokens: None,
+            effort: Some("low".into()),
+            fallbacks: true,
+            extra_body: None,
+        },
+        // Without a key, answers come from a local model; see crate::local for the choice.
+        ProviderConfig {
+            name: "ollama".into(),
+            kind: crate::llm::Kind::Openai,
+            model: crate::local::CATALOG[0].name.into(),
+            base_url: Some("http://127.0.0.1:11434/v1".into()),
+            api_key_env: None,
+            images: crate::local::CATALOG[0].images,
+            max_tokens: None,
+            effort: None,
+            fallbacks: true,
+            extra_body: None,
+        },
+    ]
 }
 
 pub const EXAMPLE: &str = include_str!("../config.example.toml");
@@ -548,11 +563,14 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_gives_defaults_with_claude() {
+    fn missing_file_gives_defaults_with_claude_then_a_local_model() {
         let cfg = Config::load(Path::new("/nonexistent/lma/config.toml")).unwrap();
         assert_eq!(cfg.audio.mode, AudioMode::Pipewire);
-        assert_eq!(cfg.llm.providers.len(), 1);
-        assert_eq!(cfg.llm.providers[0].model, "claude-opus-5-5");
+        let p = &cfg.llm.providers;
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].model, "claude-opus-5-5");
+        assert!(crate::local::is_ollama(&p[1]) && p[1].api_key_env.is_none(), "no key needed");
+        assert_eq!(p[1].model, "gemma3:4b");
     }
 
     #[test]

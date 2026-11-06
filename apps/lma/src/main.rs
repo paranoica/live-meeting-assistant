@@ -10,6 +10,7 @@ mod control;
 mod hub;
 mod i18n;
 mod llm;
+mod local;
 mod md;
 mod overlay;
 mod portal;
