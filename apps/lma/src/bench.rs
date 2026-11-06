@@ -89,7 +89,8 @@ pub struct Options {
 
 /// Runs every `<name>.wav` in `dir` that has `<name>.txt` in `texts` and prints, per file,
 /// the error rates and how long recognition took. The recognised text goes next to the WAV as
-/// `<name>.<model>.txt`.
+/// `<name>.<model>.txt`, and per utterance (start, end, ms, language, text) as
+/// `<name>.<model>.tsv`.
 ///
 /// # Errors
 /// When the models cannot be loaded or a file cannot be read.
@@ -159,6 +160,7 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
         let mut heard = Vec::new();
         let mut langs = Vec::new();
         let mut took = Vec::new();
+        let mut rows = String::new();
         for seg in segments {
             // Timestamps are in hundredths of a second.
             let a = ((seg.start / 100.0 * rate) as usize).min(audio.len());
@@ -173,12 +175,22 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
             }
             let t = Instant::now();
             let h = stt.hear(&audio[a..b])?;
-            took.push(t.elapsed());
+            let spent = t.elapsed();
+            took.push(spent);
+            rows.push_str(&format!(
+                "{:.2}\t{:.2}\t{}\t{}\t{}\n",
+                a as f32 / rate,
+                b as f32 / rate,
+                spent.as_millis(),
+                h.lang.unwrap_or("?"),
+                h.text.replace(['\t', '\n'], " "),
+            ));
             langs.push(h.lang.unwrap_or("?"));
             heard.push(h.text);
         }
         let text = heard.join(" ");
         std::fs::write(o.dir.join(format!("{name}.{tag}.txt")), &text)?;
+        std::fs::write(o.dir.join(format!("{name}.{tag}.tsv")), rows)?;
         let total: Duration = took.iter().sum();
         let secs = audio.len() as f32 / rate;
         took.sort();
