@@ -151,6 +151,14 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
             // Timestamps are in hundredths of a second.
             let a = ((seg.start / 100.0 * rate) as usize).min(audio.len());
             let b = ((seg.end / 100.0 * rate) as usize).clamp(a, audio.len());
+            if std::env::var_os("LMA_BENCH_TRACE").is_some() {
+                eprintln!(
+                    "segment {:.2}-{:.2} s ({} samples)",
+                    a as f32 / rate,
+                    b as f32 / rate,
+                    b - a
+                );
+            }
             let t = Instant::now();
             let h = stt.hear(&audio[a..b])?;
             took.push(t.elapsed());

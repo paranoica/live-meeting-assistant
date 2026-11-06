@@ -23,6 +23,12 @@ mod x11;
 
 use std::path::PathBuf;
 
+#[cfg(all(feature = "whisper", feature = "sherpa"))]
+compile_error!(
+    "build either `whisper` (the default) or `sherpa` (with --no-default-features): their \
+     native libraries crash each other in one binary"
+);
+
 use std::process::ExitCode;
 
 use config::Config;
@@ -196,6 +202,11 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
             "--lang" => o.language = value()?,
             "--cpu" => o.gpu = false,
             "--no-vocab" => o.vocabulary.clear(),
+            "--prompt" => o.vocabulary = value()?,
+            "--dicts" => {
+                let list: Vec<String> = value()?.split(',').map(str::to_owned).collect();
+                o.vocabulary = stt::vocabulary(&list, "");
+            }
             "--engine" => o.engine = value()?,
             "--threads" => o.threads = value()?.parse()?,
             _ if a.starts_with("--") => anyhow::bail!("unknown flag {a}"),

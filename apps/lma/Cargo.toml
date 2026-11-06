@@ -39,5 +39,9 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11
 x11rb = { version = "0.14.0", features = ["shape", "xfixes"] }
 
 [features]
+default = ["whisper"]
+# Whisper on the GPU through Vulkan; needs cmake, vulkan-headers and shaderc to build.
 whisper = ["dep:whisper-rs"]
+# Parakeet or GigaAM on the CPU. Not together with whisper: the two native libraries clash
+# in one binary (std::bad_alloc in whisper.cpp as soon as a prompt is set).
 sherpa = ["dep:sherpa-onnx"]

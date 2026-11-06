@@ -12,11 +12,13 @@ sink_name = "lma_mix"
 loopback_latency_ms = 20
 
 [stt]
+# whisper: Whisper large-v3-turbo on the GPU (Vulkan), the default build. The most accurate
+#          on Russian with English terms; about 2.6 s per utterance on a GTX 1060.
+# parakeet: NVIDIA Parakeet v3, Russian and English, on the CPU, ~0.5 s per utterance but
+#          more mistakes; gigaam: Sber GigaAM v3, Russian only. Both need a build with
+#          --no-default-features --features sherpa.
 # placeholder: no recognition, only "[speech 2.0s]" markers.
-# whisper: Whisper large-v3-turbo on the GPU (Vulkan); build with --features whisper.
-# parakeet: NVIDIA Parakeet v3, Russian and English, on the CPU; build with --features sherpa.
-# gigaam: Sber GigaAM v3, Russian only, on the CPU; build with --features sherpa.
-engine = "placeholder"
+engine = "whisper"
 # model = "/path/to/model"   # default: the usual name in ~/.local/share/lma/models
 gpu = true            # whisper only
 threads = 4           # parakeet and gigaam

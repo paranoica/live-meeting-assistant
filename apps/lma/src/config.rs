@@ -82,7 +82,7 @@ pub struct SttConfig {
 impl Default for SttConfig {
     fn default() -> Self {
         Self {
-            engine: "placeholder".into(),
+            engine: if cfg!(feature = "whisper") { "whisper" } else { "placeholder" }.into(),
             model: None,
             gpu: true,
             threads: 4,

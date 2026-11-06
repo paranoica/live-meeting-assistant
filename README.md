@@ -32,7 +32,8 @@ so no window flag or extension can keep a window out of it. What works:
 
 ## Install
 
-Build dependencies (Arch): `rust`, `clang`, `pipewire` (headers included), `libx11`.
+Build dependencies (Arch): `rust`, `clang`, `pipewire` (headers included), `libx11`, and for
+speech recognition `cmake`, `vulkan-headers`, `shaderc`.
 
 ```sh
 cd apps/lma
@@ -51,14 +52,19 @@ lma check-config         # shows which providers have keys
 
 ### Speech recognition
 
-Without a model LMA runs with a placeholder that only marks where someone spoke. Real
-recognition is a build feature plus a model in `~/.local/share/lma/models`:
+The default build recognises speech with Whisper large-v3-turbo on the GPU through Vulkan
+(build dependencies `cmake`, `vulkan-headers`, `shaderc`). It needs its model in
+`~/.local/share/lma/models`; without it LMA runs and says so on the panel.
 
 | `stt.engine` | Build | Model | Runs on |
 |---|---|---|---|
-| `parakeet` | `--features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; Russian, English and 23 more |
-| `gigaam` | `--features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
-| `whisper` | `--features whisper` (needs `cmake`, `vulkan-headers`) | `ggml-large-v3-turbo-q5_0.bin` | GPU through Vulkan |
+| `whisper` (default) | default | `ggml-large-v3-turbo-q5_0.bin` | GPU (Vulkan); ~2.6 s per utterance on a GTX 1060 |
+| `parakeet` | `--no-default-features --features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
+| `gigaam` | `--no-default-features --features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
+
+On our recordings (Russian and English IT and medical text) Whisper made the fewest
+mistakes by far, and the only readable Russian-with-English-terms transcript. The two engine
+families cannot be built into one binary: their native libraries crash each other.
 
 ```sh
 cd ~/.local/share/lma/models   # mkdir -p first
@@ -66,9 +72,9 @@ curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherp
 curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
 ```
 
-`lma bench-stt DIR` (with the `whisper` feature; add `--engine sherpa --model <dir>` for the
-others) measures error rates and latency on recordings with known text; see
-`apps/lma/bench/texts/README.md`.
+`lma bench-stt DIR` measures error rates and latency on recordings with known text (see
+`apps/lma/bench/texts/README.md`); `--dicts it,med`, `--prompt TEXT` and `--no-vocab` change
+Whisper's term hint.
 
 ## Use
 
