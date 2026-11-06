@@ -7,6 +7,7 @@
 
 mod draw;
 mod prefs;
+mod settings;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -46,10 +47,19 @@ pub enum UiEvent {
     Opacity(f32),
     /// Back to the configured size, place, zoom and opacity.
     ResetView,
+    OpenSettings,
     Quit,
 }
 
 pub type Proxy = EventLoopProxy<UiEvent>;
+
+/// What the settings window needs: the config file alone, where its changes go, and the
+/// core to tell.
+pub struct SettingsLink {
+    pub base: crate::config::Config,
+    pub path: std::path::PathBuf,
+    pub tx: mpsc::Sender<crate::settings::Settings>,
+}
 
 pub fn event_loop() -> anyhow::Result<EventLoop<UiEvent>> {
     use winit::platform::x11::EventLoopBuilderExtX11;
@@ -58,7 +68,7 @@ pub fn event_loop() -> anyhow::Result<EventLoop<UiEvent>> {
     builder.build().context("cannot open the X display (XWayland); run with --no-overlay")
 }
 
-struct Gpu {
+pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
@@ -118,10 +128,12 @@ pub struct Overlay {
     /// The window-relative rectangles that take clicks in focus mode, as last sent to X.
     input: Vec<(i16, i16, u16, u16)>,
     repaint_at: Option<Instant>,
+    link: SettingsLink,
+    settings: Option<settings::SettingsWindow>,
 }
 
 impl Overlay {
-    pub fn new(cfg: OverlayConfig, commands: mpsc::Sender<Command>) -> Self {
+    pub fn new(cfg: OverlayConfig, commands: mpsc::Sender<Command>, link: SettingsLink) -> Self {
         let prefs_path = Prefs::path();
         let prefs = prefs_path.as_deref().map(Prefs::load).unwrap_or_default();
         let lang = Lang::resolve(&cfg.language);
@@ -152,6 +164,8 @@ impl Overlay {
             resize: None,
             input: Vec::new(),
             repaint_at: None,
+            link,
+            settings: None,
         }
     }
 
@@ -221,34 +235,8 @@ impl Overlay {
             tracing::warn!("overlay opacity: {e:#}");
         }
 
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(window.clone()).context("create surface")?;
-        let adapter = pollster(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .context("no GPU adapter for the overlay")?;
-        let (device, queue) = pollster(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("lma overlay"),
-            ..Default::default()
-        }))
-        .context("request GPU device")?;
-        let px = window.inner_size();
-        let mut config = surface
-            .get_default_config(&adapter, px.width.max(1), px.height.max(1))
-            .context("surface unsupported")?;
-        let caps = surface.get_capabilities(&adapter);
-        // egui blends in gamma space; an sRGB target would wash its colours out.
-        if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
-            config.format = *f;
-        }
-        if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-            config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
-        }
-        surface.configure(&device, &config);
-        let renderer = Renderer::new(&device, config.format, RendererOptions::default());
+        let gpu = new_gpu(&window)?;
+        let device_limit = gpu.device.limits().max_texture_dimension_2d as usize;
         install_fonts(&self.egui_ctx);
         self.egui_ctx.set_zoom_factor(self.zoom());
         self.egui_state = Some(egui_winit::State::new(
@@ -257,9 +245,9 @@ impl Overlay {
             &window,
             Some(window.scale_factor() as f32),
             None,
-            Some(device.limits().max_texture_dimension_2d as usize),
+            Some(device_limit),
         ));
-        self.gpu = Some(Gpu { device, queue, surface, config, renderer });
+        self.gpu = Some(gpu);
         self.geo = Some(geo);
         self.pos = pos;
         self.x = Some(x);
@@ -312,6 +300,123 @@ impl Overlay {
             let _ = x.move_to(self.pos.0, self.pos.1);
         }
         self.save_prefs();
+    }
+
+    fn open_settings(&mut self, el: &ActiveEventLoop) {
+        if let Some(w) = &self.settings {
+            w.window.focus_window();
+            return;
+        }
+        match self.create_settings(el) {
+            Ok(w) => self.settings = Some(w),
+            Err(e) => tracing::warn!("settings window: {e:#}"),
+        }
+    }
+
+    fn create_settings(&self, el: &ActiveEventLoop) -> anyhow::Result<settings::SettingsWindow> {
+        let attrs = Window::default_attributes()
+            .with_title(settings_title(self.lang))
+            .with_inner_size(winit::dpi::LogicalSize::new(880.0, 640.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(640.0, 420.0));
+        let window = Arc::new(el.create_window(attrs).context("create settings window")?);
+        if self.cfg.hide_from_screencast {
+            // Marks the window for the patched Mutter, as the overlay is.
+            let _ = XWindow::new(x11_window_id(&window)?, true);
+        }
+        let gpu = new_gpu(&window)?;
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx.set_visuals(egui::Visuals::dark());
+        let state = egui_winit::State::new(
+            ctx.clone(),
+            ctx.viewport_id(),
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(gpu.device.limits().max_texture_dimension_2d as usize),
+        );
+        window.request_redraw();
+        Ok(settings::SettingsWindow::new(
+            window,
+            gpu,
+            ctx,
+            state,
+            self.link.base.clone(),
+            self.link.path.clone(),
+            self.link.tx.clone(),
+        ))
+    }
+
+    fn settings_event(&mut self, event: &WindowEvent) {
+        let Some(w) = self.settings.as_mut() else { return };
+        if w.egui_state.on_window_event(&w.window, event).repaint {
+            w.window.request_redraw();
+        }
+        match event {
+            WindowEvent::CloseRequested => self.close_settings(),
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                w.gpu.config.width = size.width;
+                w.gpu.config.height = size.height;
+                w.gpu.surface.configure(&w.gpu.device, &w.gpu.config);
+                w.window.request_redraw();
+            }
+            WindowEvent::RedrawRequested => self.render_settings(),
+            _ => {}
+        }
+    }
+
+    /// Saves anything still settling before the window goes.
+    fn close_settings(&mut self) {
+        if let Some(mut w) = self.settings.take() {
+            w.flush();
+        }
+    }
+
+    fn render_settings(&mut self) {
+        let lang = self.lang;
+        let hotkeys = self.state.hotkeys.clone();
+        let Some(w) = self.settings.as_mut() else { return };
+        let raw = w.egui_state.take_egui_input(&w.window);
+        let mut asks = Vec::new();
+        let ctx = w.ctx.clone();
+        let output = ctx.run_ui(raw, |ui| asks = w.draw(ui, lang, &hotkeys));
+        w.egui_state.handle_platform_output(&w.window, output.platform_output);
+        let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let window = w.window.clone();
+        present(&mut w.gpu, &window, &jobs, &output.textures_delta, output.pixels_per_point);
+        if output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.repaint_delay.is_zero())
+        {
+            window.request_redraw();
+        }
+        for ask in asks {
+            match ask {
+                settings::Ask::Close => self.close_settings(),
+                settings::Ask::ResetView => self.reset_view(),
+                settings::Ask::ConfigureKeys => {
+                    let _ = self.commands.try_send(Command::ConfigureKeys);
+                }
+            }
+        }
+    }
+
+    /// The interface language and subtitle lines take effect on the panel at once.
+    fn apply_local_settings(&mut self) {
+        let Some(w) = &self.settings else { return };
+        let cfg = w.effective();
+        let lang = Lang::resolve(&cfg.overlay.language);
+        if lang != self.lang || cfg.overlay.subtitle_lines != self.cfg.subtitle_lines {
+            if lang != self.lang {
+                w.window.set_title(settings_title(lang));
+            }
+            self.lang = lang;
+            self.cfg.subtitle_lines = cfg.overlay.subtitle_lines;
+            if let Some(win) = &self.window {
+                win.request_redraw();
+            }
+        }
     }
 
     fn save_prefs(&self) {
@@ -485,6 +590,43 @@ impl Overlay {
         }
         Ok(())
     }
+}
+
+fn settings_title(lang: Lang) -> &'static str {
+    if lang == Lang::Ru { "LMA — настройки" } else { "LMA settings" }
+}
+
+/// A wgpu device and surface for one window, with egui's renderer on it.
+fn new_gpu(window: &Arc<Window>) -> anyhow::Result<Gpu> {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let surface = instance.create_surface(window.clone()).context("create surface")?;
+    let adapter = pollster(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: Some(&surface),
+        force_fallback_adapter: false,
+    }))
+    .context("no GPU adapter for the overlay")?;
+    let (device, queue) = pollster(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("lma overlay"),
+        ..Default::default()
+    }))
+    .context("request GPU device")?;
+    let px = window.inner_size();
+    let mut config = surface
+        .get_default_config(&adapter, px.width.max(1), px.height.max(1))
+        .context("surface unsupported")?;
+    let caps = surface.get_capabilities(&adapter);
+    // egui blends in gamma space; an sRGB target would wash its colours out.
+    if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
+        config.format = *f;
+    }
+    if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
+        config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
+    }
+    surface.configure(&device, &config);
+    let renderer = Renderer::new(&device, config.format, RendererOptions::default());
+    Ok(Gpu { device, queue, surface, config, renderer })
 }
 
 fn present(
@@ -663,11 +805,16 @@ impl ApplicationHandler<UiEvent> for Overlay {
             UiEvent::Zoom(step) => self.act(Action::Zoom(step)),
             UiEvent::Opacity(step) => self.act(Action::Opacity(step)),
             UiEvent::ResetView => self.reset_view(),
+            UiEvent::OpenSettings => self.open_settings(el),
             UiEvent::Quit => el.exit(),
         }
     }
 
-    fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.settings.as_ref().is_some_and(|w| w.window.id() == id) {
+            self.settings_event(&event);
+            return;
+        }
         if let (Some(window), Some(st)) = (self.window.as_ref(), self.egui_state.as_mut())
             && st.on_window_event(window, &event).repaint
         {
@@ -696,15 +843,14 @@ impl ApplicationHandler<UiEvent> for Overlay {
     /// Wakes once a second while the recording clock runs, and when egui asked for a frame
     /// (hover fades, the spinner).
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let settle = self.settings.as_mut().and_then(settings::SettingsWindow::settle);
+        self.apply_local_settings();
         let now = Instant::now();
         let tick = self.state.recording.then(|| {
             let into = self.recorded().subsec_millis();
             now + Duration::from_millis(u64::from(1000 - into))
         });
-        let wake = match (tick, self.repaint_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let wake = [tick, self.repaint_at, settle].into_iter().flatten().min();
         match wake {
             Some(at) if at <= now => {
                 if let Some(w) = &self.window {

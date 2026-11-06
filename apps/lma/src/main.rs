@@ -13,6 +13,7 @@ mod llm;
 mod md;
 mod overlay;
 mod portal;
+mod settings;
 mod stt;
 mod transcript;
 mod web;
@@ -21,6 +22,8 @@ mod wer;
 mod x11;
 
 use std::path::PathBuf;
+
+use anyhow::Context as _;
 use std::process::ExitCode;
 
 use config::Config;
@@ -85,9 +88,13 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         "run" => {
             let flags = Flags::parse(rest, &["--no-overlay", "--no-web"])?;
             let config_path = flags.config_path();
-            let config = Config::load(&config_path)?;
+            let base = Config::load(&config_path)?;
+            let mut config = base.clone();
+            settings::Settings::load(&settings::Settings::path(&config_path)).apply(&mut config);
+            config.validate().context("settings.toml beside the config")?;
             app::run(app::Options {
                 config,
+                base,
                 config_path,
                 overlay: !flags.has("--no-overlay"),
                 web: !flags.has("--no-web"),

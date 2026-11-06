@@ -18,11 +18,15 @@ use crate::control::{self, Command};
 use crate::hub::{AskKind, Hub, Turn};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
 use crate::overlay::{self, Overlay, Proxy, UiEvent};
+use crate::settings::Settings;
 use crate::transcript::{Speaker, Transcript, looks_like_question};
 use crate::{portal, web};
 
 pub struct Options {
+    /// The config file with the settings window's changes laid over.
     pub config: Config,
+    /// The config file alone, which the settings window changes are laid over again.
+    pub base: Config,
     pub config_path: std::path::PathBuf,
     pub overlay: bool,
     pub web: bool,
@@ -41,9 +45,12 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
     let hub = Hub::new(opts.config.overlay.subtitle_lines.max(8));
     let (done_tx, done_rx) = oneshot::channel::<anyhow::Result<()>>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
+    let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
 
     let overlay_on = opts.overlay && opts.config.overlay.enabled;
     let overlay_cfg = opts.config.overlay.clone();
+    let base_cfg = opts.base.clone();
+    let settings_path = Settings::path(&opts.config_path);
     if overlay_on {
         let el = overlay::event_loop()?;
         let proxy = el.create_proxy();
@@ -55,11 +62,13 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
         let core_proxy = proxy.clone();
         let ui_cmds = cmd_tx.clone();
         rt.spawn(async move {
-            let result = core(opts, hub, Some(core_proxy.clone()), (cmd_tx, cmd_rx)).await;
+            let result =
+                core(opts, hub, Some(core_proxy.clone()), (cmd_tx, cmd_rx), settings_rx).await;
             let _ = core_proxy.send_event(UiEvent::Quit);
             let _ = done_tx.send(result);
         });
-        let mut ui = Overlay::new(overlay_cfg, ui_cmds);
+        let link = overlay::SettingsLink { base: base_cfg, path: settings_path, tx: settings_tx };
+        let mut ui = Overlay::new(overlay_cfg, ui_cmds, link);
         el.run_app(&mut ui).context("overlay event loop")?;
         let result =
             rt.block_on(async { tokio::time::timeout(Duration::from_secs(3), done_rx).await });
@@ -70,7 +79,8 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
         }
     } else {
         rt.spawn(async move {
-            let result = core(opts, hub, None, (cmd_tx, cmd_rx)).await;
+            drop(settings_tx);
+            let result = core(opts, hub, None, (cmd_tx, cmd_rx), settings_rx).await;
             let _ = done_tx.send(result);
         });
         let result = rt.block_on(done_rx).unwrap_or(Ok(()));
@@ -81,6 +91,10 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
 
 struct Core {
     cfg: Config,
+    /// The config file alone; settings from the window are laid over it.
+    base: Config,
+    /// Opens GNOME's shortcut dialog in the running portal session.
+    keys_tx: Option<mpsc::Sender<()>>,
     config_path: std::path::PathBuf,
     hub: Hub,
     ui: Option<Proxy>,
@@ -184,8 +198,10 @@ async fn core(
     hub: Hub,
     ui: Option<Proxy>,
     (cmd_tx, mut cmd_rx): (mpsc::Sender<Command>, mpsc::Receiver<Command>),
+    mut settings_rx: mpsc::Receiver<Settings>,
 ) -> anyhow::Result<()> {
     let cfg = opts.config;
+    let base = opts.base;
     let config_path = opts.config_path;
     hub.set_hotkeys(configured_labels(&cfg.hotkeys));
     let sock = control::socket_path()?;
@@ -243,15 +259,18 @@ async fn core(
     } else {
         None
     };
+    let mut keys_tx = None;
     if cfg.hotkeys.portal
         && let Some(conn) = portal.clone()
     {
         let shortcuts = shortcuts(&cfg.hotkeys);
         let tx = cmd_tx.clone();
         let labels = hub.clone();
+        let (configure_tx, configure_rx) = mpsc::channel(1);
+        keys_tx = Some(configure_tx);
         tokio::spawn(async move {
             let bound = move |map| labels.set_hotkeys(map);
-            if let Err(e) = portal::run_shortcuts(conn, shortcuts, bound, tx).await {
+            if let Err(e) = portal::run_shortcuts(conn, shortcuts, bound, tx, configure_rx).await {
                 tracing::warn!(
                     "global shortcuts unavailable ({e:#}); bind a GNOME custom shortcut to `lma ask`"
                 );
@@ -283,6 +302,8 @@ async fn core(
 
     let mut core = Core {
         cfg,
+        base,
+        keys_tx,
         config_path,
         hub,
         ui,
@@ -305,6 +326,7 @@ async fn core(
                 if cmd == Command::Quit { break; }
             }
             Some(cmd) = cmd_rx.recv() => { core.handle(cmd); }
+            Some(s) = settings_rx.recv() => core.apply_settings(&s),
             Some(err) = audio_err_rx.recv() => {
                 tracing::error!("{err}");
                 // The capture is dead: stop pretending to record, so `record` can restart it.
@@ -480,7 +502,17 @@ impl Core {
             Command::ZoomOut => self.to_overlay(UiEvent::Zoom(-ZOOM_STEP)),
             Command::OpacityUp => self.to_overlay(UiEvent::Opacity(OPACITY_STEP)),
             Command::OpacityDown => self.to_overlay(UiEvent::Opacity(-OPACITY_STEP)),
-            Command::Settings => open_settings(&self.config_path),
+            Command::Settings => match &self.ui {
+                Some(_) => self.to_overlay(UiEvent::OpenSettings),
+                None => open_settings(&self.config_path),
+            },
+            Command::ConfigureKeys => match &self.keys_tx {
+                Some(tx) => {
+                    let _ = tx.try_send(());
+                    "ok".into()
+                }
+                None => "err global shortcuts are off ([hotkeys] portal = false)".into(),
+            },
             Command::ResetView => self.to_overlay(UiEvent::ResetView),
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
             Command::Status => {
@@ -498,6 +530,62 @@ impl Core {
                 )
             }
             Command::Quit => "ok bye".into(),
+        }
+    }
+
+    /// Lays the window's settings over the config file and puts the result to work: the next
+    /// ask uses the new prompts and window at once; a new engine, language or word list
+    /// reloads the recogniser, and a new source restarts capture.
+    fn apply_settings(&mut self, s: &Settings) {
+        let mut cfg = self.base.clone();
+        s.apply(&mut cfg);
+        if let Err(e) = cfg.validate() {
+            tracing::warn!("settings not applied: {e:#}");
+            return;
+        }
+        let stt = |c: &Config| {
+            (
+                c.stt.engine.clone(),
+                c.stt.language.clone(),
+                c.stt.dictionaries.clone(),
+                c.stt.words.clone(),
+            )
+        };
+        let new_stt = stt(&cfg) != stt(&self.cfg);
+        let new_source = cfg.audio.source != self.cfg.audio.source;
+        self.cfg = cfg;
+        if new_stt {
+            self.restart_recogniser();
+        } else if new_source && self.audio.is_some() {
+            self.restart_capture();
+        }
+    }
+
+    fn restart_recogniser(&mut self) {
+        let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
+        let (heard_tx, heard_rx) = mpsc::channel(16);
+        if let Err(e) = spawn_recogniser(self.cfg.stt.clone(), jobs_rx, heard_tx, self.hub.clone())
+        {
+            tracing::error!("speech recognition: {e:#}");
+            return;
+        }
+        self.hub.notice(None);
+        tokio::spawn(take_heard(heard_rx, self.feed.clone()));
+        // The old thread ends once the capture holding its queue is gone.
+        self.feed.jobs = jobs_tx;
+        if self.audio.is_some() {
+            self.restart_capture();
+        }
+    }
+
+    fn restart_capture(&mut self) {
+        self.audio = None;
+        match start_audio(&self.cfg, self.feed.clone()) {
+            Ok(guard) => self.audio = Some(guard),
+            Err(e) => {
+                self.hub.recording(false);
+                self.hub.notice(Some(&format!("cannot restart capture: {e:#}")));
+            }
         }
     }
 

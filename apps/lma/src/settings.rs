@@ -1,0 +1,192 @@
+//! What the settings window changed, kept in `settings.toml` next to the config and laid over
+//! it on load. A field left out means "as in the config"; "default" in the window removes it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// `overlay.language`.
+    pub language: Option<String>,
+    pub subtitle_lines: Option<usize>,
+    pub source: Option<AudioSource>,
+    pub context_secs: Option<u32>,
+    pub remember: Option<bool>,
+    pub screenshot: Option<bool>,
+    pub answer_language: Option<AnswerLanguage>,
+    pub answer_format: Option<AnswerFormat>,
+    pub code_language: Option<String>,
+    pub about: Option<String>,
+    pub solve_task: Option<String>,
+    /// `llm.order`.
+    pub order: Option<Vec<String>>,
+    /// Provider name to model.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, String>,
+    /// `stt.engine`.
+    pub engine: Option<String>,
+    /// `stt.language`.
+    pub speech_language: Option<String>,
+    pub dictionaries: Option<Vec<String>>,
+    pub words: Option<String>,
+}
+
+impl Settings {
+    /// `settings.toml` beside the config file.
+    pub fn path(config: &Path) -> PathBuf {
+        config.with_file_name("settings.toml")
+    }
+
+    /// A missing file is no changes; a broken one too, with a warning, so a bad edit never
+    /// keeps LMA from starting.
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
+        toml::from_str(&text).unwrap_or_else(|e| {
+            tracing::warn!("{}: {e}; using the config alone", path.display());
+            Self::default()
+        })
+    }
+
+    /// Written to a temporary file and renamed; no changes at all removes the file.
+    ///
+    /// # Errors
+    /// When the directory or the file cannot be written.
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if *self == Self::default() {
+            return match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            };
+        }
+        let dir = path.parent().ok_or_else(|| anyhow::anyhow!("settings path has no parent"))?;
+        std::fs::create_dir_all(dir)?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, toml::to_string(self)?)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn apply(&self, cfg: &mut Config) {
+        fn set<T: Clone>(to: &mut T, from: Option<&T>) {
+            if let Some(v) = from {
+                *to = v.clone();
+            }
+        }
+        set(&mut cfg.overlay.language, self.language.as_ref());
+        set(&mut cfg.overlay.subtitle_lines, self.subtitle_lines.as_ref());
+        set(&mut cfg.audio.source, self.source.as_ref());
+        let llm = &mut cfg.llm;
+        set(&mut llm.context_secs, self.context_secs.as_ref());
+        set(&mut llm.remember, self.remember.as_ref());
+        set(&mut llm.screenshot, self.screenshot.as_ref());
+        set(&mut llm.answer_language, self.answer_language.as_ref());
+        set(&mut llm.answer_format, self.answer_format.as_ref());
+        set(&mut llm.code_language, self.code_language.as_ref());
+        set(&mut llm.about, self.about.as_ref());
+        set(&mut llm.solve_task, self.solve_task.as_ref());
+        set(&mut llm.order, self.order.as_ref());
+        for p in &mut llm.providers {
+            set(&mut p.model, self.models.get(&p.name));
+        }
+        set(&mut cfg.stt.engine, self.engine.as_ref());
+        set(&mut cfg.stt.language, self.speech_language.as_ref());
+        set(&mut cfg.stt.dictionaries, self.dictionaries.as_ref());
+        set(&mut cfg.stt.words, self.words.as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        std::env::temp_dir()
+            .join(format!("lma-settings-{}-{name}", std::process::id()))
+            .join("settings.toml")
+    }
+
+    #[test]
+    fn it_lives_beside_the_config() {
+        assert_eq!(
+            Settings::path(Path::new("/x/lma/config.toml")),
+            PathBuf::from("/x/lma/settings.toml")
+        );
+    }
+
+    #[test]
+    fn only_what_was_changed_overrides_the_config() {
+        let mut cfg = Config::default();
+        cfg.llm.providers = vec![provider("claude", "opus"), provider("ollama", "llama")];
+        let base = cfg.clone();
+        Settings::default().apply(&mut cfg);
+        assert_eq!(format!("{cfg:?}"), format!("{base:?}"), "no changes, no difference");
+        let s = Settings {
+            language: Some("en".into()),
+            context_secs: Some(60),
+            remember: Some(false),
+            answer_format: Some(AnswerFormat::Natural),
+            about: Some("backend on Go".into()),
+            order: Some(vec!["ollama".into(), "claude".into()]),
+            models: [
+                ("ollama".to_owned(), "qwen3".to_owned()),
+                ("ghost".to_owned(), "x".to_owned()),
+            ]
+            .into(),
+            engine: Some("parakeet".into()),
+            source: Some(AudioSource::System),
+            ..Settings::default()
+        };
+        s.apply(&mut cfg);
+        assert_eq!(cfg.overlay.language, "en");
+        assert_eq!((cfg.llm.context_secs, cfg.llm.remember), (60, false));
+        assert_eq!(cfg.llm.answer_format, AnswerFormat::Natural);
+        assert_eq!(cfg.llm.about, "backend on Go");
+        assert_eq!(cfg.llm.order, ["ollama", "claude"]);
+        assert_eq!(cfg.llm.providers[1].model, "qwen3");
+        assert_eq!(cfg.llm.providers[0].model, "opus", "untouched provider keeps its model");
+        assert_eq!(cfg.stt.engine, "parakeet");
+        assert_eq!(cfg.audio.source, AudioSource::System);
+        assert_eq!(cfg.llm.screenshot, base.llm.screenshot, "unset stays as configured");
+        assert_eq!(cfg.stt.language, base.stt.language);
+    }
+
+    fn provider(name: &str, model: &str) -> crate::llm::ProviderConfig {
+        let text = format!("name = \"{name}\"\nkind = \"openai\"\nmodel = \"{model}\"\n");
+        toml::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn saved_settings_come_back_and_no_changes_leave_no_file() {
+        let path = tmp("rt");
+        let s = Settings {
+            words: Some("Иванов, LMA".into()),
+            dictionaries: Some(vec!["it".into(), "med".into()]),
+            answer_language: Some(AnswerLanguage::Ru),
+            models: [("claude".to_owned(), "opus".to_owned())].into(),
+            ..Settings::default()
+        };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        Settings::default().save(&path).unwrap();
+        assert!(!path.exists());
+        assert_eq!(Settings::load(&path), Settings::default());
+        Settings { remember: Some(false), ..Settings::default() }.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.trim(), "remember = false", "nothing but what was changed");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_broken_file_means_no_changes() {
+        let path = tmp("bad");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "remember = \"maybe\"").unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}

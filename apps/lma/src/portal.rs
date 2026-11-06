@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
+use ashpd::desktop::global_shortcuts::{
+    BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, NewShortcut,
+};
 use ashpd::desktop::screenshot::{ScreenshotOptions, ScreenshotProxy};
 use ashpd::zbus;
 use futures_util::StreamExt;
@@ -62,15 +64,17 @@ pub struct Shortcut {
 }
 
 /// Binds the shortcuts, reports the triggers the desktop actually bound (the user may change
-/// them in GNOME's dialog) and forwards activations as commands until the session ends.
+/// them in GNOME's dialog, now or later from the settings window) and forwards activations as
+/// commands until the session ends. Each message on `configure` opens GNOME's dialog again.
 ///
 /// # Errors
 /// When the portal has no GlobalShortcuts or the user declines the binding.
 pub async fn run_shortcuts(
     conn: zbus::Connection,
     shortcuts: Vec<Shortcut>,
-    bound_to: impl FnOnce(BTreeMap<String, String>),
+    bound_to: impl Fn(BTreeMap<String, String>),
     tx: mpsc::Sender<Command>,
+    mut configure: mpsc::Receiver<()>,
 ) -> anyhow::Result<()> {
     let portal = GlobalShortcuts::with_connection(conn).await?;
     let session = portal.create_session(Default::default()).await?;
@@ -82,20 +86,37 @@ pub async fn run_shortcuts(
         .bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default())
         .await?
         .response()?;
-    let mut labels = BTreeMap::new();
-    for s in bound.shortcuts() {
-        tracing::info!("shortcut {}: {}", s.id(), s.trigger_description());
-        labels.insert(s.id().to_owned(), crate::i18n::accel_label(s.trigger_description()));
-    }
-    bound_to(labels);
+    let labels = |list: &[ashpd::desktop::global_shortcuts::Shortcut]| {
+        let mut labels = BTreeMap::new();
+        for s in list {
+            tracing::info!("shortcut {}: {}", s.id(), s.trigger_description());
+            labels.insert(s.id().to_owned(), crate::i18n::accel_label(s.trigger_description()));
+        }
+        labels
+    };
+    bound_to(labels(bound.shortcuts()));
     let mut activated = portal.receive_activated().await?;
-    while let Some(event) = activated.next().await {
-        let Some(cmd) = shortcuts.iter().find(|s| s.id == event.shortcut_id()).map(|s| s.command)
-        else {
-            continue;
-        };
-        if tx.send(cmd).await.is_err() {
-            break;
+    let mut changed = portal.receive_shortcuts_changed().await?;
+    loop {
+        tokio::select! {
+            Some(event) = activated.next() => {
+                let Some(cmd) =
+                    shortcuts.iter().find(|s| s.id == event.shortcut_id()).map(|s| s.command)
+                else {
+                    continue;
+                };
+                if tx.send(cmd).await.is_err() {
+                    break;
+                }
+            }
+            Some(event) = changed.next() => bound_to(labels(event.shortcuts())),
+            Some(()) = configure.recv() => {
+                let options = ConfigureShortcutsOptions::default();
+                if let Err(e) = portal.configure_shortcuts(&session, None, options).await {
+                    tracing::warn!("cannot open GNOME's shortcut settings: {e}");
+                }
+            }
+            else => break,
         }
     }
     drop(session);

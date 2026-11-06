@@ -384,7 +384,9 @@ impl Config {
             .collect()
     }
 
-    fn validate(&self) -> anyhow::Result<()> {
+    /// # Errors
+    /// When a value is out of range or names something that does not exist.
+    pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.stt.silence_dbfs.is_finite() && (-120.0..=0.0).contains(&self.stt.silence_dbfs),
             "stt.silence_dbfs must be a number in -120..=0"

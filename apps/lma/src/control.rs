@@ -27,6 +27,8 @@ pub enum Command {
     OpacityDown,
     Settings,
     ResetView,
+    /// Opens GNOME's dialog for LMA's shortcuts; sent by the settings window.
+    ConfigureKeys,
 }
 
 impl Command {
@@ -49,6 +51,7 @@ impl Command {
             "opacity-down" => Self::OpacityDown,
             "settings" => Self::Settings,
             "reset-view" => Self::ResetView,
+            "configure-keys" => Self::ConfigureKeys,
             _ => return None,
         })
     }
@@ -72,6 +75,7 @@ impl Command {
             Self::OpacityDown => "opacity-down",
             Self::Settings => "settings",
             Self::ResetView => "reset-view",
+            Self::ConfigureKeys => "configure-keys",
         }
     }
 }
