@@ -124,6 +124,15 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             let path = flags.config_path();
             let cfg = Config::load(&path)?;
             println!("{}: ok (audio: {:?})", path.display(), cfg.audio.mode);
+            #[cfg(feature = "whisper")]
+            if let Some(d) = whisper_rs::vulkan::list_devices().first() {
+                println!(
+                    "  gpu: {}, {} of {} MB free",
+                    d.name,
+                    d.vram.free >> 20,
+                    d.vram.total >> 20
+                );
+            }
             let vars: Vec<String> =
                 cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;

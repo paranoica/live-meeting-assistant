@@ -237,6 +237,17 @@ impl Backlog {
     }
 }
 
+/// Ollama's address and the model, when a local model is the first provider that would answer.
+fn local_model(cfg: &Config) -> Option<(String, String)> {
+    let usable = cfg
+        .ordered_providers()
+        .ok()
+        .and_then(|p| p.into_iter().find(|p| crate::llm::resolve_key(p).is_ok()))?;
+    crate::local::is_ollama(&usable)
+        .then(|| Some((crate::local::api_root(&usable)?, usable.model)))
+        .flatten()
+}
+
 /// How long an ask waits for the last words to be recognised before it goes anyway.
 const SETTLE_LIMIT: Duration = Duration::from_secs(4);
 
@@ -255,10 +266,41 @@ fn start_recognisers(
     let (fin, draft) = crate::stt::passes(cfg);
     let load =
         |c: SttConfig| -> Engine { (c.engine.clone(), Box::new(move || crate::stt::engine(&c))) };
+    // In hybrid the drafts stand in for Whisper when it has no room; alone, Parakeet does.
+    let fin: Engine = if draft.is_none() && fin.engine == "whisper" {
+        let hub = hub.clone();
+        let alt = crate::stt::parakeet(&fin);
+        (
+            fin.engine.clone(),
+            Box::new(move || {
+                or_instead(crate::stt::engine(&fin), &hub, move || crate::stt::engine(&alt))
+            }),
+        )
+    } else {
+        load(fin)
+    };
     let voices = crate::voices::model_path(cfg).map(|model| -> VoiceLoad {
         (Box::new(move || crate::voices::load(&model)), prints.clone())
     });
-    start_lanes(load(fin), draft.map(load), voices, hub, after)
+    start_lanes(fin, draft.map(load), voices, hub, after)
+}
+
+/// `loaded`, or when the GPU had no room for it, `instead`, saying so in the window.
+fn or_instead(
+    loaded: anyhow::Result<Box<dyn Hear>>,
+    hub: &Hub,
+    instead: impl FnOnce() -> anyhow::Result<Box<dyn Hear>>,
+) -> anyhow::Result<Box<dyn Hear>> {
+    match loaded {
+        Err(e) if e.downcast_ref::<crate::stt::NoGpuRoom>().is_some() => {
+            let why = format!("{e:#}; Parakeet recognises instead");
+            let other = instead().map_err(|other| e.context(format!("{other:#}")))?;
+            tracing::warn!("{why}");
+            hub.notice(Some(&why));
+            Ok(other)
+        }
+        r => r,
+    }
 }
 
 /// The lanes, what they hand back, and their threads.
@@ -624,6 +666,12 @@ async fn core(
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
     let prints = Arc::new(Mutex::new(crate::voices::Prints::new(crate::voices::THRESHOLD)));
+    // Kept loaded by an earlier run, the local model would leave Whisper no room on the GPU.
+    if let Some((root, model)) = local_model(&cfg) {
+        if let Err(e) = crate::local::unload(&root, &model).await {
+            tracing::debug!(%model, "local model not unloaded: {e:#}");
+        }
+    }
     let (lanes, heard_rx, stt_threads) = start_recognisers(&cfg.stt, &hub, &prints, Vec::new())?;
     let feed = Feed {
         hub: hub.clone(),
@@ -1046,14 +1094,7 @@ impl Core {
         const KEEP: Duration = Duration::from_secs(600);
         // Each answer through the OpenAI API resets Ollama's timer to its own five minutes.
         const AGAIN: Duration = Duration::from_secs(240);
-        let usable = self
-            .cfg
-            .ordered_providers()
-            .ok()
-            .and_then(|p| p.into_iter().find(|p| crate::llm::resolve_key(p).is_ok()));
-        let next = usable
-            .filter(crate::local::is_ollama)
-            .and_then(|p| Some((crate::local::api_root(&p)?, p.model)));
+        let next = local_model(&self.cfg);
         if next != self.warmed {
             self.unload_local();
         } else if let Some(h) = self.warming.take() {
@@ -1559,6 +1600,42 @@ mod tests {
 
     fn broken() -> Engine {
         ("broken".into(), Box::new(|| anyhow::bail!("no model at /nowhere")))
+    }
+
+    #[test]
+    fn whisper_without_gpu_room_gives_way_to_the_other_engine_and_says_so() {
+        let full = || -> anyhow::Result<Box<dyn Hear>> {
+            Err(crate::stt::NoGpuRoom { need: 900 << 20, free: 300 << 20 }.into())
+        };
+        let other = || -> anyhow::Result<Box<dyn Hear>> {
+            Ok(Box::new(Fake { text: "other", delay: Duration::ZERO }))
+        };
+        let hub = Hub::new(8);
+        let mut e = or_instead(full(), &hub, other).expect("the other engine");
+        assert_eq!(e.hear(&[]).unwrap().text, "other");
+        let notice = hub.snapshot().notice.expect("the window says why");
+        assert!(notice.contains("900 MB needed, 300 MB free"), "{notice}");
+
+        // Neither loads: both reasons come back.
+        let hub = Hub::new(8);
+        let err = or_instead(full(), &hub, || anyhow::bail!("no parakeet")).err().unwrap();
+        let text = format!("{err:#}");
+        assert!(text.contains("no parakeet") && text.contains("no room on the GPU"), "{text}");
+
+        // Any other failure, or a Whisper that loaded, leaves the other engine alone.
+        let hub = Hub::new(8);
+        let called = std::cell::Cell::new(false);
+        let failed = or_instead(Err(anyhow::anyhow!("broken file")), &hub, || {
+            called.set(true);
+            other()
+        });
+        assert!(failed.is_err() && !called.get());
+        let loaded = or_instead(other(), &hub, || {
+            called.set(true);
+            other()
+        });
+        assert!(loaded.is_ok() && !called.get());
+        assert_eq!(hub.snapshot().notice, None);
     }
 
     struct Rig {

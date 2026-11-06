@@ -59,6 +59,10 @@ on the GPU through Vulkan replaces it with accurate text ~1.6 s after the phrase
 goes with Whisper's text by default (`llm.wait_for`, see the example config). Build
 dependencies: `cmake`, `vulkan-headers`, `shaderc`. The models go in
 `~/.local/share/lma/models`; when one is missing the other works alone and the panel says so.
+Before Whisper loads, LMA checks the free video memory (`lma check-config` shows it): with no
+room for it (~950 MB with turbo) the drafts stay as the text, or with `engine = "whisper"`
+Parakeet recognises instead, rather than whisper.cpp aborting the whole program. On the CPU
+Whisper turbo takes over a minute per phrase, so it is not the fallback.
 
 | `stt.engine` | Model | Runs on |
 |---|---|---|
@@ -129,7 +133,7 @@ summarised instead of answering.
 
 LMA loads the local model once Whisper is on the GPU and keeps it loaded while it is the
 provider that would answer, so the first Hint does not wait ~10 s for it. Loaded the other way
-round, a 4B model can leave Whisper no video memory, and whisper.cpp then aborts. "Thinking"
+round, a 4B model can leave Whisper no video memory, and recognition falls back to Parakeet. "Thinking"
 models (`qwen3-vl:4b`, `qwen3:*`) reason for half a minute before the first word and do not
 suit a live call.
 

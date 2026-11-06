@@ -47,10 +47,64 @@ pub fn passes(cfg: &SttConfig) -> (SttConfig, Option<SttConfig>) {
         return (cfg.clone(), None);
     }
     let fin = SttConfig { engine: "whisper".into(), ..cfg.clone() };
-    let draft =
-        SttConfig { engine: "parakeet".into(), model: cfg.draft_model.clone(), ..cfg.clone() };
-    (fin, Some(draft))
+    (fin, Some(parakeet(cfg)))
 }
+
+/// Parakeet with the settings of `cfg`, from `draft_model`.
+pub fn parakeet(cfg: &SttConfig) -> SttConfig {
+    SttConfig { engine: "parakeet".into(), model: cfg.draft_model.clone(), ..cfg.clone() }
+}
+
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+/// Video memory a Whisper model takes beyond the size of its file. On a GTX 1060 turbo q5_0
+/// (547 MiB) took 834 MiB and small q5_1 (181 MiB) 428 MiB; Vulkan counted ~90 MiB more free
+/// than the driver did.
+const GPU_OVERHEAD: u64 = 400 << 20;
+
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+/// Which Whisper models the GPU has room for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Room {
+    All,
+    NoDetector,
+    Nothing,
+}
+
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+/// Room for the main model and, when there is one, the language detector, given `free` bytes
+/// of video memory; `None` for unknown is taken as room for all.
+pub fn room(free: Option<u64>, main: u64, detector: Option<u64>) -> Room {
+    let Some(free) = free else { return Room::All };
+    let need = |file: u64| file + GPU_OVERHEAD;
+    if free < need(main) {
+        Room::Nothing
+    } else if detector.is_some_and(|d| free < need(main) + need(d)) {
+        Room::NoDetector
+    } else {
+        Room::All
+    }
+}
+
+/// Whisper was not loaded: whisper.cpp aborts the whole process when the GPU runs out of
+/// memory, so it is not given the chance.
+#[derive(Debug)]
+pub struct NoGpuRoom {
+    pub need: u64,
+    pub free: u64,
+}
+
+impl std::fmt::Display for NoGpuRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "no room on the GPU for Whisper ({} MB needed, {} MB free)",
+            self.need >> 20,
+            self.free >> 20
+        )
+    }
+}
+
+impl std::error::Error for NoGpuRoom {}
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
 /// Whisper small, used only to tell Russian from English when `stt.language` is `auto`; picked
@@ -78,12 +132,26 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
         "whisper" => {
             let path = need(&model_path(cfg))?;
             let prompt = vocabulary(&cfg.dictionaries, &cfg.words);
-            let detector = if cfg.language == "auto" { detector_path() } else { None };
+            let mut detector = if cfg.language == "auto" { detector_path() } else { None };
+            if cfg.gpu {
+                let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+                let free = whisper::gpu_free();
+                match room(free, size(&path), detector.as_deref().map(size)) {
+                    Room::All => {}
+                    Room::NoDetector => {
+                        tracing::warn!("no room on the GPU for the language detector");
+                        detector = None;
+                    }
+                    Room::Nothing => {
+                        let need = size(&path) + GPU_OVERHEAD;
+                        return Err(NoGpuRoom { need, free: free.unwrap_or(0) }.into());
+                    }
+                }
+            }
             let load = |detector| {
                 whisper::Whisper::new(&path, detector, cfg.gpu, &cfg.language, prompt.clone())
             };
-            // The detector only saves time: when it does not load (no room left on the GPU,
-            // a broken file), recognise without it.
+            // The detector only saves time: when it does not load, recognise without it.
             let whisper = match detector.as_deref().map(|d| load(Some(d))) {
                 Some(Ok(w)) => w,
                 Some(Err(e)) => {
@@ -204,6 +272,11 @@ pub mod whisper {
         language: String,
         prompt: String,
         threads: i32,
+    }
+
+    /// Free video memory on the GPU whisper.cpp uses, when there is one.
+    pub fn gpu_free() -> Option<u64> {
+        whisper_rs::vulkan::list_devices().first().map(|d| d.vram.free as u64)
     }
 
     impl Whisper {
@@ -385,6 +458,30 @@ mod tests {
         let (fin, draft) = passes(&one);
         assert!(draft.is_none());
         assert_eq!(fin.engine, "whisper");
+    }
+
+    #[test]
+    fn whisper_loads_only_what_the_free_video_memory_holds() {
+        const MB: u64 = 1 << 20;
+        let (main, small) = (547 * MB, 181 * MB);
+        // turbo needs 547 + 400 MB, small 181 + 400 MB more.
+        assert_eq!(room(Some(947 * MB - 1), main, None), Room::Nothing);
+        assert_eq!(room(Some(947 * MB), main, None), Room::All);
+        assert_eq!(room(Some(947 * MB), main, Some(small)), Room::NoDetector);
+        assert_eq!(room(Some(1528 * MB - 1), main, Some(small)), Room::NoDetector);
+        assert_eq!(room(Some(1528 * MB), main, Some(small)), Room::All);
+        assert_eq!(room(Some(0), main, Some(small)), Room::Nothing);
+        assert_eq!(room(None, main, Some(small)), Room::All, "unknown: try it all");
+    }
+
+    /// Run with the GPU nearly full, e.g. a 4B model held by Ollama.
+    #[cfg(feature = "whisper")]
+    #[test]
+    #[ignore = "needs the Whisper model and a GPU with no room left"]
+    fn whisper_refuses_a_full_gpu_instead_of_aborting() {
+        let cfg = SttConfig { engine: "whisper".into(), ..SttConfig::default() };
+        let err = engine(&cfg).err().expect("not loaded");
+        assert!(err.downcast_ref::<NoGpuRoom>().is_some(), "{err:#}");
     }
 
     #[test]
