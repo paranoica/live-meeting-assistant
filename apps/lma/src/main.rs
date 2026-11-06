@@ -3,6 +3,7 @@
 
 mod app;
 mod audio;
+#[cfg(any(test, feature = "whisper"))]
 mod bench;
 mod config;
 mod control;
@@ -15,6 +16,7 @@ mod portal;
 mod stt;
 mod transcript;
 mod web;
+#[cfg(any(test, feature = "whisper"))]
 mod wer;
 mod x11;
 
