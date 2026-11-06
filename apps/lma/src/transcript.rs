@@ -1,5 +1,6 @@
 //! The meeting transcript, kept in memory only.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// Who said it: the microphone is the participant, the call's sound is everyone else.
@@ -12,26 +13,87 @@ pub enum Speaker {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
+    /// The utterance this is the text of; its draft and its final text share it.
+    pub id: u64,
     pub at: Duration,
     /// `None` when one mixed stream is captured and the voices cannot be told apart.
     pub who: Option<Speaker>,
     pub text: String,
+    /// Quick text that the accurate recogniser has not confirmed or corrected yet.
+    pub draft: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Transcript {
     segments: Vec<Segment>,
+    /// Utterances whose final pass kept the draft before the draft itself came in.
+    kept: HashSet<u64>,
 }
 
+/// Enough for drafts held up behind a busy recogniser; older entries are not worth keeping.
+const KEPT_MAX: usize = 64;
+
 impl Transcript {
-    /// Appends a segment; blank text is dropped.
-    pub fn push(&mut self, at: Duration, who: Option<Speaker>, text: &str) -> bool {
+    /// Adds the quick text of utterance `id`. Nothing changes when the utterance already has
+    /// text, since a draft must not undo a correction. Returns the segment as it now stands.
+    pub fn draft(
+        &mut self,
+        id: u64,
+        at: Duration,
+        who: Option<Speaker>,
+        text: &str,
+    ) -> Option<Segment> {
         let text = text.trim();
-        if text.is_empty() {
-            return false;
+        if text.is_empty() || self.find(id).is_some() {
+            return None;
         }
-        self.segments.push(Segment { at, who, text: text.to_owned() });
-        true
+        let draft = !self.kept.remove(&id);
+        // Drafts come in utterance order, so a kept mark below this one has lost its draft.
+        self.kept.retain(|k| *k > id);
+        let seg = Segment { id, at, who, text: text.to_owned(), draft };
+        self.segments.push(seg.clone());
+        Some(seg)
+    }
+
+    /// The final text of utterance `id`. `None` or blank keeps the draft as the final text,
+    /// including a draft still to come. Returns the segment as it now stands.
+    pub fn confirm(
+        &mut self,
+        id: u64,
+        at: Duration,
+        who: Option<Speaker>,
+        text: Option<&str>,
+    ) -> Option<Segment> {
+        let text = text.map(str::trim).filter(|t| !t.is_empty());
+        let i = self.find(id);
+        match (i, text) {
+            (Some(i), Some(t)) => {
+                self.segments[i].text = t.to_owned();
+                self.segments[i].draft = false;
+                Some(self.segments[i].clone())
+            }
+            (Some(i), None) => {
+                self.segments[i].draft = false;
+                Some(self.segments[i].clone())
+            }
+            (None, Some(t)) => {
+                let seg = Segment { id, at, who, text: t.to_owned(), draft: false };
+                self.segments.push(seg.clone());
+                Some(seg)
+            }
+            (None, None) => {
+                if self.kept.len() >= KEPT_MAX {
+                    self.kept.clear();
+                }
+                self.kept.insert(id);
+                None
+            }
+        }
+    }
+
+    /// Recent utterances are the ones being corrected, so the search starts at the end.
+    fn find(&self, id: u64) -> Option<usize> {
+        self.segments.iter().rposition(|s| s.id == id)
     }
 
     #[allow(clippy::len_without_is_empty)]
@@ -143,6 +205,71 @@ mod tests {
 
     fn t(secs: u64) -> Duration {
         Duration::from_secs(secs)
+    }
+
+    trait Push {
+        fn push(&mut self, at: Duration, who: Option<Speaker>, text: &str) -> bool;
+    }
+
+    impl Push for Transcript {
+        /// A final segment with an id of its own.
+        fn push(&mut self, at: Duration, who: Option<Speaker>, text: &str) -> bool {
+            let id = self.segments.len() as u64 + 1000;
+            self.confirm(id, at, who, Some(text)).is_some()
+        }
+    }
+
+    fn texts(tr: &Transcript) -> Vec<(u64, &str, bool)> {
+        tr.segments.iter().map(|s| (s.id, s.text.as_str(), s.draft)).collect()
+    }
+
+    #[test]
+    fn the_final_text_replaces_the_draft_in_place() {
+        let mut tr = Transcript::default();
+        tr.draft(1, t(1), Some(Speaker::Them), "Рейдис упал").unwrap();
+        tr.draft(2, t(3), Some(Speaker::Them), "второй");
+        let seg = tr.confirm(1, t(1), Some(Speaker::Them), Some("Redis упал")).unwrap();
+        assert_eq!((seg.text.as_str(), seg.draft), ("Redis упал", false));
+        assert_eq!(texts(&tr), [(1, "Redis упал", false), (2, "второй", true)]);
+        assert_eq!(tr.render(1000), "[00:00:01] Them: Redis упал\n[00:00:03] Them: второй");
+    }
+
+    #[test]
+    fn a_late_draft_does_not_undo_the_final_text() {
+        let mut tr = Transcript::default();
+        tr.confirm(1, t(1), None, Some("Argo CD")).unwrap();
+        assert_eq!(tr.draft(1, t(1), None, "Аргу Сиди"), None);
+        tr.confirm(1, t(1), None, None);
+        assert_eq!(texts(&tr), [(1, "Argo CD", false)]);
+    }
+
+    #[test]
+    fn when_the_final_pass_hears_nothing_the_draft_stands() {
+        let mut tr = Transcript::default();
+        tr.draft(1, t(1), None, "Да.");
+        let seg = tr.confirm(1, t(1), None, Some("  ")).unwrap();
+        assert_eq!((seg.text.as_str(), seg.draft), ("Да.", false));
+        assert_eq!(tr.confirm(2, t(2), None, None), None, "no draft yet, nothing to show");
+        let seg = tr.draft(2, t(2), None, "Нет.").unwrap();
+        assert!(!seg.draft, "the final pass already kept it");
+        assert!(tr.draft(3, t(3), None, "Ещё.").unwrap().draft, "only that one utterance");
+        assert_eq!(tr.draft(4, t(4), None, "  "), None);
+        assert_eq!(tr.len(), 3);
+    }
+
+    #[test]
+    fn kept_marks_do_not_pile_up() {
+        let mut tr = Transcript::default();
+        for id in 0..(KEPT_MAX as u64 * 3) {
+            tr.confirm(id, t(1), None, None);
+        }
+        assert!(tr.kept.len() <= KEPT_MAX);
+        let mut tr = Transcript::default();
+        tr.confirm(1, t(1), None, None);
+        tr.confirm(5, t(5), None, None);
+        tr.draft(3, t(3), None, "три");
+        assert_eq!(tr.kept, HashSet::from([5]), "the draft of 1 is never coming");
+        assert!(!tr.draft(5, t(5), None, "пять").unwrap().draft);
     }
 
     #[test]

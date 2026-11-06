@@ -380,7 +380,12 @@ mod tests {
     #[tokio::test]
     async fn events_start_with_a_snapshot_then_stream_updates() {
         let (addr, hub, token) = start().await;
-        hub.subtitle(None, "earlier");
+        hub.subtitle(crate::hub::Subtitle {
+            id: 1,
+            who: None,
+            text: "earlier".into(),
+            draft: false,
+        });
         let resp = reqwest::get(format!("http://{addr}/events?t={token}")).await.unwrap();
         assert_eq!(resp.status(), 200);
         let mut body = resp.bytes_stream();

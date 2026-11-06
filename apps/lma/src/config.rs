@@ -60,12 +60,17 @@ impl Default for AudioConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SttConfig {
-    /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU) or `gigaam`
-    /// (Russian, CPU); the last three need the matching build feature.
+    /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU), `gigaam`
+    /// (Russian, CPU) or `hybrid` (Parakeet's quick draft, then Whisper's text in its place);
+    /// all but the placeholder need the matching build features.
     pub engine: String,
-    /// The model file (whisper) or directory (parakeet, gigaam); unset uses the default name
-    /// in `~/.local/share/lma/models`.
+    /// The model file (whisper, and Whisper in hybrid) or directory (parakeet, gigaam); unset
+    /// uses the default name in `~/.local/share/lma/models`.
     pub model: Option<PathBuf>,
+    /// Parakeet's directory in hybrid; unset uses the default name.
+    pub draft_model: Option<PathBuf>,
+    /// In hybrid, subtitles show the draft until Whisper's text replaces it.
+    pub show_drafts: bool,
     /// Whisper on the GPU.
     pub gpu: bool,
     /// CPU threads for parakeet and gigaam.
@@ -79,13 +84,24 @@ pub struct SttConfig {
     pub words: String,
 }
 
+fn default_engine() -> &'static str {
+    match (cfg!(feature = "whisper"), cfg!(feature = "sherpa")) {
+        (true, true) => "hybrid",
+        (true, false) => "whisper",
+        (false, true) => "parakeet",
+        (false, false) => "placeholder",
+    }
+}
+
 impl Default for SttConfig {
     fn default() -> Self {
         Self {
-            engine: if cfg!(feature = "whisper") { "whisper" } else { "placeholder" }.into(),
+            engine: default_engine().into(),
             model: None,
+            draft_model: None,
+            show_drafts: true,
             gpu: true,
-            threads: 4,
+            threads: 2,
             silence_dbfs: -45.0,
             language: "auto".into(),
             dictionaries: vec!["it".into()],
@@ -113,6 +129,8 @@ pub struct LlmConfig {
     pub about: String,
     /// Earlier questions and answers of the conversation go into each ask until Clear.
     pub remember: bool,
+    /// Which text of the last words an ask goes with.
+    pub wait_for: WaitFor,
     pub screenshot: bool,
     pub max_image_edge: u32,
     pub providers: Vec<ProviderConfig>,
@@ -131,6 +149,20 @@ pub enum AnswerLanguage {
     Auto,
     Ru,
     En,
+}
+
+/// With a draft recogniser running, which text of the words just said an ask is sent with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaitFor {
+    /// The accurate text: up to a second or so later, one request.
+    #[default]
+    Final,
+    /// The draft at once; terms may be misheard.
+    Draft,
+    /// The draft at once, asked again with the accurate text when it changed a term before
+    /// the answer began. Faster, but sometimes two requests.
+    Speculate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
@@ -205,6 +237,7 @@ impl Default for LlmConfig {
             code_language: String::new(),
             about: String::new(),
             remember: true,
+            wait_for: WaitFor::Final,
             screenshot: true,
             max_image_edge: 1568,
             providers: Vec::new(),
@@ -412,8 +445,9 @@ impl Config {
             "audio.sink_name may hold only letters, digits, '_' and '-'"
         );
         anyhow::ensure!(
-            ["placeholder", "whisper", "parakeet", "gigaam"].contains(&self.stt.engine.as_str()),
-            "stt.engine must be placeholder, whisper, parakeet or gigaam"
+            ["placeholder", "whisper", "parakeet", "gigaam", "hybrid"]
+                .contains(&self.stt.engine.as_str()),
+            "stt.engine must be placeholder, whisper, parakeet, gigaam or hybrid"
         );
         anyhow::ensure!(
             ["auto", "ru", "en"].contains(&self.stt.language.as_str()),

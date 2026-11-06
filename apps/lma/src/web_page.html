@@ -23,6 +23,7 @@
   #clock { font-family:ui-monospace, monospace; }
   button { font:inherit; font-size:12px; color:var(--keyfg); background:var(--key); border:0; border-radius:4px; padding:3px 8px; }
   #subs { color:var(--dim); font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; }
+  #subs .draft { color:var(--faint); font-style:italic; }
   #q { display:none; background:var(--bar); border-radius:12px; padding:8px 14px; color:var(--bright); margin-bottom:8px;
        overflow-wrap:anywhere; }
   #card { display:none; background:var(--card); border-radius:12px; padding:10px 14px 12px; border:1px solid var(--line); }
@@ -81,6 +82,20 @@
   let lang = stored || ((navigator.language || "").startsWith("ru") ? "ru" : "en");
   let s = null, conn = "connecting", recBase = 0, recAt = 0;
   const keep = 4;
+  // Same rule as the server: the final text replaces the draft of the same utterance, never
+  // the other way round, and lines stay in utterance order.
+  function withSubtitle(subs, u) {
+    const line = { id: u.id, who: u.who, text: u.text, draft: u.draft };
+    const old = subs.findIndex((x) => x.id === u.id);
+    if (old >= 0) {
+      if (!subs[old].draft && u.draft) return subs;
+      return subs.map((x, i) => (i === old ? line : x));
+    }
+    const at = subs.findIndex((x) => x.id > u.id);
+    const out = subs.slice();
+    out.splice(at < 0 ? out.length : at, 0, line);
+    return out.slice(-keep);
+  }
 
   const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
 
@@ -156,8 +171,12 @@
     $("who").textContent = s.provider ? s.provider + lat : (t[s.status] || s.status || "");
     $("rec").classList.toggle("on", s.recording);
     $("recl").textContent = s.recording ? t.recording : t.paused;
-    $("subs").textContent = s.subtitles.slice(-keep)
-      .map((x) => (x.who ? `${x.who === "me" ? t.me : t.they}: ` : "") + x.text).join("\n");
+    $("subs").replaceChildren(...s.subtitles.slice(-keep).map((x) => {
+      const d = document.createElement("div");
+      d.textContent = (x.who ? `${x.who === "me" ? t.me : t.they}: ` : "") + x.text;
+      if (x.draft) d.className = "draft";
+      return d;
+    }));
     $("notice").textContent = s.notice || "";
     if (turnsStale) { turnsStale = false; renderTurns(t); }
     const q = s.show_question ? (s.question || (s.kind === "solve" ? t.task : "")) : "";
@@ -219,7 +238,7 @@
     const u = JSON.parse(m.data);
     switch (u.type) {
       case "snapshot": s = u.state; recBase = s.recorded_ms; recAt = Date.now(); turnsStale = true; break;
-      case "subtitle": if (s) s.subtitles = s.subtitles.concat([{ who: u.who, text: u.text }]).slice(-keep); break;
+      case "subtitle": if (s) s.subtitles = withSubtitle(s.subtitles, u); break;
       case "answer_start": if (s) { s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; } break;
       case "answer_delta": if (s) s.answer += u.text; break;
       case "answer_end": if (s) s.answering = false; break;

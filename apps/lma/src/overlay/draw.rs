@@ -549,21 +549,31 @@ fn subtitles(ui: &mut egui::Ui, v: &View) {
     if v.subtitle_lines == 0 {
         return;
     }
-    let t = v.lang.text();
     let lines: Vec<_> = v.state.subtitles.iter().rev().take(v.subtitle_lines).collect();
     for line in lines.into_iter().rev() {
-        let mut job = LayoutJob::default();
-        let who = match line.who {
-            Some(crate::transcript::Speaker::Me) => Some(t.me),
-            Some(crate::transcript::Speaker::Them) => Some(t.they),
-            None => None,
-        };
-        if let Some(who) = who {
-            job.append(&format!("{who}: "), 0.0, plain(v, 0.9, FAINT));
-        }
-        job.append(&line.text, 0.0, plain(v, 0.9, DIM));
-        ui.add(egui::Label::new(job).truncate());
+        ui.add(egui::Label::new(subtitle_job(v, line)).truncate());
     }
+}
+
+/// "Собеседник: text"; a draft is fainter and slanted until the accurate text replaces it.
+fn subtitle_job(v: &View, line: &crate::hub::Subtitle) -> LayoutJob {
+    let t = v.lang.text();
+    let mut job = LayoutJob::default();
+    let who = match line.who {
+        Some(crate::transcript::Speaker::Me) => Some(t.me),
+        Some(crate::transcript::Speaker::Them) => Some(t.they),
+        None => None,
+    };
+    if let Some(who) = who {
+        job.append(&format!("{who}: "), 0.0, plain(v, 0.9, FAINT));
+    }
+    let text = if line.draft {
+        TextFormat { italics: true, ..plain(v, 0.9, FAINT) }
+    } else {
+        plain(v, 0.9, DIM)
+    };
+    job.append(&line.text, 0.0, text);
+    job
 }
 
 fn plain(v: &View, scale: f32, color: Color32) -> TextFormat {
@@ -1038,6 +1048,38 @@ mod tests {
         );
         assert_eq!(asked(ru, AskKind::Solve, Some("а это?")), "Собеседник: а это?");
         assert_eq!(asked(Lang::En.text(), AskKind::Hint, None), "Hint on the conversation");
+    }
+
+    #[test]
+    fn a_draft_subtitle_looks_unfinished_until_it_is_confirmed() {
+        let state = ViewState::default();
+        let (blocks, expanded) = (Vec::new(), BTreeSet::new());
+        let view = View {
+            state: &state,
+            blocks: &blocks,
+            turns: &[],
+            expanded: &expanded,
+            lang: Lang::Ru,
+            focus: false,
+            font: 14.0,
+            recorded: Duration::ZERO,
+            zoom: 1.0,
+            opacity: 1.0,
+            subtitle_lines: 2,
+            to_bottom: false,
+        };
+        let line = |draft| crate::hub::Subtitle {
+            id: 1,
+            who: Some(crate::transcript::Speaker::Them),
+            text: "Redis".into(),
+            draft,
+        };
+        let text_format = |job: LayoutJob| job.sections.last().unwrap().format.clone();
+        let draft = text_format(subtitle_job(&view, &line(true)));
+        assert_eq!((draft.color, draft.italics), (FAINT, true));
+        let done = text_format(subtitle_job(&view, &line(false)));
+        assert_eq!((done.color, done.italics), (DIM, false));
+        assert_eq!(subtitle_job(&view, &line(true)).text, "Собеседник: Redis");
     }
 
     #[test]

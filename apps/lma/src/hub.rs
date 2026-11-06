@@ -21,8 +21,12 @@ pub enum AskKind {
 /// One recognised utterance, newest last in `ViewState::subtitles`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Subtitle {
+    /// The utterance; its final text replaces its draft under the same id.
+    pub id: u64,
     pub who: Option<Speaker>,
     pub text: String,
+    /// Quick text still waiting for the accurate recogniser.
+    pub draft: bool,
 }
 
 /// A finished ask, kept in the conversation feed until a new conversation starts.
@@ -98,7 +102,7 @@ impl ViewState {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Update {
     Snapshot { state: Box<ViewState> },
-    Subtitle { who: Option<Speaker>, text: String },
+    Subtitle(Subtitle),
     AnswerStart { provider: Option<String> },
     AnswerDelta { text: String },
     AnswerEnd,
@@ -149,14 +153,29 @@ impl Hub {
         self.inner.state.lock().expect("hub state lock").stamped()
     }
 
-    pub fn subtitle(&self, who: Option<Speaker>, text: &str) {
+    /// Shows an utterance, or its corrected text in place of the draft. A draft never replaces
+    /// final text, and an utterance older than every line kept is not brought back.
+    pub fn subtitle(&self, sub: Subtitle) {
         let keep = self.inner.keep_subtitles;
-        self.apply(Update::Subtitle { who, text: text.to_owned() }, |s| {
-            s.subtitles.push_back(Subtitle { who, text: text.to_owned() });
-            while s.subtitles.len() > keep {
-                s.subtitles.pop_front();
+        let mut s = self.inner.state.lock().expect("hub state lock");
+        let subs = &mut s.subtitles;
+        if let Some(old) = subs.iter_mut().find(|x| x.id == sub.id) {
+            if !old.draft && sub.draft {
+                return;
             }
-        });
+            *old = sub.clone();
+        } else {
+            let at = subs.iter().position(|x| x.id > sub.id).unwrap_or(subs.len());
+            if at == 0 && subs.len() >= keep {
+                return;
+            }
+            subs.insert(at, sub.clone());
+            while subs.len() > keep {
+                subs.pop_front();
+            }
+        }
+        let _ = self.inner.updates.send(Update::Subtitle(sub));
+        self.notify(&s.stamped());
     }
 
     pub fn answer_start(&self, provider: Option<&str>) {
@@ -314,14 +333,51 @@ mod tests {
 
     use super::*;
 
+    fn sub(id: u64, text: &str, draft: bool) -> Subtitle {
+        Subtitle { id, who: None, text: text.into(), draft }
+    }
+
+    fn lines(hub: &Hub) -> Vec<(u64, String, bool)> {
+        hub.snapshot().subtitles.into_iter().map(|s| (s.id, s.text, s.draft)).collect()
+    }
+
     #[test]
     fn subtitles_keep_only_the_newest() {
         let hub = Hub::new(2);
-        for t in ["a", "b", "c"] {
-            hub.subtitle(None, t);
+        for (id, t) in [(1, "a"), (2, "b"), (3, "c")] {
+            hub.subtitle(sub(id, t, false));
         }
         let texts: Vec<String> = hub.snapshot().subtitles.into_iter().map(|s| s.text).collect();
         assert_eq!(texts, ["b", "c"]);
+    }
+
+    #[test]
+    fn the_final_text_replaces_the_draft_line() {
+        let hub = Hub::new(3);
+        hub.subtitle(sub(1, "Рейдис", true));
+        hub.subtitle(sub(2, "дальше", true));
+        hub.subtitle(sub(1, "Redis", false));
+        assert_eq!(lines(&hub), [(1, "Redis".into(), false), (2, "дальше".into(), true)]);
+        hub.subtitle(sub(1, "Рейдис", true));
+        assert_eq!(lines(&hub)[0], (1, "Redis".into(), false), "a draft never undoes a fix");
+    }
+
+    #[test]
+    fn lines_stay_in_utterance_order() {
+        let hub = Hub::new(3);
+        hub.subtitle(sub(2, "two", true));
+        hub.subtitle(sub(1, "one", false));
+        hub.subtitle(sub(3, "three", true));
+        let ids: Vec<u64> = lines(&hub).into_iter().map(|l| l.0).collect();
+        assert_eq!(ids, [1, 2, 3]);
+        let (_, mut rx) = hub.subscribe();
+        hub.subtitle(sub(0, "too old", false));
+        assert_eq!(lines(&hub).len(), 3);
+        assert!(lines(&hub).iter().all(|l| l.0 != 0), "an evicted line does not come back");
+        assert!(rx.try_recv().is_err(), "and the page is not told about it");
+        hub.subtitle(sub(4, "four", false));
+        let ids: Vec<u64> = lines(&hub).into_iter().map(|l| l.0).collect();
+        assert_eq!(ids, [2, 3, 4]);
     }
 
     #[test]
@@ -345,7 +401,7 @@ mod tests {
     #[test]
     fn subscribers_get_updates_in_order_and_late_ones_get_state() {
         let hub = Hub::new(3);
-        hub.subtitle(None, "before");
+        hub.subtitle(sub(1, "before", false));
         let (state, mut rx) = hub.subscribe();
         assert_eq!(state.subtitles.len(), 1);
         hub.answer_start(None);
@@ -362,7 +418,7 @@ mod tests {
         hub.set_notify(move |_| {
             c.fetch_add(1, Ordering::SeqCst);
         });
-        hub.subtitle(None, "a");
+        hub.subtitle(sub(1, "a", false));
         hub.status("ok");
         hub.new_conversation();
         assert_eq!(n.load(Ordering::SeqCst), 3);
@@ -593,11 +649,19 @@ mod tests {
     fn subtitles_say_who_spoke_to_the_page() {
         let hub = Hub::new(2);
         let (_, mut rx) = hub.subscribe();
-        hub.subtitle(Some(Speaker::Them), "how do you deploy?");
+        hub.subtitle(Subtitle {
+            id: 7,
+            who: Some(Speaker::Them),
+            text: "how do you deploy?".into(),
+            draft: true,
+        });
         let json = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"type": "subtitle", "who": "them", "text": "how do you deploy?"})
+            serde_json::json!({
+                "type": "subtitle", "id": 7, "who": "them", "text": "how do you deploy?",
+                "draft": true
+            })
         );
         assert_eq!(hub.snapshot().subtitles[0].who, Some(Speaker::Them));
     }

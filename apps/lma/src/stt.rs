@@ -34,6 +34,18 @@ pub fn model_path(cfg: &SttConfig) -> PathBuf {
     crate::config::Config::data_dir().join("models").join(name)
 }
 
+/// What each recogniser runs: the final pass always, and in hybrid Parakeet's quick draft
+/// before it, from `draft_model`.
+pub fn passes(cfg: &SttConfig) -> (SttConfig, Option<SttConfig>) {
+    if cfg.engine != "hybrid" {
+        return (cfg.clone(), None);
+    }
+    let fin = SttConfig { engine: "whisper".into(), ..cfg.clone() };
+    let draft =
+        SttConfig { engine: "parakeet".into(), model: cfg.draft_model.clone(), ..cfg.clone() };
+    (fin, Some(draft))
+}
+
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
 /// Whisper small, used only to tell Russian from English when `stt.language` is `auto`; picked
 /// up when it is in `~/.local/share/lma/models`.
@@ -350,6 +362,24 @@ pub mod sherpa {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hybrid_is_whisper_after_a_parakeet_draft_each_with_its_own_model() {
+        let cfg = SttConfig {
+            engine: "hybrid".into(),
+            model: Some("/m/whisper.bin".into()),
+            draft_model: Some("/m/parakeet".into()),
+            ..SttConfig::default()
+        };
+        let (fin, draft) = passes(&cfg);
+        let draft = draft.expect("a draft pass");
+        assert_eq!((fin.engine.as_str(), fin.model), ("whisper", Some("/m/whisper.bin".into())));
+        assert_eq!((draft.engine.as_str(), draft.model), ("parakeet", Some("/m/parakeet".into())));
+        let one = SttConfig { engine: "whisper".into(), ..cfg };
+        let (fin, draft) = passes(&one);
+        assert!(draft.is_none());
+        assert_eq!(fin.engine, "whisper");
+    }
 
     #[test]
     fn full_scale_square_is_zero_dbfs_and_half_is_minus_six() {

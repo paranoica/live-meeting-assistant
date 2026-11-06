@@ -13,12 +13,13 @@ use tokio::task::JoinHandle;
 use crate::audio::utter::Utterer;
 use crate::audio::virtual_sink::{SystemPactl, VirtualSink};
 use crate::audio::{Block, Capture, Channel, Plan, SAMPLE_RATE};
-use crate::config::{AudioMode, AudioSource, Config, SttConfig};
+use crate::config::{AudioMode, AudioSource, Config, SttConfig, WaitFor};
 use crate::control::{self, Command};
-use crate::hub::{AskKind, Hub, Turn};
+use crate::hub::{AskKind, Hub, Subtitle, Turn};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
 use crate::overlay::{self, Overlay, Proxy, UiEvent};
 use crate::settings::Settings;
+use crate::stt::Hear;
 use crate::transcript::{Speaker, Transcript, looks_like_question};
 use crate::{portal, web};
 
@@ -108,6 +109,9 @@ struct Core {
     ask_gen: Arc<AtomicU64>,
     audio: Option<AudioGuard>,
     feed: Feed,
+    /// The recogniser threads of the current engine setting; a new setting's threads wait
+    /// for these to end before they load.
+    stt_threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 /// What a (re)started capture feeds into.
@@ -120,108 +124,244 @@ struct Feed {
     /// Transcript timestamps count from here, across pauses.
     started: Instant,
     auto: Arc<AtomicBool>,
-    /// Utterances on their way to the recogniser thread.
-    jobs: std::sync::mpsc::SyncSender<Job>,
-    backlog: Arc<Backlog>,
+    show_drafts: Arc<AtomicBool>,
+    /// The id of the newest utterance; ids stay unique across recogniser restarts.
+    last_id: Arc<AtomicU64>,
+    lanes: Lanes,
 }
 
-/// One utterance waiting for the recogniser.
+/// The recognisers of the current engine setting: the final pass always, the draft pass in
+/// hybrid. Holding the queues keeps their threads, and their models, alive.
+#[derive(Clone)]
+struct Lanes {
+    finals: std::sync::mpsc::SyncSender<Job>,
+    drafts: Option<std::sync::mpsc::SyncSender<Job>>,
+    left: Left,
+}
+
+/// What the recognisers still owe, kept apart from the queues so an ask can wait on it
+/// without holding a recogniser alive.
+#[derive(Clone)]
+struct Left {
+    finals: Arc<Backlog>,
+    drafts: Arc<Backlog>,
+    /// False when there is no draft pass or its engine failed to load.
+    draft_up: Arc<AtomicBool>,
+}
+
+/// One utterance on its way to a recogniser.
 struct Job {
+    id: u64,
     who: Option<Speaker>,
     /// Meeting clock when it began.
     at: Duration,
-    audio: Vec<f32>,
+    audio: Arc<[f32]>,
+    /// The final pass will not see it, so its draft is its final text.
+    promote: bool,
 }
 
-/// Utterances handed to the recogniser and not yet in the transcript; a Hint waits for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Quick text, shown at once and replaced later.
+    Draft,
+    /// The text that stays.
+    Final,
+}
+
+/// What a recogniser made of one utterance. From the final pass, `None` means "keep the
+/// draft": it heard nothing, failed, or has no engine.
+struct Heard {
+    pass: Pass,
+    id: u64,
+    who: Option<Speaker>,
+    at: Duration,
+    text: Option<String>,
+    promote: bool,
+}
+
+/// Utterances handed to a recogniser and not yet in the transcript; an ask waits for the ones
+/// said before it.
 #[derive(Default)]
 struct Backlog {
-    count: std::sync::atomic::AtomicUsize,
+    pending: Mutex<std::collections::BTreeSet<u64>>,
     settled: tokio::sync::Notify,
 }
 
 impl Backlog {
-    fn add(&self) {
-        self.count.fetch_add(1, Ordering::SeqCst);
+    fn add(&self, id: u64) {
+        self.pending.lock().expect("backlog lock").insert(id);
     }
 
-    fn done(&self) {
-        if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+    /// Unknown ids are ignored, so a stray result cannot unbalance it.
+    fn done(&self, id: u64) {
+        if self.pending.lock().expect("backlog lock").remove(&id) {
             self.settled.notify_waiters();
         }
     }
 
-    /// Until everything handed over is in the transcript, or `limit` passes.
-    async fn wait(&self, limit: Duration) {
+    /// Until every utterance up to `upto` is in, or `deadline` passes. Later ones do not
+    /// count: someone who keeps talking must not hold an ask up.
+    async fn wait(&self, upto: u64, deadline: tokio::time::Instant) {
         let all_in = async {
             loop {
                 let settled = self.settled.notified();
-                if self.count.load(Ordering::SeqCst) == 0 {
+                if self.pending.lock().expect("backlog lock").range(..=upto).next().is_none() {
                     return;
                 }
                 settled.await;
             }
         };
-        let _ = tokio::time::timeout(limit, all_in).await;
+        let _ = tokio::time::timeout_at(deadline, all_in).await;
     }
 }
 
-/// How long a Hint waits for the last words to be recognised before it asks anyway.
+/// How long an ask waits for the last words to be recognised before it goes anyway.
 const SETTLE_LIMIT: Duration = Duration::from_secs(4);
 
 /// Utterances waiting beyond this are dropped: the recogniser cannot keep up, and a subtitle
 /// that comes a minute late is no use.
 const JOB_QUEUE: usize = 8;
 
-/// Loads the engine on its own thread and recognises one utterance at a time there, so a
-/// slow model never holds up capture or the runtime. Text goes back on `heard`.
-fn spawn_recogniser(
-    cfg: SttConfig,
-    jobs: std::sync::mpsc::Receiver<Job>,
-    heard: mpsc::Sender<(Option<Speaker>, Duration, String)>,
-    hub: Hub,
-    backlog: Arc<Backlog>,
-) -> anyhow::Result<()> {
-    std::thread::Builder::new().name("lma-stt".into()).spawn(move || {
-        let began = Instant::now();
-        let mut engine = match crate::stt::engine(&cfg) {
-            Ok(e) => e,
-            Err(e) => {
-                tracing::error!("speech recognition: {e:#}");
-                hub.notice(Some(&format!("speech recognition is off: {e:#}")));
-                return;
-            }
-        };
-        tracing::info!(engine = %cfg.engine, secs = began.elapsed().as_secs_f32(), "speech recognition ready");
-        while let Ok(job) = jobs.recv() {
-            let t = Instant::now();
-            match engine.hear(&job.audio) {
-                Ok(h) if !h.text.trim().is_empty() => {
-                    tracing::debug!(ms = t.elapsed().as_millis(), lang = ?h.lang, "heard");
-                    if heard.blocking_send((job.who, job.at, h.text)).is_err() {
-                        return;
-                    }
-                }
-                Ok(_) => backlog.done(),
-                Err(e) => {
-                    tracing::warn!("recognition failed: {e:#}");
-                    backlog.done();
-                }
-            }
-        }
-    })?;
-    Ok(())
+/// Starts the recognisers for `cfg`. They load only after the threads in `after` end, so a
+/// replaced model is out of memory before the new one comes in.
+fn start_recognisers(
+    cfg: &SttConfig,
+    hub: &Hub,
+    after: Vec<std::thread::JoinHandle<()>>,
+) -> anyhow::Result<(Lanes, mpsc::Receiver<Heard>, Vec<std::thread::JoinHandle<()>>)> {
+    let (fin, draft) = crate::stt::passes(cfg);
+    let load =
+        |c: SttConfig| -> Engine { (c.engine.clone(), Box::new(move || crate::stt::engine(&c))) };
+    start_lanes(load(fin), draft.map(load), hub, after)
 }
 
-/// Where recognised text goes. Deliberately without the job queue: holding it here would keep
-/// a replaced recogniser thread, and its model, alive for good.
+/// A recogniser's name for the log, and how to load it.
+type Engine = (String, Box<dyn FnOnce() -> anyhow::Result<Box<dyn Hear>> + Send>);
+
+fn start_lanes(
+    fin: Engine,
+    draft: Option<Engine>,
+    hub: &Hub,
+    after: Vec<std::thread::JoinHandle<()>>,
+) -> anyhow::Result<(Lanes, mpsc::Receiver<Heard>, Vec<std::thread::JoinHandle<()>>)> {
+    let (heard_tx, heard_rx) = mpsc::channel(16);
+    let after = Arc::new(Mutex::new(after));
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(draft.is_some())),
+    };
+    let (fin_tx, fin_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
+    let mut threads = vec![spawn_recogniser(
+        fin,
+        Pass::Final,
+        after.clone(),
+        fin_rx,
+        heard_tx.clone(),
+        hub.clone(),
+        left.clone(),
+    )?];
+    let drafts = match draft {
+        Some(c) => {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
+            threads.push(spawn_recogniser(
+                c,
+                Pass::Draft,
+                after,
+                rx,
+                heard_tx,
+                hub.clone(),
+                left.clone(),
+            )?);
+            Some(tx)
+        }
+        None => None,
+    };
+    Ok((Lanes { finals: fin_tx, drafts, left }, heard_rx, threads))
+}
+
+/// Loads the engine on its own thread and recognises one utterance at a time there, so a
+/// slow model never holds up capture or the runtime. An engine that does not load still
+/// takes its queue, so nothing waits on it.
+fn spawn_recogniser(
+    (label, load): Engine,
+    pass: Pass,
+    after: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
+    jobs: std::sync::mpsc::Receiver<Job>,
+    heard: mpsc::Sender<Heard>,
+    hub: Hub,
+    left: Left,
+) -> anyhow::Result<std::thread::JoinHandle<()>> {
+    let name = match pass {
+        Pass::Final => "lma-stt",
+        Pass::Draft => "lma-stt-draft",
+    };
+    Ok(std::thread::Builder::new().name(name.into()).spawn(move || {
+        for old in after.lock().expect("recogniser handover lock").drain(..) {
+            let _ = old.join();
+        }
+        let began = Instant::now();
+        let mut engine = match load() {
+            Ok(e) => {
+                tracing::info!(engine = %label, secs = began.elapsed().as_secs_f32(), "speech recognition ready");
+                Some(e)
+            }
+            Err(e) => {
+                tracing::error!(engine = %label, "speech recognition: {e:#}");
+                let what = match pass {
+                    Pass::Draft => {
+                        left.draft_up.store(false, Ordering::SeqCst);
+                        "quick drafts are off"
+                    }
+                    Pass::Final if left.draft_up.load(Ordering::SeqCst) => {
+                        "accurate recognition is off, drafts are kept"
+                    }
+                    Pass::Final => "speech recognition is off",
+                };
+                hub.notice(Some(&format!("{what}: {e:#}")));
+                None
+            }
+        };
+        let backlog = match pass {
+            Pass::Final => &left.finals,
+            Pass::Draft => &left.drafts,
+        };
+        while let Ok(job) = jobs.recv() {
+            let t = Instant::now();
+            let text = engine.as_mut().and_then(|e| match e.hear(&job.audio) {
+                Ok(h) => {
+                    tracing::debug!(?pass, ms = t.elapsed().as_millis(), lang = ?h.lang, "heard");
+                    Some(h.text).filter(|t| !t.trim().is_empty())
+                }
+                Err(e) => {
+                    tracing::warn!(?pass, "recognition failed: {e:#}");
+                    None
+                }
+            });
+            // Only a final pass with a draft behind it has something to say about silence.
+            let keeps_draft = pass == Pass::Final && left.draft_up.load(Ordering::SeqCst);
+            if text.is_none() && !keeps_draft {
+                backlog.done(job.id);
+                continue;
+            }
+            let h = Heard { pass, id: job.id, who: job.who, at: job.at, text, promote: job.promote };
+            if heard.blocking_send(h).is_err() {
+                return;
+            }
+        }
+    })?)
+}
+
+/// Where recognised text goes. Deliberately without the job queues: holding them here would
+/// keep a replaced recogniser thread, and its model, alive for good.
 #[derive(Clone)]
 struct Listener {
     hub: Hub,
     transcript: Arc<Mutex<Transcript>>,
     commands: mpsc::Sender<Command>,
     auto: Arc<AtomicBool>,
-    backlog: Arc<Backlog>,
+    show_drafts: Arc<AtomicBool>,
+    left: Left,
 }
 
 impl Feed {
@@ -231,29 +371,44 @@ impl Feed {
             transcript: self.transcript.clone(),
             commands: self.commands.clone(),
             auto: self.auto.clone(),
-            backlog: self.backlog.clone(),
+            show_drafts: self.show_drafts.clone(),
+            left: self.lanes.left.clone(),
         }
     }
 }
 
-/// Puts what was heard into the transcript and the subtitles, and asks by itself when Auto is
-/// on and someone else asked a question.
-async fn take_heard(
-    mut heard: mpsc::Receiver<(Option<Speaker>, Duration, String)>,
-    feed: Listener,
-) {
+/// Puts what was heard into the transcript and the subtitles, the final text over the draft,
+/// and asks by itself when Auto is on and someone else asked a question.
+async fn take_heard(mut heard: mpsc::Receiver<Heard>, feed: Listener) {
     const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
     let mut last_auto: Option<Instant> = None;
-    while let Some((who, at, text)) = heard.recv().await {
-        let pushed = feed.transcript.lock().expect("transcript lock").push(at, who, &text);
-        feed.backlog.done();
-        if !pushed {
+    while let Some(h) = heard.recv().await {
+        let seg = {
+            let mut tr = feed.transcript.lock().expect("transcript lock");
+            if h.pass == Pass::Draft && !h.promote {
+                tr.draft(h.id, h.at, h.who, h.text.as_deref().unwrap_or_default())
+            } else {
+                tr.confirm(h.id, h.at, h.who, h.text.as_deref())
+            }
+        };
+        match h.pass {
+            Pass::Final => feed.left.finals.done(h.id),
+            Pass::Draft => feed.left.drafts.done(h.id),
+        }
+        let Some(seg) = seg else { continue };
+        if seg.draft && !feed.show_drafts.load(Ordering::Relaxed) {
             continue;
         }
-        feed.hub.subtitle(who, text.trim());
-        if who != Some(Speaker::Me)
+        feed.hub.subtitle(Subtitle {
+            id: seg.id,
+            who: seg.who,
+            text: seg.text.clone(),
+            draft: seg.draft,
+        });
+        if !seg.draft
+            && seg.who != Some(Speaker::Me)
             && feed.auto.load(Ordering::Relaxed)
-            && looks_like_question(&text)
+            && looks_like_question(&seg.text)
             && last_auto.is_none_or(|t| t.elapsed() >= AUTO_COOLDOWN)
         {
             last_auto = Some(Instant::now());
@@ -349,10 +504,7 @@ async fn core(
 
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
-    let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
-    let (heard_tx, heard_rx) = mpsc::channel(16);
-    let backlog = Arc::new(Backlog::default());
-    spawn_recogniser(cfg.stt.clone(), jobs_rx, heard_tx, hub.clone(), backlog.clone())?;
+    let (lanes, heard_rx, stt_threads) = start_recognisers(&cfg.stt, &hub, Vec::new())?;
     let feed = Feed {
         hub: hub.clone(),
         transcript: transcript.clone(),
@@ -360,8 +512,9 @@ async fn core(
         commands: cmd_tx.clone(),
         started: Instant::now(),
         auto: Arc::new(AtomicBool::new(false)),
-        jobs: jobs_tx,
-        backlog,
+        show_drafts: Arc::new(AtomicBool::new(cfg.stt.show_drafts)),
+        last_id: Arc::new(AtomicU64::new(0)),
+        lanes,
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
@@ -386,6 +539,7 @@ async fn core(
         ask_gen: Arc::new(AtomicU64::new(0)),
         audio,
         feed,
+        stt_threads,
     };
     core.hub.status("listening");
 
@@ -531,14 +685,12 @@ async fn pipeline(
     let me = labelled.then_some(Speaker::Me);
     let them = labelled.then_some(Speaker::Them);
     let hand_over = |who: Option<Speaker>, u: crate::audio::utter::Utterance| {
-        let at = began + Duration::from_secs_f64(u.start as f64 / f64::from(SAMPLE_RATE));
-        feed.backlog.add();
-        if let Err(e) = feed.jobs.try_send(Job { who, at, audio: u.audio }) {
-            feed.backlog.done();
-            if matches!(e, std::sync::mpsc::TrySendError::Full(_)) {
-                tracing::warn!("speech recognition is behind; an utterance was dropped");
-            }
-        }
+        hand_over(
+            &feed,
+            who,
+            began + Duration::from_secs_f64(u.start as f64 / f64::from(SAMPLE_RATE)),
+            u.audio,
+        );
     };
     loop {
         tokio::select! {
@@ -560,6 +712,39 @@ async fn pipeline(
                 }
                 let _ = ack.send(());
             }
+        }
+    }
+}
+
+/// Gives an utterance to the final pass and, in hybrid, to the draft pass. When the final
+/// pass is behind, the draft becomes the final text rather than the words being lost.
+fn hand_over(feed: &Feed, who: Option<Speaker>, at: Duration, audio: Vec<f32>) {
+    let id = feed.last_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let audio: Arc<[f32]> = audio.into();
+    let (lanes, left) = (&feed.lanes, &feed.lanes.left);
+    left.finals.add(id);
+    let job = Job { id, who, at, audio: audio.clone(), promote: false };
+    let promote = match lanes.finals.try_send(job) {
+        Ok(()) => false,
+        Err(e) => {
+            left.finals.done(id);
+            if matches!(e, std::sync::mpsc::TrySendError::Full(_)) {
+                tracing::warn!("accurate recognition is behind on utterance {id}");
+            }
+            true
+        }
+    };
+    let Some(drafts) = &lanes.drafts else {
+        if promote {
+            tracing::warn!("speech recognition is behind; an utterance was dropped");
+        }
+        return;
+    };
+    left.drafts.add(id);
+    if let Err(e) = drafts.try_send(Job { id, who, at, audio, promote }) {
+        left.drafts.done(id);
+        if matches!(e, std::sync::mpsc::TrySendError::Full(_)) {
+            tracing::warn!("quick drafts are behind; utterance {id} has none");
         }
     }
 }
@@ -663,12 +848,14 @@ impl Core {
             }
             self.hub.set_auto(available && self.feed.auto.load(Ordering::Relaxed), available);
         }
+        self.feed.show_drafts.store(cfg.stt.show_drafts, Ordering::Relaxed);
         let stt = |c: &Config| {
             (
                 c.stt.engine.clone(),
                 c.stt.language.clone(),
                 c.stt.dictionaries.clone(),
                 c.stt.words.clone(),
+                c.stt.draft_model.clone(),
             )
         };
         let new_stt = stt(&cfg) != stt(&self.cfg);
@@ -684,24 +871,18 @@ impl Core {
     fn restart_recogniser(&mut self) {
         // Cleared first: an engine that fails at once posts its own notice.
         self.hub.notice(None);
-        let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
-        let (heard_tx, heard_rx) = mpsc::channel(16);
-        // A queue of its own, so jobs the old thread never finishes do not hold Hints up.
-        let backlog = Arc::new(Backlog::default());
-        if let Err(e) = spawn_recogniser(
-            self.cfg.stt.clone(),
-            jobs_rx,
-            heard_tx,
-            self.hub.clone(),
-            backlog.clone(),
-        ) {
-            tracing::error!("speech recognition: {e:#}");
-            return;
-        }
-        // The old thread ends once nothing holds its queue: this field, and the capture
-        // pipeline that the restart below replaces.
-        self.feed.jobs = jobs_tx;
-        self.feed.backlog = backlog;
+        let old = std::mem::take(&mut self.stt_threads);
+        let (lanes, heard_rx, threads) = match start_recognisers(&self.cfg.stt, &self.hub, old) {
+            Ok(started) => started,
+            Err(e) => {
+                tracing::error!("speech recognition: {e:#}");
+                return;
+            }
+        };
+        // The old threads end once nothing holds their queues: this field, and the capture
+        // pipeline that the restart below replaces. Their utterances are not waited for.
+        self.feed.lanes = lanes;
+        self.stt_threads = threads;
         tokio::spawn(take_heard(heard_rx, self.feed.listener()));
         if self.audio.is_some() {
             self.restart_capture();
@@ -770,7 +951,8 @@ impl Core {
         // The placeholder recogniser has no words, so there is no question to show.
         let find_question = kind == AskKind::Hint && auto_available(&self.cfg);
         let flush = self.audio.as_ref().map(|a| a.flush.clone());
-        let backlog = self.feed.backlog.clone();
+        let left = self.feed.lanes.left.clone();
+        let last_id = self.feed.last_id.clone();
         let hub = self.hub.clone();
         let router = self.router.clone();
         let transcript = self.transcript.clone();
@@ -794,7 +976,8 @@ impl Core {
                     let _ = tokio::time::timeout(Duration::from_millis(500), done).await;
                 }
             }
-            backlog.wait(SETTLE_LIMIT).await;
+            let upto = last_id.load(Ordering::SeqCst);
+            settle(&left, upto, llm.wait_for, began + SETTLE_LIMIT).await;
             if !current() {
                 return;
             }
@@ -868,6 +1051,19 @@ impl Core {
             }
             hub.status(if hub.snapshot().recording { "listening" } else { "paused" });
         }));
+    }
+}
+
+/// Waits for the words said up to utterance `upto` in the text `wait_for` asks for. The
+/// draft is always waited for: when the final pass keeps a draft, the draft is the only text.
+async fn settle(left: &Left, upto: u64, wait_for: WaitFor, deadline: Instant) {
+    let deadline = tokio::time::Instant::from_std(deadline);
+    let drafts = left.draft_up.load(Ordering::SeqCst);
+    if drafts {
+        left.drafts.wait(upto, deadline).await;
+    }
+    if wait_for == WaitFor::Final || !drafts {
+        left.finals.wait(upto, deadline).await;
     }
 }
 
@@ -1004,45 +1200,76 @@ pub fn build_prompt(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_hint_waits_for_what_is_still_being_recognised_but_not_forever() {
-        let backlog = Arc::new(Backlog::default());
-        let t = Instant::now();
-        backlog.wait(Duration::from_secs(1)).await;
-        assert!(t.elapsed() < Duration::from_millis(50), "nothing pending, no wait");
-        backlog.add();
-        backlog.add();
-        let b = backlog.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            b.done();
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            b.done();
-        });
-        let t = Instant::now();
-        backlog.wait(Duration::from_secs(2)).await;
-        let waited = t.elapsed();
-        assert!(
-            waited >= Duration::from_millis(190) && waited < Duration::from_secs(1),
-            "{waited:?}"
-        );
-        backlog.add();
-        let t = Instant::now();
-        backlog.wait(Duration::from_millis(150)).await;
-        assert!(t.elapsed() < Duration::from_millis(400), "a stuck utterance does not hold a Hint");
+    fn soon(ms: u64) -> tokio::time::Instant {
+        tokio::time::Instant::now() + Duration::from_millis(ms)
     }
 
     #[tokio::test]
-    async fn a_flush_brings_the_phrase_in_progress_into_the_transcript() {
+    async fn an_ask_waits_for_the_words_said_before_it_but_not_forever() {
+        let backlog = Arc::new(Backlog::default());
+        let t = Instant::now();
+        backlog.wait(5, soon(1000)).await;
+        assert!(t.elapsed() < Duration::from_millis(50), "nothing pending, no wait");
+        backlog.add(1);
+        backlog.add(2);
+        backlog.add(3);
+        let b = backlog.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            b.done(1);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            b.done(2);
+        });
+        let t = Instant::now();
+        backlog.wait(2, soon(2000)).await;
+        let waited = t.elapsed();
+        assert!(
+            waited >= Duration::from_millis(190) && waited < Duration::from_secs(1),
+            "utterance 3 came after the ask and does not hold it: {waited:?}"
+        );
+        let t = Instant::now();
+        backlog.wait(3, soon(150)).await;
+        assert!(t.elapsed() < Duration::from_millis(400), "a stuck utterance does not hold it");
+        backlog.done(7);
+        backlog.done(1);
+        assert_eq!(*backlog.pending.lock().unwrap(), [3].into(), "stray results change nothing");
+    }
+
+    struct Fake {
+        text: &'static str,
+        delay: Duration,
+    }
+
+    impl Hear for Fake {
+        fn hear(&mut self, _: &[f32]) -> anyhow::Result<crate::stt::Heard> {
+            std::thread::sleep(self.delay);
+            Ok(crate::stt::Heard { text: self.text.into(), lang: None })
+        }
+    }
+
+    fn fake(text: &'static str, ms: u64) -> Engine {
+        let delay = Duration::from_millis(ms);
+        ("fake".into(), Box::new(move || Ok(Box::new(Fake { text, delay }) as Box<dyn Hear>)))
+    }
+
+    fn broken() -> Engine {
+        ("broken".into(), Box::new(|| anyhow::bail!("no model at /nowhere")))
+    }
+
+    struct Rig {
+        hub: Hub,
+        transcript: Arc<Mutex<Transcript>>,
+        feed: Feed,
+        asks: mpsc::Receiver<Command>,
+        threads: Vec<std::thread::JoinHandle<()>>,
+    }
+
+    fn rig(fin: Engine, draft: Option<Engine>) -> Rig {
         let hub = Hub::new(8);
         let transcript = Arc::new(Mutex::new(Transcript::default()));
         let (errors, _) = mpsc::channel(1);
-        let (commands, _) = mpsc::channel(1);
-        let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel(JOB_QUEUE);
-        let (heard_tx, heard_rx) = mpsc::channel(16);
-        let backlog = Arc::new(Backlog::default());
-        let stt = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
-        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone(), backlog.clone()).unwrap();
+        let (commands, asks) = mpsc::channel(4);
+        let (lanes, heard_rx, threads) = start_lanes(fin, draft, &hub, Vec::new()).unwrap();
         let feed = Feed {
             hub: hub.clone(),
             transcript: transcript.clone(),
@@ -1050,68 +1277,231 @@ mod tests {
             commands,
             started: Instant::now(),
             auto: Arc::new(AtomicBool::new(false)),
-            jobs: jobs_tx,
-            backlog: backlog.clone(),
+            show_drafts: Arc::new(AtomicBool::new(true)),
+            last_id: Arc::new(AtomicU64::new(0)),
+            lanes,
         };
         tokio::spawn(take_heard(heard_rx, feed.listener()));
+        Rig { hub, transcript, feed, asks, threads }
+    }
+
+    impl Rig {
+        fn say(&self, who: Option<Speaker>) {
+            hand_over(&self.feed, who, Duration::from_secs(1), vec![0.1; 1600]);
+        }
+
+        fn lines(&self) -> Vec<(u64, String, bool)> {
+            self.hub.snapshot().subtitles.into_iter().map(|s| (s.id, s.text, s.draft)).collect()
+        }
+
+        async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+            for _ in 0..300 {
+                if done(self) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("{what}: {:?}, notice {:?}", self.lines(), self.hub.snapshot().notice);
+        }
+
+        fn settled(&self) -> bool {
+            let left = &self.feed.lanes.left;
+            left.finals.pending.lock().unwrap().is_empty()
+                && left.drafts.pending.lock().unwrap().is_empty()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_draft_shows_first_and_the_final_text_takes_its_place() {
+        let r = rig(fake("Redis упал", 150), Some(fake("Рейдис упал", 0)));
+        r.say(Some(Speaker::Them));
+        r.until("draft", |r| r.lines() == [(1, "Рейдис упал".into(), true)]).await;
+        r.until("final", |r| r.lines() == [(1, "Redis упал".into(), false)]).await;
+        r.until("settled", Rig::settled).await;
+        let text = r.transcript.lock().unwrap().render(1000);
+        assert_eq!(text, "[00:00:01] Them: Redis упал");
+    }
+
+    #[tokio::test]
+    async fn when_the_accurate_pass_hears_nothing_or_is_missing_the_draft_stays() {
+        for fin in [fake("  ", 0), broken()] {
+            let r = rig(fin, Some(fake("Да.", 30)));
+            r.say(None);
+            r.until("draft kept as final", |r| r.lines() == [(1, "Да.".into(), false)]).await;
+            r.until("settled", Rig::settled).await;
+        }
+        let r = rig(broken(), Some(fake("Да.", 0)));
+        r.until("notice", |r| r.hub.snapshot().notice.is_some()).await;
+        let notice = r.hub.snapshot().notice.unwrap();
+        assert!(notice.starts_with("accurate recognition is off, drafts are kept"), "{notice}");
+    }
+
+    #[tokio::test]
+    async fn without_drafts_the_accurate_text_comes_alone() {
+        let r = rig(fake("Argo CD", 0), Some(broken()));
+        r.until("draft pass down", |r| !r.feed.lanes.left.draft_up.load(Ordering::SeqCst)).await;
+        r.say(None);
+        r.until("final", |r| r.lines() == [(1, "Argo CD".into(), false)]).await;
+        r.until("settled", Rig::settled).await;
+        assert!(r.hub.snapshot().notice.unwrap().starts_with("quick drafts are off"));
+        let r = rig(fake("   ", 0), Some(broken()));
+        r.until("draft pass down", |r| !r.feed.lanes.left.draft_up.load(Ordering::SeqCst)).await;
+        r.say(None);
+        r.until("settled", Rig::settled).await;
+        assert!(r.lines().is_empty() && r.transcript.lock().unwrap().len() == 0);
+    }
+
+    #[tokio::test]
+    async fn a_busy_accurate_pass_leaves_the_draft_as_the_text() {
+        let r = rig(fake("slow", 400), Some(fake("quick", 0)));
+        for n in 1..=JOB_QUEUE + 3 {
+            r.say(None);
+            r.until("its draft", |r| r.transcript.lock().unwrap().len() == n).await;
+        }
+        // One is being heard, JOB_QUEUE wait, the rest could not be queued.
+        let n = JOB_QUEUE as u64 + 3;
+        r.until("the last one final from its draft", |r| {
+            r.lines().last() == Some(&(n, "quick".into(), false))
+        })
+        .await;
+        assert!(r.feed.lanes.left.finals.pending.lock().unwrap().iter().all(|id| *id < n));
+    }
+
+    #[tokio::test]
+    async fn auto_answers_the_accurate_question_not_the_draft() {
+        let mut r = rig(fake("What is a mutex?", 200), Some(fake("What is a mute ex", 0)));
+        r.feed.auto.store(true, Ordering::Relaxed);
+        r.say(Some(Speaker::Them));
+        r.until("draft", |r| r.lines().first().is_some_and(|l| l.2)).await;
+        assert!(r.asks.try_recv().is_err(), "a draft does not ask");
+        r.until("final", |r| r.lines().first().is_some_and(|l| !l.2)).await;
+        assert_eq!(r.asks.recv().await, Some(Command::Ask));
+        let mut r = rig(fake("", 0), Some(fake("Why Rust?", 50)));
+        r.feed.auto.store(true, Ordering::Relaxed);
+        r.say(Some(Speaker::Them));
+        let ask = tokio::time::timeout(Duration::from_secs(2), r.asks.recv()).await;
+        assert_eq!(ask.ok().flatten(), Some(Command::Ask), "a kept draft is final text too");
+    }
+
+    #[tokio::test]
+    async fn hidden_drafts_show_only_the_accurate_text() {
+        let r = rig(fake("final", 150), Some(fake("draft", 0)));
+        r.feed.show_drafts.store(false, Ordering::Relaxed);
+        r.say(None);
+        r.until("draft in the transcript", |r| r.transcript.lock().unwrap().len() == 1).await;
+        assert!(r.lines().is_empty());
+        r.until("final", |r| r.lines() == [(1, "final".into(), false)]).await;
+    }
+
+    #[tokio::test]
+    async fn an_ask_waits_for_the_text_it_was_set_to() {
+        let r = rig(fake("final", 300), Some(fake("draft", 0)));
+        r.say(None);
+        let left = r.feed.lanes.left.clone();
+        let t = Instant::now();
+        settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+        assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+        assert_eq!(r.transcript.lock().unwrap().render(100), "[00:00:01] draft");
+        settle(&left, 1, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+        assert_eq!(r.transcript.lock().unwrap().render(100), "[00:00:01] final");
+        r.say(None);
+        let t = Instant::now();
+        settle(&left, 1, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+        assert!(t.elapsed() < Duration::from_millis(50), "words after the ask do not count");
+        let alone = rig(fake("only", 100), None);
+        alone.say(None);
+        let left = alone.feed.lanes.left.clone();
+        settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+        assert_eq!(alone.transcript.lock().unwrap().render(100), "[00:00:01] only");
+    }
+
+    #[tokio::test]
+    async fn new_recognisers_load_after_the_old_ones_end() {
+        let r = rig(fake("a", 0), Some(fake("b", 0)));
+        let Rig { feed, threads, .. } = r;
+        let loaded = Arc::new(Mutex::new(None));
+        let mark = loaded.clone();
+        let probe: Engine = (
+            "probe".into(),
+            Box::new(move || {
+                *mark.lock().unwrap() = Some(Instant::now());
+                Ok(Box::new(Fake { text: "c", delay: Duration::ZERO }) as Box<dyn Hear>)
+            }),
+        );
+        let hub = Hub::new(8);
+        let (_lanes, _rx, _new) = start_lanes(probe, None, &hub, threads).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(loaded.lock().unwrap().is_none(), "the old queues are still held");
+        let t = Instant::now();
+        drop(feed);
+        for _ in 0..200 {
+            if loaded.lock().unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(loaded.lock().unwrap().is_some_and(|at| at >= t), "loaded once the old ended");
+    }
+
+    fn placeholder() -> SttConfig {
+        SttConfig { engine: "placeholder".into(), ..SttConfig::default() }
+    }
+
+    #[tokio::test]
+    async fn a_flush_brings_the_phrase_in_progress_into_the_transcript() {
+        let r = rig(fake("x", 0), None);
+        let hub = r.hub.clone();
+        let (lanes, heard_rx, _t) = start_recognisers(&placeholder(), &hub, Vec::new()).unwrap();
+        let feed = Feed { lanes, ..r.feed.clone() };
+        tokio::spawn(take_heard(heard_rx, feed.listener()));
+        let left = feed.lanes.left.clone();
+        let last_id = feed.last_id.clone();
         let (tx, rx) = mpsc::channel::<Block>(8);
         let (flush, flush_rx) = mpsc::channel(1);
         tokio::spawn(pipeline(rx, flush_rx, true, -45.0, feed));
         let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
         tx.send((Channel::System, speech)).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(transcript.lock().unwrap().len(), 0, "no pause yet, nothing cut");
+        assert_eq!(r.transcript.lock().unwrap().len(), 0, "no pause yet, nothing cut");
         let (ack, done) = oneshot::channel();
         flush.send(ack).await.unwrap();
         done.await.unwrap();
-        backlog.wait(Duration::from_secs(2)).await;
-        let text = transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
+        let upto = last_id.load(Ordering::SeqCst);
+        settle(&left, upto, WaitFor::Final, Instant::now() + Duration::from_secs(2)).await;
+        let text = r.transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
         assert!(text.contains("Them: [speech 1."), "{text}");
     }
 
     #[tokio::test]
     async fn a_replaced_recogniser_and_its_listener_end() {
         let hub = Hub::new(8);
-        let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
-        let (heard_tx, heard_rx) = mpsc::channel(16);
-        let stt = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
-        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone(), Arc::default()).unwrap();
+        let (lanes, heard_rx, threads) =
+            start_lanes(fake("a", 0), Some(fake("b", 0)), &hub, Vec::new()).unwrap();
         let (commands, _) = mpsc::channel(1);
         let listener = Listener {
             hub,
             transcript: Arc::new(Mutex::new(Transcript::default())),
             commands,
             auto: Arc::new(AtomicBool::new(false)),
-            backlog: Arc::default(),
+            show_drafts: Arc::new(AtomicBool::new(true)),
+            left: lanes.left.clone(),
         };
         let listening = tokio::spawn(take_heard(heard_rx, listener));
-        drop(jobs_tx);
+        drop(lanes);
         tokio::time::timeout(Duration::from_secs(2), listening)
             .await
-            .expect("the listener ends once its recogniser has nothing to take")
+            .expect("the listener ends once its recognisers have nothing to take")
             .unwrap();
+        for t in threads {
+            assert!(t.is_finished(), "both recogniser threads end");
+        }
     }
 
     #[tokio::test]
     async fn speech_on_each_stream_reaches_the_transcript_with_who_said_it() {
-        let hub = Hub::new(8);
-        let transcript = Arc::new(Mutex::new(Transcript::default()));
-        let (errors, _) = mpsc::channel(1);
-        let (commands, _) = mpsc::channel(1);
-        let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel(JOB_QUEUE);
-        let (heard_tx, heard_rx) = mpsc::channel(16);
-        let stt = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
-        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone(), Arc::default()).unwrap();
-        let feed = Feed {
-            hub: hub.clone(),
-            transcript: transcript.clone(),
-            errors,
-            commands,
-            started: Instant::now(),
-            auto: Arc::new(AtomicBool::new(false)),
-            jobs: jobs_tx,
-            backlog: Arc::default(),
-        };
+        let r = rig(fake("x", 0), None);
+        let (lanes, heard_rx, _t) = start_recognisers(&placeholder(), &r.hub, Vec::new()).unwrap();
+        let feed = Feed { lanes, ..r.feed.clone() };
         tokio::spawn(take_heard(heard_rx, feed.listener()));
         let (tx, rx) = mpsc::channel::<Block>(64);
         let (_flush, flush_rx) = mpsc::channel(1);
@@ -1126,7 +1516,7 @@ mod tests {
         }
         let mut subs = Vec::new();
         for _ in 0..200 {
-            subs = hub.snapshot().subtitles.into_iter().collect::<Vec<_>>();
+            subs = r.hub.snapshot().subtitles.into_iter().collect::<Vec<_>>();
             if subs.len() == 2 {
                 break;
             }
@@ -1134,8 +1524,8 @@ mod tests {
         }
         let who: Vec<_> = subs.iter().map(|s| s.who).collect();
         assert_eq!(who, [Some(Speaker::Me), Some(Speaker::Them)], "{subs:?}");
-        assert!(subs[0].text.starts_with("[speech 1."), "{subs:?}");
-        let text = transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
+        assert!(subs[0].text.starts_with("[speech 1.") && !subs[0].draft, "{subs:?}");
+        let text = r.transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
         assert!(text.contains("Me: [speech") && text.contains("Them: [speech"), "{text}");
     }
 
