@@ -222,9 +222,13 @@ impl LlmConfig {
     }
 }
 
-pub const DEFAULT_TASK: &str = "If someone just asked the participant a question, give a short \
-answer they can say right now. Otherwise summarise the last few minutes and list open action \
-items with owners.";
+// Measured on local 1.5B-4B models: offering "otherwise summarise and list action items" made
+// them summarise even right after a question, and naming the participant's background made
+// them refuse questions outside it.
+pub const DEFAULT_TASK: &str = "If someone in the call (Them) just asked the participant (Me) a \
+question, give the answer Me can say right now: correct and concrete, in the language of the \
+question, even when the topic is outside what Me said about themselves. No summary, no action \
+items. If nobody asked anything, sum up in two lines what was discussed last.";
 
 pub const DEFAULT_SOLVE_TASK: &str = "Solve the task shown on the screenshot: a coding problem, \
 a test question, an error message or whatever the participant is looking at. Give the answer \
@@ -560,6 +564,13 @@ mod tests {
         assert_eq!((cfg.stt.show_drafts, cfg.llm.wait_for), (false, WaitFor::Speculate));
         assert!(parse("[llm]\nwait_for = \"later\"\n").is_err());
         assert!(parse("[stt]\nengine = \"hybird\"\n").is_err());
+    }
+
+    #[test]
+    fn a_hint_asks_for_the_answer_not_a_summary_of_the_meeting() {
+        let task = LlmConfig::default().task;
+        assert!(task.contains("No summary, no action items"), "{task}");
+        assert!(!task.contains("list open action items"), "{task}");
     }
 
     #[test]

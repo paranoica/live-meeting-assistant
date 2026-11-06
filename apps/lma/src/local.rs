@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// A model measured on a GTX 1060 6 GB beside Whisper, on eight interview questions in Russian
-/// and English: the warm time to the whole answer and the share answered correctly.
+/// and English with the default Hint task: the warm time to the whole answer and the share
+/// answered correctly. Runs differ by about ten points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Known {
     pub name: &'static str,
@@ -18,12 +19,10 @@ pub struct Known {
 
 /// Fastest acceptable first.
 pub const CATALOG: &[Known] = &[
-    Known { name: "gemma3:4b", secs: 2.0, quality: 75, images: true, size_gb: 3.3 },
-    Known { name: "qwen2.5:3b", secs: 1.0, quality: 55, images: false, size_gb: 1.9 },
+    Known { name: "gemma3:4b", secs: 2.0, quality: 65, images: true, size_gb: 3.3 },
+    Known { name: "qwen2.5:3b", secs: 1.0, quality: 60, images: false, size_gb: 1.9 },
     Known { name: "qwen2.5:1.5b", secs: 0.8, quality: 50, images: false, size_gb: 1.0 },
-    Known { name: "qwen3-vl:4b-instruct", secs: 5.5, quality: 85, images: true, size_gb: 3.3 },
-    Known { name: "llama3.2:3b", secs: 4.6, quality: 25, images: false, size_gb: 2.0 },
-    Known { name: "gemma3:1b", secs: 0.5, quality: 0, images: false, size_gb: 0.8 },
+    Known { name: "qwen3-vl:4b-instruct", secs: 5.5, quality: 90, images: true, size_gb: 3.3 },
 ];
 
 pub fn known(name: &str) -> Option<&'static Known> {

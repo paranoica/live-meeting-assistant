@@ -118,11 +118,14 @@ Russian and English:
 
 | Model | Whole answer | Right | Sees the screen |
 |---|---|---|---|
-| `gemma3:4b` (default) | ~2 s | ~75% | yes |
-| `qwen2.5:3b` | ~1 s | ~55% | no |
+| `gemma3:4b` (default) | ~2 s | ~65% | yes |
+| `qwen2.5:3b` | ~1 s | ~60% | no |
 | `qwen2.5:1.5b` | ~0.8 s | ~50% | no |
-| `qwen3-vl:4b-instruct` | ~5.5 s | ~85% | yes |
-| `llama3.2:3b` | ~4.6 s | ~25% | no |
+| `qwen3-vl:4b-instruct` | ~5.5 s | ~90% | yes |
+
+The share right moves by about ten points from run to run. It depends on the Hint task too:
+with the earlier one ("answer, or else summarise and list action items") these models mostly
+summarised instead of answering.
 
 LMA loads the local model once Whisper is on the GPU and keeps it loaded while it is the
 provider that would answer, so the first Hint does not wait ~10 s for it. Loaded the other way

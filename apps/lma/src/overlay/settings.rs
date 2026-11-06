@@ -998,11 +998,11 @@ mod tests {
     fn a_local_model_says_how_fast_and_how_good_it_is() {
         assert_eq!(
             super::local_label("gemma3:4b", true, true),
-            "gemma3:4b — ~2 с, ~75%, видит экран"
+            "gemma3:4b — ~2 с, ~65%, видит экран"
         );
         assert_eq!(
             super::local_label("qwen2.5:3b", false, false),
-            "qwen2.5:3b — ~1 s, ~55% (not downloaded)"
+            "qwen2.5:3b — ~1 s, ~60% (not downloaded)"
         );
         assert_eq!(super::local_label("mistral:7b", true, true), "mistral:7b — своя");
     }
