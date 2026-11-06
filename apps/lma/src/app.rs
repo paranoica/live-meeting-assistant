@@ -15,7 +15,7 @@ use crate::audio::virtual_sink::{SystemPactl, VirtualSink};
 use crate::audio::{Block, Capture, Plan, SAMPLE_RATE};
 use crate::config::{AudioMode, Config};
 use crate::control::{self, Command};
-use crate::hub::{AskKind, Hub};
+use crate::hub::{AskKind, Hub, Turn};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
 use crate::overlay::{self, Overlay, Proxy, UiEvent};
 use crate::stt::{Placeholder, Transcriber};
@@ -361,7 +361,7 @@ impl Core {
                 if let Some(h) = self.asking.take() {
                     h.abort();
                 }
-                self.hub.clear_answer();
+                self.hub.new_conversation();
                 self.hub.status(self.idle_status());
                 "ok".into()
             }
@@ -455,7 +455,7 @@ impl Core {
         let llm = self.cfg.llm.clone();
         self.asking = Some(tokio::spawn(async move {
             let began = Instant::now();
-            hub.ask_begin(kind, question.as_deref());
+            hub.ask_begin(kind, question.as_deref(), llm.remember);
             hub.status("asking");
             let text = transcript.lock().expect("transcript lock").render(llm.max_transcript_chars);
             let image = if llm.screenshot && router.wants_image() {
@@ -470,7 +470,8 @@ impl Core {
                 AskKind::Hint => &llm.task,
                 AskKind::Solve => &llm.solve_task,
             };
-            let prompt = build_prompt(&llm.system_prompt, task, &text, image);
+            let history = if llm.remember { hub.snapshot().turns } else { Vec::new() };
+            let prompt = build_prompt(&llm.system_prompt, task, &text, &history, image);
             let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
             // Consumed in this same task: aborting a superseded ask must also drop its queued
             // deltas, or they would land in the next answer.
@@ -580,9 +581,47 @@ pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-pub fn build_prompt(system: &str, task: &str, transcript: &str, image: Option<Vec<u8>>) -> Prompt {
+/// The newest turns that fit in `budget` characters, oldest first; turns with no answer are
+/// skipped.
+fn render_history(history: &[Turn], budget: usize) -> String {
+    let mut parts = Vec::new();
+    let mut used = 0;
+    for t in history.iter().rev().filter(|t| !t.answer.trim().is_empty()) {
+        let label = match t.kind {
+            AskKind::Hint => "Hint",
+            AskKind::Solve => "Solve the task on the screen",
+        };
+        let q = t.question.as_deref().map(|q| format!(" for \"{q}\"")).unwrap_or_default();
+        let part = format!("[{label}{q}]\n{}\n\n", t.answer.trim());
+        used += part.chars().count();
+        if used > budget {
+            break;
+        }
+        parts.push(part);
+    }
+    parts.reverse();
+    parts.concat()
+}
+
+/// How much of earlier turns goes into one ask; the newest are kept.
+pub const HISTORY_CHARS: usize = 12_000;
+
+pub fn build_prompt(
+    system: &str,
+    task: &str,
+    transcript: &str,
+    history: &[Turn],
+    image: Option<Vec<u8>>,
+) -> Prompt {
     let body = if transcript.trim().is_empty() { "(nothing transcribed yet)" } else { transcript };
-    let mut text = format!("{task}\n\nMeeting transcript, oldest first:\n{body}\n");
+    let mut text = format!("{task}\n\n");
+    let earlier = render_history(history, HISTORY_CHARS);
+    if !earlier.is_empty() {
+        text.push_str("Earlier in this conversation you were asked and answered, oldest first:\n");
+        text.push_str(&earlier);
+        text.push('\n');
+    }
+    text.push_str(&format!("Meeting transcript, oldest first:\n{body}\n"));
     if image.is_some() {
         text.push_str(
             "\nThe attached image is a screenshot of the participant's screen right now.\n",
@@ -626,12 +665,52 @@ mod tests {
         assert!(downscale_png(b"not a png", 100).is_err());
     }
 
+    fn turn(kind: AskKind, q: Option<&str>, a: &str) -> Turn {
+        Turn {
+            kind,
+            question: q.map(str::to_owned),
+            answer: a.into(),
+            error: None,
+            provider: None,
+            first_token_ms: None,
+            at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn prompt_carries_earlier_turns_oldest_first_before_the_transcript() {
+        let history = [
+            turn(AskKind::Hint, Some("what is a thread?"), "a light process"),
+            turn(AskKind::Solve, None, "two pointers"),
+        ];
+        let p = build_prompt("sys", "task", "[00:00:01] hi", &history, None);
+        let at = |s: &str| p.text.find(s).unwrap_or_else(|| panic!("{s} missing in {}", p.text));
+        assert!(at("what is a thread?") < at("a light process"));
+        assert!(at("a light process") < at("two pointers"));
+        assert!(at("two pointers") < at("[00:00:01] hi"));
+        let none = build_prompt("sys", "task", "[00:00:01] hi", &[], None);
+        assert!(!none.text.contains("Earlier"), "{}", none.text);
+    }
+
+    #[test]
+    fn prompt_history_is_capped_keeping_the_newest() {
+        let old = "o".repeat(HISTORY_CHARS);
+        let history =
+            [turn(AskKind::Hint, Some("old q"), &old), turn(AskKind::Hint, Some("new q"), "new a")];
+        let p = build_prompt("sys", "task", "t", &history, None);
+        assert!(p.text.contains("new a"));
+        assert!(!p.text.contains("old q"), "the oldest turn that does not fit is dropped");
+        let failed = Turn { error: Some("boom".into()), ..turn(AskKind::Hint, Some("q"), "") };
+        let p = build_prompt("sys", "task", "t", &[failed], None);
+        assert!(!p.text.contains("Earlier"), "a turn with no answer adds nothing");
+    }
+
     #[test]
     fn prompt_marks_empty_transcript_and_image() {
-        let p = build_prompt("sys", "task", "  ", Some(vec![1]));
+        let p = build_prompt("sys", "task", "  ", &[], Some(vec![1]));
         assert!(p.text.contains("(nothing transcribed yet)"));
         assert!(p.text.contains("screenshot"));
-        let q = build_prompt("sys", "task", "[00:00:01] hi", None);
+        let q = build_prompt("sys", "task", "[00:00:01] hi", &[], None);
         assert!(q.text.contains("[00:00:01] hi"));
         assert!(!q.text.contains("screenshot"));
         assert_eq!(q.system, "sys");

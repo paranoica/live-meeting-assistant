@@ -70,6 +70,8 @@ pub struct LlmConfig {
     pub task: String,
     pub solve_task: String,
     pub max_transcript_chars: usize,
+    /// Earlier questions and answers of the conversation go into each ask until Clear.
+    pub remember: bool,
     pub screenshot: bool,
     pub max_image_edge: u32,
     pub providers: Vec<ProviderConfig>,
@@ -97,6 +99,7 @@ impl Default for LlmConfig {
             task: DEFAULT_TASK.into(),
             solve_task: DEFAULT_SOLVE_TASK.into(),
             max_transcript_chars: 60_000,
+            remember: true,
             screenshot: true,
             max_image_edge: 1568,
             providers: Vec::new(),

@@ -16,10 +16,30 @@ pub enum AskKind {
     Solve,
 }
 
+/// A finished ask, kept in the conversation feed until a new conversation starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Turn {
+    pub kind: AskKind,
+    pub question: Option<String>,
+    pub answer: String,
+    pub error: Option<String>,
+    pub provider: Option<String>,
+    pub first_token_ms: Option<u64>,
+    /// Recording clock when it was asked.
+    pub at_ms: u64,
+}
+
+/// Older turns beyond this are dropped from the feed.
+pub const MAX_TURNS: usize = 40;
+
 /// What every view renders.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ViewState {
     pub subtitles: VecDeque<String>,
+    /// Earlier asks of this conversation, oldest first; the current one is `kind`/`answer`.
+    pub turns: Vec<Turn>,
+    /// Recording clock when the current ask began.
+    pub asked_ms: u64,
     pub answer: String,
     pub answering: bool,
     pub provider: Option<String>,
@@ -142,8 +162,10 @@ impl Hub {
         self.apply(Update::AnswerEnd, |s| s.answering = false);
     }
 
-    pub fn clear_answer(&self) {
+    /// Drops the answer and the whole feed: what the model remembers starts over.
+    pub fn new_conversation(&self) {
         self.apply_snapshot(|s| {
+            s.turns.clear();
             s.answer.clear();
             s.error = None;
             s.answering = false;
@@ -155,9 +177,28 @@ impl Hub {
         });
     }
 
-    /// A new ask replaces the previous answer, its card and its question.
-    pub fn ask_begin(&self, kind: AskKind, question: Option<&str>) {
+    /// A new ask moves the previous answer into the feed when `remember` is on, and empties
+    /// the feed when it is off.
+    pub fn ask_begin(&self, kind: AskKind, question: Option<&str>, remember: bool) {
         self.apply_snapshot(|s| {
+            if !remember {
+                s.turns.clear();
+            } else if let Some(prev) = s.kind
+                && (!s.answer.is_empty() || s.error.is_some())
+            {
+                s.turns.push(Turn {
+                    kind: prev,
+                    question: s.question.take(),
+                    answer: std::mem::take(&mut s.answer),
+                    error: s.error.clone(),
+                    provider: s.provider.clone(),
+                    first_token_ms: s.first_token_ms,
+                    at_ms: s.asked_ms,
+                });
+                let over = s.turns.len().saturating_sub(MAX_TURNS);
+                s.turns.drain(..over);
+            }
+            s.asked_ms = s.stamped().recorded_ms;
             s.answer.clear();
             s.error = None;
             s.answering = true;
@@ -295,7 +336,7 @@ mod tests {
         });
         hub.subtitle("a");
         hub.status("ok");
-        hub.clear_answer();
+        hub.new_conversation();
         assert_eq!(n.load(Ordering::SeqCst), 3);
     }
 
@@ -337,7 +378,7 @@ mod tests {
         hub.answer_start(Some("x"));
         hub.answer_delta("old");
         hub.first_token(900);
-        hub.ask_begin(AskKind::Solve, Some("what is 2+2?"));
+        hub.ask_begin(AskKind::Solve, Some("what is 2+2?"), true);
         let s = hub.snapshot();
         assert_eq!(s.kind, Some(AskKind::Solve));
         assert_eq!(s.question.as_deref(), Some("what is 2+2?"));
@@ -351,10 +392,10 @@ mod tests {
         hub.dismiss_question();
         assert!(!hub.snapshot().show_question);
         assert_eq!(hub.snapshot().kind, Some(AskKind::Solve), "the card keeps its kind");
-        hub.ask_begin(AskKind::Solve, None);
+        hub.ask_begin(AskKind::Solve, None, true);
         assert!(hub.snapshot().show_question, "a Solve without text still shows its bar");
         hub.dismiss_question();
-        hub.clear_answer();
+        hub.new_conversation();
         let s = hub.snapshot();
         assert_eq!((s.kind, s.question, s.first_token_ms), (None, None, None));
         assert!(!s.show_question);
@@ -377,6 +418,92 @@ mod tests {
         let json = serde_json::to_value(hub.snapshot()).unwrap();
         assert!(json.get("rec_since").is_none(), "clock internals stay private");
         assert_eq!(json["kind"], serde_json::Value::Null);
+    }
+
+    fn answered(hub: &Hub, kind: AskKind, q: Option<&str>, a: &str) {
+        hub.ask_begin(kind, q, true);
+        hub.answer_start(Some("claude"));
+        hub.first_token(700);
+        hub.answer_delta(a);
+        hub.answer_end();
+    }
+
+    #[test]
+    fn the_next_ask_moves_the_answer_into_the_feed() {
+        let hub = Hub::new(1);
+        answered(&hub, AskKind::Hint, Some("q1"), "a1");
+        answered(&hub, AskKind::Solve, None, "a2");
+        hub.ask_begin(AskKind::Hint, Some("q3"), true);
+        let s = hub.snapshot();
+        assert_eq!(s.turns.len(), 2);
+        assert_eq!(
+            s.turns[0],
+            Turn {
+                kind: AskKind::Hint,
+                question: Some("q1".into()),
+                answer: "a1".into(),
+                error: None,
+                provider: Some("claude".into()),
+                first_token_ms: Some(700),
+                at_ms: 0,
+            }
+        );
+        assert_eq!((s.turns[1].kind, s.turns[1].answer.as_str()), (AskKind::Solve, "a2"));
+        assert_eq!((s.answer.as_str(), s.question.as_deref()), ("", Some("q3")));
+    }
+
+    #[test]
+    fn nothing_to_keep_means_no_turn() {
+        let hub = Hub::new(1);
+        hub.ask_begin(AskKind::Hint, None, true);
+        hub.ask_begin(AskKind::Hint, None, true);
+        assert!(hub.snapshot().turns.is_empty(), "an ask with no answer and no error");
+        hub.error("claude failed: 529");
+        hub.ask_begin(AskKind::Hint, None, true);
+        let s = hub.snapshot();
+        assert_eq!(s.turns.len(), 1, "a failed ask is kept so the feed shows it");
+        assert_eq!(s.turns[0].error.as_deref(), Some("claude failed: 529"));
+    }
+
+    #[test]
+    fn without_remember_and_on_a_new_conversation_the_feed_is_empty() {
+        let hub = Hub::new(1);
+        answered(&hub, AskKind::Hint, Some("q1"), "a1");
+        answered(&hub, AskKind::Hint, Some("q2"), "a2");
+        assert_eq!(hub.snapshot().turns.len(), 1);
+        hub.ask_begin(AskKind::Hint, None, false);
+        assert!(hub.snapshot().turns.is_empty());
+        answered(&hub, AskKind::Hint, Some("q3"), "a3");
+        hub.ask_begin(AskKind::Hint, None, true);
+        assert_eq!(hub.snapshot().turns.len(), 1);
+        hub.new_conversation();
+        let s = hub.snapshot();
+        assert!(s.turns.is_empty() && s.answer.is_empty() && s.kind.is_none());
+    }
+
+    #[test]
+    fn the_feed_keeps_the_newest_turns() {
+        let hub = Hub::new(1);
+        for i in 0..=MAX_TURNS + 1 {
+            answered(&hub, AskKind::Hint, None, &format!("a{i}"));
+        }
+        hub.ask_begin(AskKind::Hint, None, true);
+        let turns = hub.snapshot().turns;
+        assert_eq!(turns.len(), MAX_TURNS);
+        assert_eq!(turns.first().unwrap().answer, "a2");
+        assert_eq!(turns.last().unwrap().answer, format!("a{}", MAX_TURNS + 1));
+    }
+
+    #[test]
+    fn a_turn_remembers_when_it_was_asked() {
+        let hub = Hub::new(1);
+        hub.recording(true);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        answered(&hub, AskKind::Hint, None, "a");
+        let asked = hub.snapshot().asked_ms;
+        assert!(asked >= 30, "{asked}");
+        hub.ask_begin(AskKind::Hint, None, true);
+        assert_eq!(hub.snapshot().turns[0].at_ms, asked);
     }
 
     #[test]
