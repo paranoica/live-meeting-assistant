@@ -3,7 +3,7 @@
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, PropMode,
+    Atom, AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, PropMode, Rectangle,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -40,29 +40,25 @@ impl XWindow {
         Ok(Self { conn, xid, root, opacity_atom })
     }
 
-    /// Click-through empties the input shape, so pointer events fall through to the window
-    /// below; turning it off restores the default shape (the whole window).
+    /// Takes clicks only inside these window-relative rectangles (x, y, width, height); the
+    /// rest of the window, transparent, lets them through to what is below.
     ///
     /// # Errors
     /// When the request fails.
-    pub fn set_click_through(&self, on: bool) -> anyhow::Result<()> {
-        if on {
-            self.conn
-                .shape_rectangles(
-                    shape::SO::SET,
-                    shape::SK::INPUT,
-                    ClipOrdering::UNSORTED,
-                    self.xid,
-                    0,
-                    0,
-                    &[],
-                )?
-                .check()?;
-        } else {
-            self.conn
-                .shape_mask(shape::SO::SET, shape::SK::INPUT, self.xid, 0, 0, x11rb::NONE)?
-                .check()?;
-        }
+    pub fn set_input_rects(&self, rects: &[(i16, i16, u16, u16)]) -> anyhow::Result<()> {
+        let rects: Vec<Rectangle> =
+            rects.iter().map(|&(x, y, width, height)| Rectangle { x, y, width, height }).collect();
+        self.conn
+            .shape_rectangles(
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                self.xid,
+                0,
+                0,
+                &rects,
+            )?
+            .check()?;
         Ok(())
     }
 

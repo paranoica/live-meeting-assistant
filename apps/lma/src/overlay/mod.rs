@@ -8,6 +8,7 @@
 mod draw;
 mod prefs;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ use crate::control::Command;
 use crate::hub::ViewState;
 use crate::i18n::Lang;
 use crate::x11::XWindow;
-use draw::{Action, View};
+use draw::{Action, TurnView, View};
 use prefs::{OPACITY_MIN, Prefs, ZOOM_MAX, ZOOM_MIN};
 
 /// Font family for bold text; falls back to the regular face when no bold one is installed.
@@ -63,12 +64,12 @@ struct Gpu {
     renderer: Renderer,
 }
 
-/// The monitor the panel starts on and its size at zoom 1, in physical pixels.
+/// The monitor the panel starts on, in physical pixels, and its scale factor.
 #[derive(Debug, Clone, Copy)]
 struct Geometry {
     monitor: (i32, i32, u32, u32),
     margin: i32,
-    base: (u32, u32),
+    scale: f64,
     screen: (i32, i32, i32, i32),
 }
 
@@ -89,6 +90,9 @@ pub struct Overlay {
     state: ViewState,
     state_at: Instant,
     blocks: Vec<crate::md::Block>,
+    turns: Vec<TurnView>,
+    expanded: BTreeSet<usize>,
+    to_bottom: bool,
     window: Option<Arc<Window>>,
     x: Option<XWindow>,
     gpu: Option<Gpu>,
@@ -105,6 +109,10 @@ pub struct Overlay {
     user_hidden: bool,
     focus: bool,
     drag: Option<((i32, i32), (i32, i32))>,
+    /// Pointer and card size when a resize from the corner began.
+    resize: Option<((i32, i32), (u32, u32))>,
+    /// The window-relative rectangles that take clicks in focus mode, as last sent to X.
+    input: Vec<(i16, i16, u16, u16)>,
     repaint_at: Option<Instant>,
 }
 
@@ -119,6 +127,9 @@ impl Overlay {
             state: ViewState::default(),
             state_at: Instant::now(),
             blocks: Vec::new(),
+            turns: Vec::new(),
+            expanded: BTreeSet::new(),
+            to_bottom: false,
             window: None,
             x: None,
             gpu: None,
@@ -133,6 +144,8 @@ impl Overlay {
             user_hidden: false,
             focus: false,
             drag: None,
+            resize: None,
+            input: Vec::new(),
             repaint_at: None,
         }
     }
@@ -145,11 +158,18 @@ impl Overlay {
         self.prefs.opacity.unwrap_or(self.cfg.opacity)
     }
 
+    /// The answer card at zoom 1, in logical pixels: what was resized, else the config.
+    fn card(&self) -> (u32, u32) {
+        self.prefs.card.unwrap_or((self.cfg.width, self.cfg.height))
+    }
+
     fn size(&self, geo: &Geometry) -> (u32, u32) {
-        let z = f64::from(self.zoom());
+        let k = f64::from(self.zoom()) * geo.scale;
+        let (cw, ch) = self.card();
+        let points = draw::window_size(egui::vec2(cw as f32, ch as f32));
         let (sw, sh) = ((geo.screen.2 - geo.screen.0) as u32, (geo.screen.3 - geo.screen.1) as u32);
-        let w = ((f64::from(geo.base.0) * z).round() as u32).min(sw.max(1));
-        let h = ((f64::from(geo.base.1) * z).round() as u32).min(sh.max(1));
+        let w = ((f64::from(points.x) * k).round() as u32).min(sw.max(1));
+        let h = ((f64::from(points.y) * k).round() as u32).min(sh.max(1));
         (w, h)
     }
 
@@ -160,8 +180,6 @@ impl Overlay {
             .context("no monitor")?;
         let scale = monitor.scale_factor();
         let (mpos, msize) = (monitor.position(), monitor.size());
-        let width = (f64::from(msize.width) * f64::from(self.cfg.width)).round() as u32;
-        let height = ((f64::from(self.cfg.height) * scale).round() as u32).min(msize.height);
         let margin = (f64::from(self.cfg.top_margin) * scale).round() as i32;
         let screen =
             el.available_monitors().fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |b, m| {
@@ -176,7 +194,7 @@ impl Overlay {
         let geo = Geometry {
             monitor: (mpos.x, mpos.y, msize.width, msize.height),
             margin,
-            base: (width, height),
+            scale,
             screen,
         };
         let size = self.size(&geo);
@@ -193,7 +211,7 @@ impl Overlay {
             .with_x11_window_type(vec![WindowType::Notification]);
         let window = Arc::new(el.create_window(attrs).context("create overlay window")?);
         let x = XWindow::new(x11_window_id(&window)?, self.cfg.hide_from_screencast)?;
-        x.set_click_through(true)?;
+        x.set_input_rects(&[])?;
         if let Err(e) = x.set_opacity(self.opacity()) {
             tracing::warn!("overlay opacity: {e:#}");
         }
@@ -252,17 +270,30 @@ impl Overlay {
         }
     }
 
+    /// Focus mode takes clicks on the drawn panels only; `render` sends their rectangles.
     fn set_focus(&mut self, on: bool) {
         self.focus = on;
         self.drag = None;
-        if let Some(x) = &self.x
-            && let Err(e) = x.set_click_through(!on)
-        {
-            tracing::warn!("overlay focus mode: {e:#}");
+        self.resize = None;
+        if !on {
+            self.set_input(Vec::new());
         }
         if let Some(w) = &self.window {
             w.request_redraw();
         }
+    }
+
+    fn set_input(&mut self, rects: Vec<(i16, i16, u16, u16)>) {
+        if rects == self.input {
+            return;
+        }
+        if let Some(x) = &self.x
+            && let Err(e) = x.set_input_rects(&rects)
+        {
+            tracing::warn!("overlay input region: {e:#}");
+            return;
+        }
+        self.input = rects;
     }
 
     fn save_prefs(&self) {
@@ -273,7 +304,7 @@ impl Overlay {
         }
     }
 
-    /// Applies the zoom to the window size; see `regrow`.
+    /// Applies the zoom and the card size to the window; see `regrow`.
     fn apply_zoom(&mut self, old: (u32, u32)) {
         let (Some(geo), Some(window), Some(x)) = (self.geo, self.window.as_ref(), self.x.as_ref())
         else {
@@ -319,23 +350,32 @@ impl Overlay {
                 }
                 self.save_prefs();
             }
-            Action::Lang => {
-                self.lang = self.lang.other();
-                self.prefs.lang = Some(self.lang);
-                self.save_prefs();
-            }
-            Action::Reset => {
-                let Some(geo) = self.geo else { return };
-                let old = self.size(&geo);
-                self.prefs = Prefs::default();
-                self.lang = Lang::resolve(&self.cfg.language);
-                self.apply_zoom(old);
-                self.pos = geo.home(self.size(&geo));
-                if let Some(x) = &self.x {
-                    let _ = x.set_opacity(self.opacity());
-                    let _ = x.move_to(self.pos.0, self.pos.1);
+            Action::Expand(i) => {
+                if !self.expanded.remove(&i) {
+                    self.expanded.insert(i);
                 }
-                self.save_prefs();
+            }
+            Action::ToBottom => self.to_bottom = true,
+            Action::ResizeStart => {
+                if let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) {
+                    self.resize = Some((p, self.card()));
+                }
+            }
+            Action::Resize => {
+                let (Some((start, card)), Some(geo)) = (self.resize, self.geo) else { return };
+                let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) else { return };
+                let old = self.size(&geo);
+                let k = f64::from(self.zoom()) * geo.scale;
+                self.prefs.card = Some(resized(card, (p.0 - start.0, p.1 - start.1), k));
+                self.apply_zoom(old);
+            }
+            Action::ResizeEnd => {
+                if self.resize.take().is_some() {
+                    if self.prefs.pos.is_some() {
+                        self.prefs.pos = Some(self.pos);
+                    }
+                    self.save_prefs();
+                }
             }
             Action::DragStart(moved) => {
                 if let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) {
@@ -379,13 +419,21 @@ impl Overlay {
         let view = View {
             state: &self.state,
             blocks: &self.blocks,
+            turns: &self.turns,
+            expanded: &self.expanded,
             lang: self.lang,
             focus: self.focus,
             font: self.cfg.font_size,
             recorded,
+            zoom: self.prefs.zoom.unwrap_or(1.0),
+            opacity: self.prefs.opacity.unwrap_or(self.cfg.opacity),
+            subtitle_lines: self.cfg.subtitle_lines,
+            to_bottom: self.to_bottom,
         };
-        let mut actions = Vec::new();
-        let output = self.egui_ctx.run_ui(raw, |ui| actions = draw::draw(ui, &view));
+        let mut drawn = None;
+        let output = self.egui_ctx.run_ui(raw, |ui| drawn = Some(draw::draw(ui, &view)));
+        self.to_bottom = false;
+        let drawn = drawn.context("overlay frame drew nothing")?;
         egui_state.handle_platform_output(&window, output.platform_output);
         self.repaint_at = output
             .viewport_output
@@ -397,7 +445,11 @@ impl Overlay {
         if let Some(gpu) = self.gpu.as_mut() {
             present(gpu, &window, &jobs, &output.textures_delta, output.pixels_per_point);
         }
-        for a in actions {
+        if self.focus {
+            let ppp = output.pixels_per_point;
+            self.set_input(drawn.hit.iter().map(|r| to_pixels(*r, ppp)).collect());
+        }
+        for a in drawn.actions {
             self.act(a);
         }
         Ok(())
@@ -459,6 +511,25 @@ fn present(
     for id in &textures.free {
         gpu.renderer.free_texture(id);
     }
+}
+
+/// A window-relative rectangle in whole pixels, grown to cover partly covered ones.
+fn to_pixels(r: egui::Rect, ppp: f32) -> (i16, i16, u16, u16) {
+    let (x0, y0) = ((r.min.x * ppp).floor(), (r.min.y * ppp).floor());
+    let (x1, y1) = ((r.max.x * ppp).ceil(), (r.max.y * ppp).ceil());
+    let clamp = |v: f32| v.clamp(0.0, f32::from(i16::MAX)) as i16;
+    let (x, y) = (clamp(x0), clamp(y0));
+    (x, y, (clamp(x1) - x).max(0) as u16, (clamp(y1) - y).max(0) as u16)
+}
+
+/// The card after the corner moved by `moved` physical pixels at `k` pixels per point. The
+/// card is centred, so it grows by twice the horizontal move to keep its corner under the
+/// pointer.
+fn resized(card: (u32, u32), moved: (i32, i32), k: f64) -> (u32, u32) {
+    let w = f64::from(card.0) + 2.0 * f64::from(moved.0) / k;
+    let h = f64::from(card.1) + f64::from(moved.1) / k;
+    let (lo, hi) = (crate::config::CARD_MIN, f64::from(crate::config::CARD_MAX));
+    (w.clamp(f64::from(lo.0), hi).round() as u32, h.clamp(f64::from(lo.1), hi).round() as u32)
 }
 
 /// Zoom keeps the top centre in place, so the panel grows down and to both sides; one that
@@ -523,6 +594,12 @@ impl ApplicationHandler<UiEvent> for Overlay {
             UiEvent::State(s) => {
                 if s.answer != self.state.answer {
                     self.blocks = crate::md::parse(&s.answer);
+                }
+                if s.turns != self.state.turns {
+                    if s.turns.len() < self.state.turns.len() {
+                        self.expanded.clear();
+                    }
+                    self.turns = s.turns.iter().map(TurnView::new).collect();
                 }
                 self.state = *s;
                 self.state_at = Instant::now();
@@ -642,8 +719,7 @@ mod tests {
 
     #[test]
     fn home_is_top_centre_below_the_margin_for_any_size() {
-        let geo =
-            Geometry { monitor: (0, 0, 1920, 1080), margin: 48, base: (960, 380), screen: SCREEN };
+        let geo = Geometry { monitor: (0, 0, 1920, 1080), margin: 48, scale: 1.0, screen: SCREEN };
         assert_eq!(geo.home((960, 380)), (480, 48));
         assert_eq!(geo.home((1440, 570)), (240, 48), "zoom 1.5 grows downwards");
         assert_eq!(geo.home((960, 1050)), (480, 30), "pushed up to stay on the monitor");
@@ -664,6 +740,24 @@ mod tests {
         assert_eq!(regrow((480, 700), (960, 380), (1440, 570), SCREEN), (240, 1080 - 570));
         assert_eq!(regrow((480, 510), (960, 380), (1440, 570), SCREEN), (240, 510), "just fits");
         assert_eq!(regrow((0, 700), (960, 380), (960, 2000), SCREEN), (0, 0), "never above");
+    }
+
+    #[test]
+    fn the_corner_resizes_around_the_centre_within_limits() {
+        assert_eq!(resized((640, 420), (30, 50), 1.0), (700, 470));
+        assert_eq!(resized((640, 420), (30, 50), 2.0), (670, 445), "HiDPI: pixels are half points");
+        assert_eq!(resized((640, 420), (-500, -500), 1.0), crate::config::CARD_MIN);
+        assert_eq!(resized((640, 420), (5000, 5000), 1.0), (2000, 2000));
+        assert_eq!(resized((640, 420), (0, 0), 1.25), (640, 420));
+    }
+
+    #[test]
+    fn input_rectangles_cover_whole_pixels() {
+        let r = egui::Rect::from_min_max(egui::pos2(10.4, 5.6), egui::pos2(20.2, 7.0));
+        assert_eq!(to_pixels(r, 1.0), (10, 5, 11, 2));
+        assert_eq!(to_pixels(r, 2.0), (20, 11, 21, 3));
+        let off = egui::Rect::from_min_max(egui::pos2(-5.0, -5.0), egui::pos2(-1.0, -1.0));
+        assert_eq!(to_pixels(off, 1.0), (0, 0, 0, 0));
     }
 
     #[test]

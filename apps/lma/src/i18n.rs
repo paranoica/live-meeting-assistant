@@ -27,20 +27,6 @@ impl Lang {
         if locale.starts_with("ru") { Self::Ru } else { Self::En }
     }
 
-    pub fn other(self) -> Self {
-        match self {
-            Self::Ru => Self::En,
-            Self::En => Self::Ru,
-        }
-    }
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Ru => "RU",
-            Self::En => "EN",
-        }
-    }
-
     pub fn text(self) -> &'static Text {
         match self {
             Self::Ru => &RU,
@@ -50,64 +36,87 @@ impl Lang {
 }
 
 pub struct Text {
-    pub show_hide: &'static str,
-    pub scale: &'static str,
-    pub focus: &'static str,
-    pub opacity: &'static str,
-    pub reset: &'static str,
-    pub recording: &'static str,
-    pub paused: &'static str,
     pub hint: &'static str,
-    pub auto: &'static str,
     pub solve: &'static str,
+    pub focus: &'static str,
+    pub focus_on: &'static str,
+    pub settings: &'static str,
+    pub scale: &'static str,
+    pub opacity: &'static str,
+    pub clear: &'static str,
+    pub new_conversation: &'static str,
+    pub remembers: &'static str,
+    pub expand: &'static str,
+    pub collapse: &'static str,
+    pub to_new: &'static str,
+    pub they: &'static str,
+    pub task_on_screen: &'static str,
+    pub on_conversation: &'static str,
     pub hint_card: &'static str,
     pub solve_card: &'static str,
-    pub task_on_screen: &'static str,
-    pub empty: &'static str,
-    pub auto_needs_stt: &'static str,
-    pub listening: &'static str,
     pub asking: &'static str,
 }
 
 static RU: Text = Text {
-    show_hide: "Показать/Скрыть",
-    scale: "Масштаб",
-    focus: "Фокус",
-    opacity: "Прозрачность",
-    reset: "Сбросить",
-    recording: "Запись",
-    paused: "Пауза",
-    hint: "Подсказать",
-    auto: "Авто",
+    hint: "Подсказка",
     solve: "Решить",
+    focus: "Фокус",
+    focus_on: "Фокус вкл",
+    settings: "Настройки",
+    scale: "Масштаб",
+    opacity: "Прозрачность",
+    clear: "Очистить",
+    new_conversation: "Новый разговор",
+    remembers: "модель помнит разговор",
+    expand: "развернуть",
+    collapse: "свернуть",
+    to_new: "↓ к новому ответу",
+    they: "Собеседник",
+    task_on_screen: "Задача на экране",
+    on_conversation: "Подсказка по разговору",
     hint_card: "Подсказка",
     solve_card: "Решение",
-    task_on_screen: "Задача на экране",
-    empty: "Подсказка или решение появятся здесь",
-    auto_needs_stt: "Авто нужно распознавание речи",
-    listening: "слушаю",
-    asking: "думаю",
+    asking: "думаю…",
 };
 
 static EN: Text = Text {
-    show_hide: "Show/Hide",
-    scale: "Scale",
-    focus: "Focus",
-    opacity: "Opacity",
-    reset: "Reset",
-    recording: "Recording",
-    paused: "Paused",
     hint: "Hint",
-    auto: "Auto",
     solve: "Solve",
+    focus: "Focus",
+    focus_on: "Focus on",
+    settings: "Settings",
+    scale: "Scale",
+    opacity: "Opacity",
+    clear: "Clear",
+    new_conversation: "New conversation",
+    remembers: "the model remembers it",
+    expand: "expand",
+    collapse: "collapse",
+    to_new: "↓ to the new answer",
+    they: "They",
+    task_on_screen: "Task on screen",
+    on_conversation: "Hint on the conversation",
     hint_card: "Hint",
     solve_card: "Solution",
-    task_on_screen: "Task on screen",
-    empty: "A hint or a solution will show up here",
-    auto_needs_stt: "Auto needs speech recognition",
-    listening: "listening",
-    asking: "thinking",
+    asking: "thinking…",
 };
+
+impl Lang {
+    /// "3 вопроса", "5 questions".
+    pub fn questions(self, n: usize) -> String {
+        let word = match self {
+            Self::En if n == 1 => "question",
+            Self::En => "questions",
+            Self::Ru if (11..=14).contains(&(n % 100)) => "вопросов",
+            Self::Ru => match n % 10 {
+                1 => "вопрос",
+                2..=4 => "вопроса",
+                _ => "вопросов",
+            },
+        };
+        format!("{n} {word}")
+    }
+}
 
 /// GTK accelerator (`<Control><Alt>space`) as people write it (`Ctrl+Alt+Space`); anything
 /// else is returned as is.
@@ -159,6 +168,24 @@ mod tests {
     }
 
     #[test]
+    fn question_counts_agree_in_number() {
+        let ru = |n| Lang::Ru.questions(n);
+        assert_eq!(ru(0), "0 вопросов");
+        assert_eq!(ru(1), "1 вопрос");
+        assert_eq!(ru(2), "2 вопроса");
+        assert_eq!(ru(4), "4 вопроса");
+        assert_eq!(ru(5), "5 вопросов");
+        assert_eq!(ru(11), "11 вопросов");
+        assert_eq!(ru(14), "14 вопросов");
+        assert_eq!(ru(21), "21 вопрос");
+        assert_eq!(ru(22), "22 вопроса");
+        assert_eq!(ru(111), "111 вопросов");
+        assert_eq!(Lang::En.questions(1), "1 question");
+        assert_eq!(Lang::En.questions(0), "0 questions");
+        assert_eq!(Lang::En.questions(2), "2 questions");
+    }
+
+    #[test]
     fn locale_order_and_fallback() {
         assert_eq!(Lang::from_locale([None, None, s("ru_RU.UTF-8")]), Lang::Ru);
         assert_eq!(Lang::from_locale([s("en_US.UTF-8"), None, s("ru_RU.UTF-8")]), Lang::En);
@@ -168,11 +195,9 @@ mod tests {
     }
 
     #[test]
-    fn explicit_setting_wins_and_other_flips() {
+    fn explicit_setting_wins() {
         assert_eq!(Lang::resolve("ru"), Lang::Ru);
         assert_eq!(Lang::resolve("en"), Lang::En);
-        assert_eq!(Lang::Ru.other(), Lang::En);
-        assert_eq!(Lang::En.other(), Lang::Ru);
     }
 
     #[test]

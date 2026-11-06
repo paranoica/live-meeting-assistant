@@ -19,6 +19,8 @@ pub struct Prefs {
     pub zoom: Option<f32>,
     pub opacity: Option<f32>,
     pub lang: Option<Lang>,
+    /// Answer card size at zoom 1 after a resize from its corner, logical pixels.
+    pub card: Option<(u32, u32)>,
 }
 
 impl Prefs {
@@ -38,6 +40,8 @@ impl Prefs {
             .unwrap_or_default();
         p.zoom = p.zoom.filter(|z| z.is_finite()).map(|z| z.clamp(ZOOM_MIN, ZOOM_MAX));
         p.opacity = p.opacity.filter(|o| o.is_finite()).map(|o| o.clamp(OPACITY_MIN, 1.0));
+        let (lo, hi) = (crate::config::CARD_MIN, crate::config::CARD_MAX);
+        p.card = p.card.map(|(w, h)| (w.clamp(lo.0, hi), h.clamp(lo.1, hi)));
         p
     }
 
@@ -79,6 +83,7 @@ mod tests {
             zoom: Some(1.3),
             opacity: Some(0.5),
             lang: Some(Lang::Ru),
+            card: Some((700, 300)),
         };
         p.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), p);
@@ -99,9 +104,10 @@ mod tests {
     fn out_of_range_values_are_clamped_and_nan_dropped() {
         let path = tmp("clamp");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "zoom = 9.0\nopacity = 0.0\n").unwrap();
+        std::fs::write(&path, "zoom = 9.0\nopacity = 0.0\ncard = [10, 99999]\n").unwrap();
         let p = Prefs::load(&path);
         assert_eq!((p.zoom, p.opacity), (Some(ZOOM_MAX), Some(OPACITY_MIN)));
+        assert_eq!(p.card, Some((crate::config::CARD_MIN.0, crate::config::CARD_MAX)));
         std::fs::write(&path, "zoom = nan\nopacity = 0.7\n").unwrap();
         let p = Prefs::load(&path);
         assert_eq!((p.zoom, p.opacity), (None, Some(0.7)));

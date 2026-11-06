@@ -107,12 +107,17 @@ impl Default for LlmConfig {
     }
 }
 
+/// Smallest answer card: the toolbar is about this wide in both languages.
+pub const CARD_MIN: (u32, u32) = (600, 120);
+pub const CARD_MAX: u32 = 2000;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OverlayConfig {
     pub enabled: bool,
-    /// Fraction of the monitor width.
-    pub width: f32,
+    /// The answer card at zoom 1, in logical pixels: its width and the height it grows to
+    /// before scrolling. The toolbar sits above it.
+    pub width: u32,
     pub height: u32,
     pub top_margin: u32,
     pub opacity: f32,
@@ -128,12 +133,12 @@ impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            width: 0.5,
-            height: 380,
+            width: 640,
+            height: 420,
             top_margin: 48,
-            opacity: 0.97,
-            font_size: 16.0,
-            subtitle_lines: 2,
+            opacity: 1.0,
+            font_size: 14.0,
+            subtitle_lines: 0,
             hide_from_screencast: true,
             language: "ru".into(),
         }
@@ -269,8 +274,9 @@ impl Config {
             "stt.silence_dbfs must be a number in -120..=0"
         );
         anyhow::ensure!(
-            (40..=2000).contains(&self.overlay.height),
-            "overlay.height must be 40..=2000"
+            (CARD_MIN.1..=CARD_MAX).contains(&self.overlay.height),
+            "overlay.height must be {}..={CARD_MAX}",
+            CARD_MIN.1
         );
         anyhow::ensure!(
             self.overlay.font_size.is_finite() && (6.0..=96.0).contains(&self.overlay.font_size),
@@ -292,8 +298,9 @@ impl Config {
             "stt.engine: only \"placeholder\" exists yet"
         );
         anyhow::ensure!(
-            (0.1..=1.0).contains(&self.overlay.width),
-            "overlay.width is a fraction of the screen, 0.1..=1.0"
+            (CARD_MIN.0..=CARD_MAX).contains(&self.overlay.width),
+            "overlay.width must be {}..={CARD_MAX} pixels",
+            CARD_MIN.0
         );
         anyhow::ensure!(
             (0.2..=1.0).contains(&self.overlay.opacity),
@@ -375,7 +382,10 @@ mod tests {
         assert!(parse("[audio]\nchunk_ms = 50\n").is_err());
         assert!(parse("[audio]\nsink_name = \"x y\"\n").is_err());
         assert!(parse("[llm]\norder = [\"ghost\"]\n").is_err());
-        assert!(parse("[overlay]\nwidth = 2.0\n").is_err());
+        assert!(parse("[overlay]\nwidth = 0.5\n").is_err(), "a fraction from older configs");
+        assert!(parse("[overlay]\nwidth = 599\n").is_err());
+        assert!(parse("[overlay]\nwidth = 600\nheight = 120\n").is_ok());
+        assert!(parse("[overlay]\nheight = 119\n").is_err());
         assert!(parse("[overlay]\nlanguage = \"de\"\n").is_err());
         assert!(parse("[overlay]\nopacity = 0.1\n").is_err());
         assert!(parse("[overlay]\nheight = 0\n").is_err());

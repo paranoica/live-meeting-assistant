@@ -68,12 +68,12 @@ model = "llama3.2-vision"
 # Size and place at zoom 1. The panel's own Scale, Opacity, RU/EN and dragging (in focus mode)
 # are remembered in ~/.local/state/lma/overlay.toml; its Reset button goes back to these.
 enabled = true
-width = 0.5           # fraction of the monitor width
-height = 380
+width = 640           # answer card width, pixels at zoom 1
+height = 420          # how tall the card grows before it scrolls
 top_margin = 48       # top centre, below the GNOME top bar
-opacity = 0.97        # 0.2..1, applied by the compositor to the whole window
-font_size = 16.0
-subtitle_lines = 2
+opacity = 1.0         # 0.2..1 for the whole window; Ctrl+Alt+[ and ] change it live
+font_size = 14.0
+subtitle_lines = 0    # recent speech above the answer; 0 hides it
 language = "ru"       # "ru", "en" or "auto" (from the locale)
 hide_from_screencast = true   # honoured only by the patched Mutter (apps/mutter-patch)
 
