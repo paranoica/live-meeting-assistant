@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.104"
+oo7 = { version = "0.6.0", default-features = false, features = ["tokio", "native_crypto"] }
 ashpd = { version = "0.13", features = ["tokio", "screenshot", "global_shortcuts"] }
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }

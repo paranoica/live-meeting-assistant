@@ -549,6 +549,9 @@ async fn core(
     let (req_tx, mut req_rx) = mpsc::channel::<control::Request>(16);
     tokio::spawn(control::serve(listener, req_tx));
 
+    let vars: Vec<String> =
+        cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();
+    crate::keys::load(&vars, Duration::from_secs(5)).await;
     let router = Arc::new(Router::new(cfg.ordered_providers()?, Timeouts::default())?);
 
     let url = if opts.web && cfg.web.enabled {
@@ -1006,9 +1009,8 @@ impl Core {
             self.restart_recogniser();
             self.warm_local();
         } else {
-            if new_route {
-                self.warm_local();
-            }
+            // A key saved in the window may make another provider the one that answers.
+            self.warm_local();
             if new_source && self.audio.is_some() {
                 self.restart_capture();
             }

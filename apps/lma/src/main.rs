@@ -9,6 +9,7 @@ mod config;
 mod control;
 mod hub;
 mod i18n;
+mod keys;
 mod llm;
 mod local;
 mod md;
@@ -123,9 +124,17 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             let path = flags.config_path();
             let cfg = Config::load(&path)?;
             println!("{}: ok (audio: {:?})", path.display(), cfg.audio.mode);
+            let vars: Vec<String> =
+                cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            rt.block_on(keys::load(&vars, std::time::Duration::from_secs(5)));
             for p in cfg.ordered_providers()? {
+                let from = p.api_key_env.as_deref().map(keys::source);
                 let key = match llm::resolve_key(&p) {
-                    Ok(Some(_)) => "key set".to_owned(),
+                    Ok(Some(_)) if from == Some(keys::Source::Keyring) => {
+                        "key set (keyring)".to_owned()
+                    }
+                    Ok(Some(_)) => "key set (environment)".to_owned(),
                     Ok(None) => "no key needed".to_owned(),
                     Err(e) => format!("skipped: {e}"),
                 };

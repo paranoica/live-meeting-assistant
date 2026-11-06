@@ -49,6 +49,13 @@ pub struct SettingsWindow {
     custom_model: String,
     /// A model to switch to once its download has succeeded.
     pending_model: Option<String>,
+    /// Keys being typed in, by variable name; cleared once handed to the keyring.
+    key_input: std::collections::HashMap<String, String>,
+    saver: crate::keys::Saver,
+    /// How the last keyring call went.
+    key_note: Option<Result<String, String>>,
+    /// Bumped on every save or removal, so a key field starts without the old one's undo.
+    key_round: u32,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -85,6 +92,10 @@ impl SettingsWindow {
             ollama: None,
             custom_model: String::new(),
             pending_model: None,
+            key_input: std::collections::HashMap::new(),
+            saver: crate::keys::Saver::default(),
+            key_note: None,
+            key_round: 0,
         }
     }
 
@@ -422,7 +433,27 @@ impl SettingsWindow {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         let cfg = self.effective();
         ui.heading(t("Модели", "Models"));
-        ui.label(RichText::new(t("Пробуются сверху вниз: без ключа или при сбое до первого слова берётся следующая. Ключи только из переменных окружения.", "Tried top to bottom: one without a key, or failing before its first word, hands over to the next. Keys come from environment variables only.")).weak());
+        ui.label(RichText::new(t("Пробуются сверху вниз: без ключа или при сбое до первого слова берётся следующая. Ключ хранится в связке ключей GNOME; переменная окружения с тем же именем главнее.", "Tried top to bottom: one without a key, or failing before its first word, hands over to the next. A key is kept in the GNOME keyring; an environment variable of the same name wins.")).weak());
+        if let Some(outcome) = self.saver.last.lock().expect("keys outcome lock").take() {
+            self.key_note = Some(outcome);
+            // The provider that answers may have changed; Core looks again.
+            let _ = self.tx.try_send(self.settings.clone());
+        }
+        match &self.key_note {
+            Some(Ok(var)) => {
+                ui.colored_label(
+                    Color32::from_rgb(121, 199, 132),
+                    format!("{var}: {}", t("сохранено", "saved")),
+                );
+            }
+            Some(Err(e)) => {
+                ui.colored_label(
+                    Color32::from_rgb(240, 120, 110),
+                    format!("{}: {e}", t("Связка ключей", "Keyring")),
+                );
+            }
+            None => {}
+        }
         ui.add_space(8.0);
         let mut order: Vec<String> = match cfg.ordered_providers() {
             Ok(p) => p.into_iter().map(|p| p.name).collect(),
@@ -448,17 +479,7 @@ impl SettingsWindow {
                         self.touch();
                     }
                 }
-                let key = match &p.api_key_env {
-                    None => (t("ключ не нужен", "no key needed").to_owned(), true),
-                    Some(var) if std::env::var_os(var).is_some() => {
-                        (t("ключ есть", "key set").to_owned(), true)
-                    }
-                    Some(var) => (format!("{} {var}", t("нет", "no")), false),
-                };
-                ui.colored_label(
-                    if key.1 { Color32::from_rgb(121, 199, 132) } else { Color32::GRAY },
-                    key.0,
-                );
+                self.key_cell(ui, ru, p);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(i > 0, egui::Button::new("↑")).clicked() {
                         moved = Some((i, i - 1));
@@ -478,6 +499,60 @@ impl SettingsWindow {
         if let Some(p) = local_row {
             ui.add_space(12.0);
             self.local_panel(ui, ru, &p);
+        }
+    }
+
+    /// The key's state and, when it is not set in the environment, a field to save one.
+    fn key_cell(&mut self, ui: &mut egui::Ui, ru: bool, p: &crate::llm::ProviderConfig) {
+        let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+        let green = Color32::from_rgb(121, 199, 132);
+        let Some(var) = p.api_key_env.clone() else {
+            ui.colored_label(green, t("ключ не нужен", "no key needed"));
+            return;
+        };
+        let redraw = {
+            let window = Arc::downgrade(&self.window);
+            move || {
+                if let Some(w) = window.upgrade() {
+                    w.request_redraw();
+                }
+            }
+        };
+        match crate::keys::source(&var) {
+            crate::keys::Source::Environment => {
+                ui.colored_label(green, format!("{} ${var}", t("ключ из", "key from")));
+            }
+            crate::keys::Source::Keyring => {
+                ui.horizontal(|ui| {
+                    ui.colored_label(green, t("ключ сохранён", "key saved"));
+                    if ui.small_button(t("удалить", "remove")).clicked() {
+                        self.key_round += 1;
+                        self.saver.save(var.clone(), None, redraw);
+                    }
+                });
+            }
+            crate::keys::Source::None => {
+                ui.horizontal(|ui| {
+                    let round = self.key_round;
+                    let typed = self.key_input.entry(var.clone()).or_default();
+                    ui.add(
+                        egui::TextEdit::singleline(typed)
+                            .id_salt(("key", &var, round))
+                            .password(true)
+                            .hint_text(t("вставьте ключ", "paste the key"))
+                            .desired_width(150.0),
+                    );
+                    let key = typed.trim().to_owned();
+                    if ui
+                        .add_enabled(!key.is_empty(), egui::Button::new(t("сохранить", "save")))
+                        .clicked()
+                    {
+                        self.key_input.remove(&var);
+                        self.key_round += 1;
+                        self.saver.save(var.clone(), Some(key), redraw);
+                    }
+                });
+            }
         }
     }
 

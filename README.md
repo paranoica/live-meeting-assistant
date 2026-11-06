@@ -47,7 +47,7 @@ Then, once per user:
 ```sh
 lma init-config          # writes ~/.config/lma/config.toml from the example
 lma setup                # desktop entry for the portals + screenshot permission for LMA
-export ANTHROPIC_API_KEY=...   # and/or OPENAI_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY
+export ANTHROPIC_API_KEY=...   # or paste the key in the settings window, Models section
 lma check-config         # shows which providers have keys
 ```
 
@@ -100,6 +100,13 @@ that echo.
 `lma bench-stt DIR` measures error rates and latency on recordings with known text (see
 `apps/lma/bench/texts/README.md`); `--dicts it,med`, `--prompt TEXT` and `--no-vocab` change
 Whisper's term hint, `--detect PATH` and `--no-detect` the language detector.
+
+### API keys
+
+A key pasted in the settings window (Models) goes to the GNOME keyring through the Secret
+Service, labelled `LMA: ANTHROPIC_API_KEY` and so on, and is read from there at start; LMA
+writes it to no file of its own. An environment variable of the same name wins over it. The
+window never shows a saved key again, only that one is saved, with a button to remove it.
 
 ### Answers without an API key
 

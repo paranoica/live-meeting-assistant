@@ -346,17 +346,20 @@ fn key_transport_ok(url: &str) -> bool {
     }
 }
 
-/// Reads the provider key from its environment variable.
+/// The key from the environment variable, or else the one saved in the settings window.
 ///
 /// # Errors
-/// A reason string when the variable is named but unset or empty.
+/// A reason string when the variable is named but neither has a key.
 pub fn resolve_key(cfg: &ProviderConfig) -> Result<Option<String>, String> {
     let Some(var) = cfg.api_key_env.as_deref() else {
         return Ok(None);
     };
     match std::env::var(var) {
         Ok(v) if !v.trim().is_empty() => Ok(Some(v.trim().to_owned())),
-        _ => Err(format!("${var} is not set")),
+        _ => match crate::keys::get(var) {
+            Some(k) if !k.trim().is_empty() => Ok(Some(k.trim().to_owned())),
+            _ => Err(format!("${var} is not set and no key is saved in the settings")),
+        },
     }
 }
 
@@ -365,11 +368,29 @@ pub(crate) fn error_message(body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(body) {
         for ptr in ["/error/message", "/message", "/0/error/message"] {
             if let Some(m) = v.pointer(ptr).and_then(Value::as_str) {
-                return truncate(m, 300);
+                return truncate(&hide_keys(m), 300);
             }
         }
     }
-    truncate(body.trim(), 300)
+    truncate(&hide_keys(body.trim()), 300)
+}
+
+/// Some providers repeat part of a wrong key in their error ("Incorrect API key provided:
+/// sk-proj-...wxyz"); the error goes to the status line, the log and the phone page.
+fn hide_keys(s: &str) -> String {
+    let looks_like_key = |w: &str| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let token = w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        let prefixed = ["sk-", "sk_", "AIza", "xai-", "gsk_"].iter().any(|p| w.starts_with(p));
+        let long = w.len() >= 24
+            && w.chars().any(|c| c.is_ascii_digit())
+            && w.chars().any(|c| c.is_ascii_alphabetic());
+        token && !w.contains("..") && (prefixed || long) || prefixed && w.contains("*")
+    };
+    s.split(' ')
+        .map(|w| if looks_like_key(w) { "[key hidden]" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -423,6 +444,27 @@ mod tests {
     }
 
     #[test]
+    fn a_key_quoted_in_an_error_is_hidden() {
+        let openai = r#"{"error":{"message":"Incorrect API key provided: sk-proj-abcd****wxyz. You can find your API key at https://platform.openai.com/account/api-keys."}}"#;
+        let m = error_message(openai);
+        assert!(!m.contains("sk-proj") && !m.contains("wxyz"), "{m}");
+        assert!(
+            m.contains("Incorrect API key provided") && m.contains("platform.openai.com"),
+            "{m}"
+        );
+        assert_eq!(hide_keys("bad key AIzaSyA1b2C3d4E5f6G7h8I9j0"), "bad key [key hidden]");
+        assert_eq!(
+            hide_keys("token 3f9a1c2b7d8e4f60a1b2c3d4e5f6a7b8 expired"),
+            "token [key hidden] expired"
+        );
+        assert_eq!(
+            hide_keys("model gemma3:4b not found, try again"),
+            "model gemma3:4b not found, try again"
+        );
+        assert_eq!(hide_keys("Overloaded"), "Overloaded");
+    }
+
+    #[test]
     fn redact_hides_query_keys() {
         assert_eq!(
             redact("error for url (https://h/x?key=SECRET&alt=sse)"),
@@ -440,6 +482,32 @@ mod tests {
         assert_eq!(body["model"], "b");
         assert_eq!(body["reasoning_effort"], "low");
         assert_eq!(body["stream"], true);
+    }
+
+    #[test]
+    fn a_key_saved_in_the_settings_is_used_when_the_variable_is_unset() {
+        let cfg = ProviderConfig {
+            name: "x".into(),
+            kind: Kind::Openai,
+            model: "m".into(),
+            base_url: None,
+            api_key_env: Some("LMA_TEST_SAVED_KEY_ONLY".into()),
+            images: true,
+            max_tokens: None,
+            effort: None,
+            fallbacks: true,
+            extra_body: None,
+        };
+        assert!(resolve_key(&cfg).unwrap_err().contains("no key is saved"));
+        crate::keys::remember_for_test("LMA_TEST_SAVED_KEY_ONLY", Some(" sk-saved "));
+        assert_eq!(resolve_key(&cfg).unwrap().as_deref(), Some("sk-saved"));
+        crate::keys::remember_for_test("LMA_TEST_SAVED_KEY_ONLY", Some("  "));
+        assert!(resolve_key(&cfg).is_err(), "a blank saved key is no key");
+        crate::keys::remember_for_test("LMA_TEST_SAVED_KEY_ONLY", None);
+        let path = ProviderConfig { api_key_env: Some("PATH".into()), ..cfg };
+        crate::keys::remember_for_test("PATH", Some("from-keyring"));
+        assert_ne!(resolve_key(&path).unwrap().as_deref(), Some("from-keyring"), "env wins");
+        crate::keys::remember_for_test("PATH", None);
     }
 
     #[test]
