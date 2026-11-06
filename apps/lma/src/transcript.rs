@@ -170,19 +170,48 @@ impl Transcript {
 /// abbreviation), or more than a fifth of the words differ. Case, punctuation and ё do not
 /// count.
 pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
-    fn words(t: &str) -> Vec<&str> {
-        t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
+    /// Words, each with whether it opens a sentence.
+    fn words(t: &str) -> Vec<(&str, bool)> {
+        let mut out = Vec::new();
+        let mut opens = true;
+        let mut start = None;
+        for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+            if c.is_alphanumeric() {
+                start.get_or_insert(i);
+                continue;
+            }
+            if let Some(s) = start.take() {
+                out.push((&t[s..i], opens));
+                opens = false;
+            }
+            if matches!(c, '.' | '!' | '?' | '…') {
+                opens = true;
+            }
+        }
+        out
     }
     fn norm(w: &str) -> String {
         w.to_lowercase().replace('ё', "е")
     }
-    fn term(w: &str) -> bool {
-        w.chars().any(|c| c.is_ascii_alphabetic() || c.is_ascii_digit())
+    let latin = |t: &str| {
+        let l = t.chars().filter(char::is_ascii_alphabetic).count();
+        l > t.chars().filter(|c| c.is_alphabetic()).count() - l
+    };
+    // In Russian speech a Latin word is a term; in English, a name or an abbreviation is.
+    let english = latin(accurate);
+    let term = |(w, opens): (&str, bool)| {
+        w.chars().any(|c| c.is_ascii_digit())
             || (w.chars().count() >= 2 && w.chars().all(char::is_uppercase))
-    }
+            || if english {
+                !opens && w.chars().next().is_some_and(char::is_uppercase)
+            } else {
+                w.chars().any(|c| c.is_ascii_alphabetic())
+            }
+    };
     let (a, b) = (words(draft), words(accurate));
     let (na, nb): (Vec<_>, Vec<_>) =
-        (a.iter().map(|w| norm(w)).collect(), b.iter().map(|w| norm(w)).collect());
+        (a.iter().map(|w| norm(w.0)).collect(), b.iter().map(|w| norm(w.0)).collect());
+
     // Longest common subsequence of words; whatever is outside it changed.
     let mut len = vec![vec![0usize; nb.len() + 1]; na.len() + 1];
     for i in (0..na.len()).rev() {
@@ -298,6 +327,9 @@ mod tests {
             ("Там 500 от API.", "Там пятисотки от API."),
             ("Если у вас вопросы к нам.", "Есть ли у вас вопросы к нам?"),
             ("Yeah, Slowton Clear. Let's go start.", "Yes, loud and clear. Let's get started."),
+            ("we will catch up on Wednesda morning", "we will catch up on Wednesday morning"),
+            ("We ship luck to lucky", "We ship logs to Loki"),
+            ("the pod was killed", "the pod was OOMKilled"),
         ] {
             assert!(changes_meaning(draft, accurate), "{draft} -> {accurate}");
         }
@@ -313,6 +345,14 @@ mod tests {
             ("Сейчас все зеленое", "Сейчас всё зелёное."),
             ("Redis упал", "redis упал"),
             ("", ""),
+            (
+                "I think so. As long as we sort out the open question tomorrow.",
+                "I think so, as long as we sort out the open questions tomorrow.",
+            ),
+            (
+                "We went to the lake with the case and the weather was goate.",
+                "We went to the lake with the kids and the weather was great.",
+            ),
         ] {
             assert!(!changes_meaning(draft, accurate), "{draft} -> {accurate}");
         }
