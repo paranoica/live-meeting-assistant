@@ -17,6 +17,8 @@ pub struct Silero {
     /// The newest `HISTORY` samples; `base` is the stream index of the first one.
     history: VecDeque<f32>,
     base: u64,
+    /// Where the last utterance's padding ended; the next one's padding starts no earlier.
+    emitted_to: u64,
 }
 
 impl Silero {
@@ -39,7 +41,7 @@ impl Silero {
         let vad = sherpa_onnx::VoiceActivityDetector::create(&config, 60.0).ok_or_else(|| {
             anyhow::anyhow!("cannot load the Silero VAD model {}", model.display())
         })?;
-        Ok(Self { vad, history: VecDeque::with_capacity(HISTORY), base: 0 })
+        Ok(Self { vad, history: VecDeque::with_capacity(HISTORY), base: 0, emitted_to: 0 })
     }
 
     /// Feeds samples; returns the utterances that ended in them.
@@ -63,7 +65,9 @@ impl Silero {
         while let Some(seg) = self.vad.front() {
             let start = u64::try_from(seg.start()).unwrap_or(0);
             let end = start + seg.samples().len() as u64;
-            out.push(self.cut(start, end, seg.samples()));
+            let u = self.cut(start, end, seg.samples());
+            self.emitted_to = self.emitted_to.max(u.start + u.audio.len() as u64);
+            out.push(u);
             self.vad.pop();
         }
         out
@@ -72,7 +76,7 @@ impl Silero {
     /// The utterance with its padding, from the kept audio where it reaches that far.
     fn cut(&self, start: u64, end: u64, speech: &[f32]) -> Utterance {
         let fed = self.base + self.history.len() as u64;
-        let from = start.saturating_sub(PAD as u64).max(self.base);
+        let from = start.saturating_sub(PAD as u64).max(self.base).max(self.emitted_to.min(start));
         let to = (end + PAD as u64).min(fed);
         if from > start || to < end {
             return Utterance { start, audio: speech.to_vec() };
@@ -132,6 +136,13 @@ mod tests {
         for pair in out.windows(2) {
             assert!(pair[0].start + pair[0].audio.len() as u64 <= pair[1].start, "overlap");
         }
+        // A monologue longer than the 15 s limit is cut with no pause between the pieces.
+        let long: Vec<f32> = audio.iter().copied().cycle().take(audio.len() * 2).collect();
+        let mut s = Silero::new(&m).unwrap();
+        let pieces = feed(&mut s, &long, 320);
+        for pair in pieces.windows(2) {
+            assert!(pair[0].start + pair[0].audio.len() as u64 <= pair[1].start, "seam overlap");
+        }
         let mut again = Silero::new(&m).unwrap();
         let other = feed(&mut again, &audio, 4096);
         assert_eq!(other.len(), out.len());
@@ -158,9 +169,10 @@ mod tests {
         assert_eq!(now.len(), 1);
         assert!(now[0].start as usize + now[0].audio.len() <= cut);
         let rest: Vec<Utterance> = audio[cut..].chunks(320).flat_map(|c| s.push(c)).collect();
+        let flushed_to = now[0].start + now[0].audio.len() as u64;
         assert!(
-            rest.iter().all(|u| u.start as usize >= cut - PAD),
-            "the flushed speech does not come out again"
+            rest.iter().all(|u| u.start >= flushed_to),
+            "no sample of the flushed speech comes out again"
         );
     }
 }

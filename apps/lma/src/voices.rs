@@ -7,10 +7,14 @@ pub const MIN_AUDIO: usize = crate::audio::SAMPLE_RATE as usize;
 /// More voices than this in one call are taken as the closest known one.
 pub const MAX_VOICES: usize = 8;
 
-/// Says which of the call's voices an utterance is, from 1.
-pub trait Tell: Send {
-    fn who(&mut self, audio: &[f32]) -> Option<u8>;
+/// Makes the voice print of an utterance; `None` when it is too short to tell.
+pub trait Print: Send {
+    fn print(&self, audio: &[f32]) -> Option<Vec<f32>>;
 }
+
+/// Similarity above which two prints of the default model are one voice. On the bench
+/// 0.3 already merged two people; above it one bilingual speaker splits in two.
+pub const THRESHOLD: f32 = 0.4;
 
 /// The voice print model when `stt.voices` is on, the build has it and the file is there.
 pub fn model_path(cfg: &crate::config::SttConfig) -> Option<std::path::PathBuf> {
@@ -19,9 +23,9 @@ pub fn model_path(cfg: &crate::config::SttConfig) -> Option<std::path::PathBuf> 
 }
 
 /// Loads the voice print model; without it voices go unnumbered.
-pub fn load(model: &std::path::Path) -> Option<Box<dyn Tell>> {
+pub fn load(model: &std::path::Path) -> Option<Box<dyn Print>> {
     #[cfg(feature = "sherpa")]
-    match Voices::new(model, Voices::THRESHOLD) {
+    match Voices::new(model) {
         Ok(v) => return Some(Box::new(v)),
         Err(e) => tracing::warn!("{e:#}; the call's voices are not told apart"),
     }
@@ -91,26 +95,20 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(feature = "sherpa")]
 pub struct Voices {
     model: sherpa_onnx::SpeakerEmbeddingExtractor,
-    pub prints: Prints,
 }
 
 #[cfg(feature = "sherpa")]
-impl Tell for Voices {
-    fn who(&mut self, audio: &[f32]) -> Option<u8> {
-        let print = self.print(audio);
-        self.prints.place(print.as_deref())
+impl Print for Voices {
+    fn print(&self, audio: &[f32]) -> Option<Vec<f32>> {
+        Voices::print(self, audio)
     }
 }
 
 #[cfg(feature = "sherpa")]
 impl Voices {
-    /// Similarity above which two prints of the default model are one voice. On the bench
-    /// 0.3 already merged two people; above it one bilingual speaker splits in two.
-    pub const THRESHOLD: f32 = 0.4;
-
     /// # Errors
     /// When the model does not load.
-    pub fn new(model: &std::path::Path, threshold: f32) -> anyhow::Result<Self> {
+    pub fn new(model: &std::path::Path) -> anyhow::Result<Self> {
         let config = sherpa_onnx::SpeakerEmbeddingExtractorConfig {
             model: Some(model.to_string_lossy().into_owned()),
             num_threads: 1,
@@ -119,7 +117,7 @@ impl Voices {
         let model = sherpa_onnx::SpeakerEmbeddingExtractor::create(&config).ok_or_else(|| {
             anyhow::anyhow!("cannot load the voice print model {}", model.display())
         })?;
-        Ok(Self { model, prints: Prints::new(threshold) })
+        Ok(Self { model })
     }
 
     /// The print of an utterance, or `None` when it is too short to tell.
@@ -208,7 +206,7 @@ mod tests {
             x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             turns.swap(i, (x >> 33) as usize % (i + 1));
         }
-        let probe = Voices::new(&model, 0.5).unwrap();
+        let probe = Voices::new(&model).unwrap();
         let prints: Vec<_> =
             turns.iter().filter_map(|(w, _, a)| probe.print(a).map(|p| (w, unit(&p)))).collect();
         let (mut same, mut other) = (Vec::new(), Vec::new());
@@ -226,11 +224,14 @@ mod tests {
             other.iter().copied().fold(f32::MIN, f32::max)
         );
         for threshold in [0.3, 0.4, 0.5] {
-            let mut voices = Voices::new(&model, threshold).unwrap();
+            let voices = Voices::new(&model).unwrap();
+            let mut prints = Prints::new(threshold);
             let mut seen = BTreeMap::<Option<u8>, BTreeMap<String, usize>>::new();
             for (who, file, audio) in &turns {
                 let label = if who.starts_with("speaker") { file.clone() } else { who.clone() };
-                *seen.entry(voices.who(audio)).or_default().entry(label).or_default() += 1;
+                let print = voices.print(audio);
+                let who = prints.place(print.as_deref());
+                *seen.entry(who).or_default().entry(label).or_default() += 1;
             }
             println!("threshold {threshold}: {} voices", seen.len());
             for (v, names) in &seen {
