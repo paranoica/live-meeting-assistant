@@ -19,6 +19,8 @@ pub enum AskKind {
 /// A finished ask, kept in the conversation feed until a new conversation starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Turn {
+    /// Stays with the turn while older ones drop off the feed.
+    pub id: u64,
     pub kind: AskKind,
     pub question: Option<String>,
     pub answer: String,
@@ -27,6 +29,8 @@ pub struct Turn {
     pub first_token_ms: Option<u64>,
     /// Recording clock when it was asked.
     pub at_ms: u64,
+    /// A new ask or a new conversation stopped the answer while it was still coming.
+    pub cut: bool,
 }
 
 /// Older turns beyond this are dropped from the feed.
@@ -37,7 +41,10 @@ pub const MAX_TURNS: usize = 40;
 pub struct ViewState {
     pub subtitles: VecDeque<String>,
     /// Earlier asks of this conversation, oldest first; the current one is `kind`/`answer`.
-    pub turns: Vec<Turn>,
+    /// Shared, so publishing a streamed piece of the answer does not copy the whole feed.
+    pub turns: Arc<Vec<Turn>>,
+    /// A problem that is not about the answer, such as lost audio capture.
+    pub notice: Option<String>,
     /// Recording clock when the current ask began.
     pub asked_ms: u64,
     pub answer: String,
@@ -59,6 +66,8 @@ pub struct ViewState {
     pub auto_available: bool,
     /// Shortcut id to the trigger the desktop actually bound.
     pub hotkeys: BTreeMap<String, String>,
+    #[serde(skip)]
+    next_turn: u64,
     #[serde(skip)]
     rec_base: Duration,
     #[serde(skip)]
@@ -165,7 +174,7 @@ impl Hub {
     /// Drops the answer and the whole feed: what the model remembers starts over.
     pub fn new_conversation(&self) {
         self.apply_snapshot(|s| {
-            s.turns.clear();
+            Arc::make_mut(&mut s.turns).clear();
             s.answer.clear();
             s.error = None;
             s.answering = false;
@@ -182,11 +191,13 @@ impl Hub {
     pub fn ask_begin(&self, kind: AskKind, question: Option<&str>, remember: bool) {
         self.apply_snapshot(|s| {
             if !remember {
-                s.turns.clear();
+                Arc::make_mut(&mut s.turns).clear();
             } else if let Some(prev) = s.kind
                 && (!s.answer.is_empty() || s.error.is_some())
             {
-                s.turns.push(Turn {
+                s.next_turn += 1;
+                let turn = Turn {
+                    id: s.next_turn,
                     kind: prev,
                     question: s.question.take(),
                     answer: std::mem::take(&mut s.answer),
@@ -194,9 +205,12 @@ impl Hub {
                     provider: s.provider.clone(),
                     first_token_ms: s.first_token_ms,
                     at_ms: s.asked_ms,
-                });
-                let over = s.turns.len().saturating_sub(MAX_TURNS);
-                s.turns.drain(..over);
+                    cut: s.answering,
+                };
+                let turns = Arc::make_mut(&mut s.turns);
+                turns.push(turn);
+                let over = turns.len().saturating_sub(MAX_TURNS);
+                turns.drain(..over);
             }
             s.asked_ms = s.stamped().recorded_ms;
             s.answer.clear();
@@ -242,6 +256,10 @@ impl Hub {
 
     pub fn set_hotkeys(&self, hotkeys: BTreeMap<String, String>) {
         self.apply_snapshot(|s| s.hotkeys = hotkeys);
+    }
+
+    pub fn notice(&self, text: Option<&str>) {
+        self.apply_snapshot(|s| s.notice = text.map(str::to_owned));
     }
 
     pub fn status(&self, text: &str) {
@@ -439,6 +457,7 @@ mod tests {
         assert_eq!(
             s.turns[0],
             Turn {
+                id: 1,
                 kind: AskKind::Hint,
                 question: Some("q1".into()),
                 answer: "a1".into(),
@@ -446,6 +465,7 @@ mod tests {
                 provider: Some("claude".into()),
                 first_token_ms: Some(700),
                 at_ms: 0,
+                cut: false,
             }
         );
         assert_eq!((s.turns[1].kind, s.turns[1].answer.as_str()), (AskKind::Solve, "a2"));
@@ -504,6 +524,59 @@ mod tests {
         assert!(asked >= 30, "{asked}");
         hub.ask_begin(AskKind::Hint, None, true);
         assert_eq!(hub.snapshot().turns[0].at_ms, asked);
+    }
+
+    #[test]
+    fn turn_ids_keep_counting_across_conversations() {
+        let hub = Hub::new(1);
+        for a in ["a1", "a2", "a3"] {
+            answered(&hub, AskKind::Hint, None, a);
+        }
+        hub.ask_begin(AskKind::Hint, None, true);
+        let ids: Vec<u64> = hub.snapshot().turns.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![1, 2, 3]);
+        hub.new_conversation();
+        answered(&hub, AskKind::Hint, None, "b1");
+        hub.ask_begin(AskKind::Hint, None, true);
+        assert_eq!(hub.snapshot().turns[0].id, 4, "an id is never reused");
+    }
+
+    #[test]
+    fn an_answer_stopped_midway_is_marked_cut() {
+        let hub = Hub::new(1);
+        answered(&hub, AskKind::Hint, None, "whole");
+        hub.ask_begin(AskKind::Hint, None, true);
+        hub.answer_start(Some("claude"));
+        hub.answer_delta("half");
+        hub.ask_begin(AskKind::Hint, None, true);
+        let turns = hub.snapshot().turns;
+        assert_eq!((turns[0].answer.as_str(), turns[0].cut), ("whole", false));
+        assert_eq!((turns[1].answer.as_str(), turns[1].cut), ("half", true));
+    }
+
+    #[test]
+    fn a_notice_is_not_an_answer_error() {
+        let hub = Hub::new(1);
+        answered(&hub, AskKind::Hint, None, "a1");
+        hub.notice(Some("audio capture stopped"));
+        assert_eq!(hub.snapshot().notice.as_deref(), Some("audio capture stopped"));
+        hub.ask_begin(AskKind::Hint, None, true);
+        let s = hub.snapshot();
+        assert_eq!(s.turns[0].error, None);
+        assert_eq!(s.notice.as_deref(), Some("audio capture stopped"), "it stays until cleared");
+        hub.notice(None);
+        assert_eq!(hub.snapshot().notice, None);
+    }
+
+    #[test]
+    fn streaming_does_not_copy_the_feed() {
+        let hub = Hub::new(1);
+        answered(&hub, AskKind::Hint, None, "a1");
+        hub.ask_begin(AskKind::Hint, None, true);
+        let before = hub.snapshot();
+        hub.answer_start(Some("claude"));
+        hub.answer_delta("x");
+        assert!(Arc::ptr_eq(&before.turns, &hub.snapshot().turns));
     }
 
     #[test]

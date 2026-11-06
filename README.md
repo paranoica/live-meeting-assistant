@@ -61,6 +61,7 @@ lma record               # pause/resume listening; paused, the microphone is rel
 lma clear                # new conversation: the model forgets earlier answers
 lma zoom-in / zoom-out   # overlay size; opacity-up / opacity-down for transparency
 lma settings             # open the config file
+lma reset-view           # overlay back to its configured size and place
 lma url                  # print the phone page URL again
 lma status
 lma quit                 # or Ctrl+C

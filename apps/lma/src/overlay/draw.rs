@@ -54,11 +54,12 @@ pub enum Action {
     DragStart(Vec2),
     Drag,
     DragEnd,
-    ResizeStart,
+    /// The card's drawn height in points: a short answer gives a card shorter than its limit.
+    ResizeStart(f32),
     Resize,
     ResizeEnd,
-    /// Fold or unfold an earlier turn of the feed.
-    Expand(usize),
+    /// Fold or unfold an earlier turn of the feed, by its id.
+    Expand(u64),
     ToBottom,
 }
 
@@ -91,7 +92,7 @@ pub struct View<'a> {
     /// The current answer, parsed once per change rather than once per frame.
     pub blocks: &'a [Block],
     pub turns: &'a [TurnView],
-    pub expanded: &'a BTreeSet<usize>,
+    pub expanded: &'a BTreeSet<u64>,
     pub lang: Lang,
     pub focus: bool,
     pub font: f32,
@@ -108,12 +109,15 @@ pub struct View<'a> {
 pub struct Drawn {
     pub actions: Vec<Action>,
     pub hit: Vec<Rect>,
+    /// Width of the toolbar in points; the window must be at least this wide plus margins.
+    pub toolbar_width: f32,
     /// Named click targets, for tests.
     pub targets: Vec<(&'static str, Rect)>,
 }
 
 pub fn draw(ui: &mut egui::Ui, v: &View) -> Drawn {
-    let mut d = Drawn { actions: Vec::new(), hit: Vec::new(), targets: Vec::new() };
+    let mut d =
+        Drawn { actions: Vec::new(), hit: Vec::new(), toolbar_width: 0.0, targets: Vec::new() };
     let t = v.lang.text();
     let area = ui.max_rect();
     // Registered first so every widget drawn later sits above it and keeps its clicks.
@@ -154,7 +158,8 @@ pub fn draw(ui: &mut egui::Ui, v: &View) -> Drawn {
 
 fn has_card(v: &View) -> bool {
     let s = v.state;
-    s.kind.is_some()
+    s.notice.is_some()
+        || s.kind.is_some()
         || s.error.is_some()
         || !s.turns.is_empty()
         || (v.subtitle_lines > 0 && !s.subtitles.is_empty())
@@ -388,6 +393,7 @@ fn toolbar(ui: &mut egui::Ui, v: &View, t: &Text, area: Rect, d: &mut Drawn) -> 
         }
     }
     d.hit.push(rect.expand(3.0));
+    d.toolbar_width = rect.expand(3.0).width();
     rect
 }
 
@@ -512,9 +518,11 @@ fn card(ui: &mut egui::Ui, v: &View, t: &Text, max: Rect, d: &mut Drawn) {
         .inner_margin(Margin { left: 16, right: 16, top: 10, bottom: 12 });
     let mut child =
         ui.new_child(UiBuilder::new().max_rect(max).layout(Layout::top_down(Align::Min)));
-    let inner_max_h = (max.height() - 22.0).max(0.0);
+    // Inner margins (16 + 16, 10 + 12) and the 1-point stroke on each side.
+    let inner_max_h = (max.height() - 24.0).max(0.0);
     let resp = frame.show(&mut child, |ui| {
-        ui.set_width(max.width() - 32.0);
+        ui.set_width(max.width() - 34.0);
+        notice(ui, v);
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         subtitles(ui, v);
         if s.turns.is_empty() {
@@ -527,6 +535,13 @@ fn card(ui: &mut egui::Ui, v: &View, t: &Text, max: Rect, d: &mut Drawn) {
     d.hit.push(rect);
     if v.focus {
         grip(ui, rect, d);
+    }
+}
+
+/// A problem that is not about the answer, such as lost audio capture.
+fn notice(ui: &mut egui::Ui, v: &View) {
+    if let Some(text) = &v.state.notice {
+        ui.add(egui::Label::new(RichText::new(text).font(font(v, 0.9)).color(ERR)).wrap());
     }
 }
 
@@ -664,7 +679,7 @@ fn single(ui: &mut egui::Ui, v: &View, t: &Text, max_h: f32, d: &mut Drawn) {
     let used = ui.min_rect().height();
     egui::ScrollArea::vertical()
         .id_salt("answer")
-        .max_height((max_h - used).max(40.0))
+        .max_height((max_h - used).max(0.0))
         .auto_shrink([false, true])
         .stick_to_bottom(true)
         .show(ui, |ui| {
@@ -709,14 +724,15 @@ fn feed(ui: &mut egui::Ui, v: &View, t: &Text, max_h: f32, d: &mut Drawn) {
     let used = ui.min_rect().height();
     let mut area = egui::ScrollArea::vertical()
         .id_salt("feed")
-        .max_height((max_h - used).max(60.0))
+        .max_height((max_h - used).max(0.0))
         .auto_shrink([false, true])
         .stick_to_bottom(true);
     if v.to_bottom {
         area = area.vertical_scroll_offset(f32::MAX);
     }
     let out = area.show(ui, |ui| {
-        for (i, (turn, view)) in s.turns.iter().zip(v.turns).enumerate() {
+        for (turn, view) in s.turns.iter().zip(v.turns) {
+            let i = turn.id;
             if v.expanded.contains(&i) {
                 open_turn(ui, v, t, i, turn, view, d);
             } else {
@@ -776,7 +792,7 @@ fn folded_turn(
     ui: &mut egui::Ui,
     v: &View,
     t: &Text,
-    i: usize,
+    i: u64,
     turn: &Turn,
     view: &TurnView,
     d: &mut Drawn,
@@ -813,7 +829,7 @@ fn open_turn(
     ui: &mut egui::Ui,
     v: &View,
     t: &Text,
-    i: usize,
+    i: u64,
     turn: &Turn,
     view: &TurnView,
     d: &mut Drawn,
@@ -850,7 +866,7 @@ fn open_turn(
     turn_toggle(ui, v, i, rect, d);
 }
 
-fn turn_toggle(ui: &mut egui::Ui, v: &View, i: usize, rect: Rect, d: &mut Drawn) {
+fn turn_toggle(ui: &mut egui::Ui, v: &View, i: u64, rect: Rect, d: &mut Drawn) {
     if !v.focus {
         return;
     }
@@ -880,7 +896,7 @@ fn grip(ui: &mut egui::Ui, card: Rect, d: &mut Drawn) {
         );
     }
     if resp.drag_started() {
-        d.actions.push(Action::ResizeStart);
+        d.actions.push(Action::ResizeStart(card.height()));
     } else if resp.drag_stopped() {
         d.actions.push(Action::ResizeEnd);
     } else if resp.dragged() {
@@ -988,6 +1004,7 @@ mod tests {
 
     fn turn(kind: AskKind, answer: &str, error: Option<&str>) -> Turn {
         Turn {
+            id: 0,
             kind,
             question: None,
             answer: answer.into(),
@@ -995,6 +1012,7 @@ mod tests {
             provider: None,
             first_token_ms: None,
             at_ms: 0,
+            cut: false,
         }
     }
 
@@ -1023,8 +1041,10 @@ mod tests {
     struct Frame {
         state: ViewState,
         turns: Vec<TurnView>,
-        expanded: BTreeSet<usize>,
+        expanded: BTreeSet<u64>,
         focus: bool,
+        card: Vec2,
+        font: f32,
     }
 
     type Step = ((f32, f32), Option<bool>);
@@ -1032,7 +1052,14 @@ mod tests {
     impl Frame {
         fn new(state: ViewState, focus: bool) -> Self {
             let turns = state.turns.iter().map(TurnView::new).collect();
-            Self { state, turns, expanded: BTreeSet::new(), focus }
+            Self {
+                state,
+                turns,
+                expanded: BTreeSet::new(),
+                focus,
+                card: vec2(640.0, 420.0),
+                font: 14.0,
+            }
         }
 
         /// Runs one frame per step; a step is the pointer position and, if any, the button
@@ -1048,14 +1075,14 @@ mod tests {
                 expanded: &self.expanded,
                 lang: Lang::Ru,
                 focus: self.focus,
-                font: 14.0,
+                font: self.font,
                 recorded: Duration::ZERO,
                 zoom: 1.0,
                 opacity: 0.97,
                 subtitle_lines: 0,
                 to_bottom: false,
             };
-            let screen = Rect::from_min_size(Pos2::ZERO, window_size(vec2(640.0, 420.0)));
+            let screen = Rect::from_min_size(Pos2::ZERO, window_size(self.card));
             let mut actions = Vec::new();
             let mut last = None;
             let first: Step = ((-1.0, -1.0), None);
@@ -1156,7 +1183,9 @@ mod tests {
     fn the_corner_resizes_the_card_and_does_not_drag_it() {
         let f = Frame::new(answered(), true);
         let out = f.press_move_release(f.target("grip").center(), vec2(30.0, 30.0));
-        assert_eq!(out.first(), Some(&Action::ResizeStart), "{out:?}");
+        let card = f.run(&[]).1.hit[2];
+        assert_eq!(out.first(), Some(&Action::ResizeStart(card.height())), "{out:?}");
+        assert!(card.height() < 200.0, "a short answer, a short card: {card:?}");
         assert!(out.contains(&Action::Resize), "{out:?}");
         assert_eq!(out.last(), Some(&Action::ResizeEnd), "{out:?}");
         assert!(!out.iter().any(|a| matches!(a, Action::DragStart(_))), "{out:?}");
@@ -1185,12 +1214,43 @@ mod tests {
     #[test]
     fn earlier_turns_fold_and_unfold_on_click() {
         let mut state = answered();
-        state.turns = vec![turn(AskKind::Solve, "two pointers", None)];
+        state.turns = Arc::new(vec![Turn { id: 7, ..turn(AskKind::Solve, "two pointers", None) }]);
         let f = Frame::new(state, true);
-        assert_eq!(f.click("turn"), vec![Action::Expand(0)]);
+        assert_eq!(f.click("turn"), vec![Action::Expand(7)]);
         assert_eq!(f.click("clear"), vec![Action::Core(Command::Clear)], "New conversation");
         let passive = Frame::new(f.state.clone(), false).run(&[]).1;
         assert!(!passive.targets.iter().any(|(n, _)| *n == "turn"));
+    }
+
+    #[test]
+    fn at_the_smallest_card_the_grip_stays_inside_the_window() {
+        let mut state = answered();
+        state.kind = Some(AskKind::Solve);
+        state.show_question = true;
+        state.question = Some("a long question that needs two lines in a narrow card, ".repeat(3));
+        let mut f = Frame::new(state, true);
+        let (w, h) = crate::config::CARD_MIN;
+        f.card = vec2(w as f32, h as f32);
+        let grip = f.target("grip");
+        let window = window_size(f.card);
+        let inside = window - vec2(MARGIN, MARGIN);
+        assert!(grip.max.y <= inside.y && grip.max.x <= inside.x, "{grip:?} in {inside:?}");
+    }
+
+    #[test]
+    fn the_toolbar_reports_its_width() {
+        let mut state = ViewState::default();
+        state.hotkeys =
+            [("ask", "Ctrl+Alt+Space"), ("solve", "Ctrl+Alt+S"), ("record", "Ctrl+Alt+R")]
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect();
+        let mut f = Frame::new(state, false);
+        let normal = f.run(&[]).1.toolbar_width;
+        assert!(normal > 300.0 && normal < 640.0, "{normal}");
+        f.font = 22.0;
+        let big = f.run(&[]).1.toolbar_width;
+        assert!(big > 640.0, "a big font makes the toolbar wider than the default card: {big}");
     }
 
     #[test]

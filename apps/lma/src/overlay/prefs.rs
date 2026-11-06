@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::Lang;
-
 pub const ZOOM_MIN: f32 = 0.6;
 pub const ZOOM_MAX: f32 = 2.0;
 pub const OPACITY_MIN: f32 = 0.2;
@@ -18,7 +16,6 @@ pub struct Prefs {
     pub pos: Option<(i32, i32)>,
     pub zoom: Option<f32>,
     pub opacity: Option<f32>,
-    pub lang: Option<Lang>,
     /// Answer card size at zoom 1 after a resize from its corner, logical pixels.
     pub card: Option<(u32, u32)>,
 }
@@ -82,7 +79,6 @@ mod tests {
             pos: Some((-20, 40)),
             zoom: Some(1.3),
             opacity: Some(0.5),
-            lang: Some(Lang::Ru),
             card: Some((700, 300)),
         };
         p.save(&path).unwrap();

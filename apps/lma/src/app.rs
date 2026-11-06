@@ -1,7 +1,7 @@
 //! Wires capture, transcription, the control surfaces and the LLM router together.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -91,6 +91,9 @@ struct Core {
     portal: Option<ashpd::zbus::Connection>,
     url: Option<String>,
     asking: Option<JoinHandle<()>>,
+    /// Bumped by every ask and by Clear. Aborting a task only stops it at its next await, and
+    /// pieces already queued for it would still be handed out; a stale ask writes nothing.
+    ask_gen: Arc<AtomicU64>,
     audio: Option<AudioGuard>,
     feed: Feed,
 }
@@ -214,6 +217,7 @@ async fn core(
         portal,
         url,
         asking: None,
+        ask_gen: Arc::new(AtomicU64::new(0)),
         audio,
         feed,
     };
@@ -233,7 +237,7 @@ async fn core(
                 if core.audio.take().is_some() {
                     core.hub.recording(false);
                 }
-                core.report(&err);
+                core.hub.notice(Some(&err));
             }
             _ = sigint.recv() => break,
             _ = sigterm.recv() => break,
@@ -416,6 +420,7 @@ impl Core {
                 if let Some(h) = self.asking.take() {
                     h.abort();
                 }
+                self.ask_gen.fetch_add(1, Ordering::SeqCst);
                 self.hub.new_conversation();
                 self.hub.status(self.idle_status());
                 "ok".into()
@@ -425,6 +430,7 @@ impl Core {
             Command::OpacityUp => self.to_overlay(UiEvent::Opacity(OPACITY_STEP)),
             Command::OpacityDown => self.to_overlay(UiEvent::Opacity(-OPACITY_STEP)),
             Command::Settings => open_settings(&self.config_path),
+            Command::ResetView => self.to_overlay(UiEvent::ResetView),
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
             Command::Status => {
                 let s = self.hub.snapshot();
@@ -446,15 +452,6 @@ impl Core {
 
     fn idle_status(&self) -> &'static str {
         if self.audio.is_some() { "listening" } else { "paused" }
-    }
-
-    /// A capture problem goes to the answer card unless an answer is streaming there.
-    fn report(&self, msg: &str) {
-        if self.hub.snapshot().answering {
-            self.hub.status(msg);
-        } else {
-            self.hub.error(msg);
-        }
     }
 
     fn to_overlay(&self, event: UiEvent) -> String {
@@ -482,6 +479,7 @@ impl Core {
             Ok(guard) => {
                 self.audio = Some(guard);
                 self.hub.recording(true);
+                self.hub.notice(None);
                 if !answering {
                     self.hub.status("listening");
                 }
@@ -489,7 +487,7 @@ impl Core {
             }
             Err(e) => {
                 let msg = format!("cannot resume capture: {e:#}");
-                self.report(&msg);
+                self.hub.notice(Some(&msg));
                 format!("err {msg}")
             }
         }
@@ -513,8 +511,14 @@ impl Core {
         let ui = self.ui.clone();
         let portal = self.portal.clone();
         let llm = self.cfg.llm.clone();
+        let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let live = self.ask_gen.clone();
+        let current = move || live.load(Ordering::SeqCst) == mine;
         self.asking = Some(tokio::spawn(async move {
             let began = Instant::now();
+            if !current() {
+                return;
+            }
             hub.ask_begin(kind, question.as_deref(), llm.remember);
             hub.status("asking");
             let text = transcript.lock().expect("transcript lock").render(llm.max_transcript_chars);
@@ -530,7 +534,7 @@ impl Core {
                 AskKind::Hint => &llm.task,
                 AskKind::Solve => &llm.solve_task,
             };
-            let history = if llm.remember { hub.snapshot().turns } else { Vec::new() };
+            let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
             let prompt = build_prompt(&llm.system_prompt, task, &text, &history, image);
             let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
             // Consumed in this same task: aborting a superseded ask must also drop its queued
@@ -538,6 +542,9 @@ impl Core {
             let consume = async {
                 let mut first = true;
                 while let Some(ev) = rx.recv().await {
+                    if !current() {
+                        break;
+                    }
                     match ev {
                         LlmEvent::Started { provider, image_sent } => {
                             hub.answer_start(Some(&provider));
@@ -560,6 +567,9 @@ impl Core {
                 }
             };
             let (result, ()) = tokio::join!(router.ask(&prompt, tx), consume);
+            if !current() {
+                return;
+            }
             match result {
                 Ok(()) => hub.answer_end(),
                 Err(e) => hub.error(&e.to_string()),
@@ -641,8 +651,9 @@ pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-/// The newest turns that fit in `budget` characters, oldest first; turns with no answer are
-/// skipped.
+/// Earlier turns in `budget` characters, oldest first. The newest one always comes, cut to
+/// fit, since a follow-up is most likely about it; older ones come whole or not at all.
+/// Turns with no answer are skipped.
 fn render_history(history: &[Turn], budget: usize) -> String {
     let mut parts = Vec::new();
     let mut used = 0;
@@ -652,12 +663,19 @@ fn render_history(history: &[Turn], budget: usize) -> String {
             AskKind::Solve => "Solve the task on the screen",
         };
         let q = t.question.as_deref().map(|q| format!(" for \"{q}\"")).unwrap_or_default();
-        let part = format!("[{label}{q}]\n{}\n\n", t.answer.trim());
-        used += part.chars().count();
-        if used > budget {
-            break;
+        let note = if t.cut { " (cut off before it was finished)" } else { "" };
+        let head = format!("[{label}{q}]{note}\n");
+        let answer = t.answer.trim();
+        let size = head.chars().count() + answer.chars().count() + 2;
+        if used + size <= budget {
+            used += size;
+            parts.push(format!("{head}{answer}\n\n"));
+        } else if parts.is_empty() {
+            let room = budget.saturating_sub(head.chars().count() + 8);
+            let short: String = answer.chars().take(room).collect();
+            used = budget;
+            parts.push(format!("{head}{short} […]\n\n"));
         }
-        parts.push(part);
     }
     parts.reverse();
     parts.concat()
@@ -751,6 +769,7 @@ mod tests {
 
     fn turn(kind: AskKind, q: Option<&str>, a: &str) -> Turn {
         Turn {
+            id: 0,
             kind,
             question: q.map(str::to_owned),
             answer: a.into(),
@@ -758,6 +777,7 @@ mod tests {
             provider: None,
             first_token_ms: None,
             at_ms: 0,
+            cut: false,
         }
     }
 
@@ -787,6 +807,38 @@ mod tests {
         let failed = Turn { error: Some("boom".into()), ..turn(AskKind::Hint, Some("q"), "") };
         let p = build_prompt("sys", "task", "t", &[failed], None);
         assert!(!p.text.contains("Earlier"), "a turn with no answer adds nothing");
+    }
+
+    #[test]
+    fn a_long_newest_answer_is_shortened_not_dropped() {
+        let long = format!("step one {}", "x".repeat(HISTORY_CHARS));
+        let history =
+            [turn(AskKind::Hint, Some("older"), "short"), turn(AskKind::Solve, None, &long)];
+        let p = build_prompt("sys", "task", "t", &history, None);
+        assert!(p.text.contains("step one"), "the answer a follow-up is about must be there");
+        assert!(p.text.chars().count() < HISTORY_CHARS + 400, "{}", p.text.chars().count());
+    }
+
+    #[test]
+    fn a_turn_too_long_to_fit_is_skipped_and_older_ones_still_come() {
+        let huge = "h".repeat(HISTORY_CHARS);
+        let history = [
+            turn(AskKind::Hint, Some("oldest"), "kept"),
+            turn(AskKind::Hint, Some("middle"), &huge),
+            turn(AskKind::Hint, Some("newest"), "also kept"),
+        ];
+        let p = build_prompt("sys", "task", "t", &history, None);
+        assert!(p.text.contains("\"newest\"") && p.text.contains("\"oldest\""), "{}", p.text);
+        assert!(!p.text.contains("\"middle\""));
+    }
+
+    #[test]
+    fn a_cut_answer_says_so() {
+        let cut = Turn { cut: true, ..turn(AskKind::Hint, Some("q"), "half an ans") };
+        let p = build_prompt("sys", "task", "t", &[cut], None);
+        assert!(p.text.contains("half an ans") && p.text.contains("cut off"), "{}", p.text);
+        let whole = build_prompt("sys", "task", "t", &[turn(AskKind::Hint, None, "a")], None);
+        assert!(!whole.text.contains("cut off"));
     }
 
     #[test]

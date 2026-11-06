@@ -45,7 +45,8 @@
   .md code { font-family:ui-monospace, monospace; color:var(--teal); background:var(--key); border-radius:3px; padding:0 3px; }
   .md pre code { color:var(--fg); background:none; padding:0; }
   .md strong { color:var(--bright); }
-  #err { color:var(--err); white-space:pre-wrap; }
+  #err, #notice { color:var(--err); white-space:pre-wrap; }
+  #notice { font-size:14px; margin:6px 0; }
   #empty { color:var(--dim); font-size:14px; }
   @keyframes blink { 50% { opacity:0; } }
 </style>
@@ -57,6 +58,7 @@
   <span class="row"><span id="rec" class="chip"><span class="d"></span><span id="clock">00:00</span> <span id="recl"></span></span>
   <button id="lang"></button></span>
 </header>
+<div id="notice"></div>
 <div id="subs"></div>
 <div id="turns"></div>
 <div id="q"></div>
@@ -155,7 +157,8 @@
     $("rec").classList.toggle("on", s.recording);
     $("recl").textContent = s.recording ? t.recording : t.paused;
     $("subs").textContent = s.subtitles.slice(-keep).join("\n");
-    renderTurns(t);
+    $("notice").textContent = s.notice || "";
+    if (turnsStale) { turnsStale = false; renderTurns(t); }
     const q = s.show_question ? (s.question || (s.kind === "solve" ? t.task : "")) : "";
     $("q").textContent = q; $("q").style.display = q ? "block" : "none";
     const has = s.kind || s.answer || s.error;
@@ -169,21 +172,19 @@
     tick();
   };
 
-  // Earlier answers fold to one line; the ones a reader opened stay open across updates.
+  // Earlier answers fold to one line; the ones a reader opened stay open across updates. The
+  // feed only changes with a full snapshot, so streamed pieces do not rebuild it.
   const open = new Set();
-  let shownTurns = null;
+  let turnsStale = true;
   const renderTurns = (t) => {
     const turns = s.turns || [];
-    const key = lang + JSON.stringify(turns);
-    if (key === shownTurns) return;
-    shownTurns = key;
     if (turns.length === 0) open.clear();
     const box = $("turns");
     box.replaceChildren();
-    turns.forEach((turn, i) => {
+    turns.forEach((turn) => {
       const d = el("details");
-      d.open = open.has(i);
-      d.ontoggle = () => { if (d.open) open.add(i); else open.delete(i); };
+      d.open = open.has(turn.id);
+      d.ontoggle = () => { if (d.open) open.add(turn.id); else open.delete(turn.id); };
       const sum = el("summary");
       sum.append(el("span", clock(turn.at_ms)));
       sum.lastChild.className = "t";
@@ -204,6 +205,7 @@
 
   $("lang").onclick = () => {
     lang = lang === "ru" ? "en" : "ru";
+    turnsStale = true;
     try { localStorage.setItem("lma-lang", lang); } catch (e) {}
     render();
   };
@@ -215,7 +217,7 @@
   es.onmessage = (m) => {
     const u = JSON.parse(m.data);
     switch (u.type) {
-      case "snapshot": s = u.state; recBase = s.recorded_ms; recAt = Date.now(); break;
+      case "snapshot": s = u.state; recBase = s.recorded_ms; recAt = Date.now(); turnsStale = true; break;
       case "subtitle": if (s) s.subtitles = s.subtitles.concat([u.text]).slice(-keep); break;
       case "answer_start": if (s) { s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; } break;
       case "answer_delta": if (s) s.answer += u.text; break;

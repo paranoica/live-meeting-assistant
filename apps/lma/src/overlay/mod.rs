@@ -44,6 +44,8 @@ pub enum UiEvent {
     /// Steps from the global shortcuts, the same as the panel's own buttons.
     Zoom(f32),
     Opacity(f32),
+    /// Back to the configured size, place, zoom and opacity.
+    ResetView,
     Quit,
 }
 
@@ -91,7 +93,7 @@ pub struct Overlay {
     state_at: Instant,
     blocks: Vec<crate::md::Block>,
     turns: Vec<TurnView>,
-    expanded: BTreeSet<usize>,
+    expanded: BTreeSet<u64>,
     to_bottom: bool,
     window: Option<Arc<Window>>,
     x: Option<XWindow>,
@@ -109,6 +111,8 @@ pub struct Overlay {
     user_hidden: bool,
     focus: bool,
     drag: Option<((i32, i32), (i32, i32))>,
+    /// Toolbar width in points from the last frame; the window is at least this wide.
+    toolbar_w: f32,
     /// Pointer and card size when a resize from the corner began.
     resize: Option<((i32, i32), (u32, u32))>,
     /// The window-relative rectangles that take clicks in focus mode, as last sent to X.
@@ -120,7 +124,7 @@ impl Overlay {
     pub fn new(cfg: OverlayConfig, commands: mpsc::Sender<Command>) -> Self {
         let prefs_path = Prefs::path();
         let prefs = prefs_path.as_deref().map(Prefs::load).unwrap_or_default();
-        let lang = prefs.lang.unwrap_or_else(|| Lang::resolve(&cfg.language));
+        let lang = Lang::resolve(&cfg.language);
         Self {
             cfg,
             commands,
@@ -144,6 +148,7 @@ impl Overlay {
             user_hidden: false,
             focus: false,
             drag: None,
+            toolbar_w: 0.0,
             resize: None,
             input: Vec::new(),
             repaint_at: None,
@@ -165,8 +170,8 @@ impl Overlay {
 
     fn size(&self, geo: &Geometry) -> (u32, u32) {
         let k = f64::from(self.zoom()) * geo.scale;
-        let (cw, ch) = self.card();
-        let points = draw::window_size(egui::vec2(cw as f32, ch as f32));
+        let (cw, ch) = fit_card(self.card(), self.toolbar_w);
+        let points = draw::window_size(egui::vec2(cw, ch));
         let (sw, sh) = ((geo.screen.2 - geo.screen.0) as u32, (geo.screen.3 - geo.screen.1) as u32);
         let w = ((f64::from(points.x) * k).round() as u32).min(sw.max(1));
         let h = ((f64::from(points.y) * k).round() as u32).min(sh.max(1));
@@ -296,6 +301,19 @@ impl Overlay {
         self.input = rects;
     }
 
+    fn reset_view(&mut self) {
+        let Some(geo) = self.geo else { return };
+        let old = self.size(&geo);
+        self.prefs = Prefs::default();
+        self.apply_zoom(old);
+        self.pos = geo.home(self.size(&geo));
+        if let Some(x) = &self.x {
+            let _ = x.set_opacity(self.opacity());
+            let _ = x.move_to(self.pos.0, self.pos.1);
+        }
+        self.save_prefs();
+    }
+
     fn save_prefs(&self) {
         if let Some(path) = &self.prefs_path
             && let Err(e) = self.prefs.save(path)
@@ -356,9 +374,13 @@ impl Overlay {
                 }
             }
             Action::ToBottom => self.to_bottom = true,
-            Action::ResizeStart => {
+            Action::ResizeStart(drawn) => {
                 if let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) {
-                    self.resize = Some((p, self.card()));
+                    // Height starts from what is on screen: a short answer draws a card
+                    // shorter than its limit, and the corner should follow the pointer.
+                    let (w, h) = self.card();
+                    let shown = (drawn.round() as u32).clamp(crate::config::CARD_MIN.1, h.max(1));
+                    self.resize = Some((p, (w, shown)));
                 }
             }
             Action::Resize => {
@@ -445,6 +467,15 @@ impl Overlay {
         if let Some(gpu) = self.gpu.as_mut() {
             present(gpu, &window, &jobs, &output.textures_delta, output.pixels_per_point);
         }
+        if (drawn.toolbar_width - self.toolbar_w).abs() >= 1.0
+            && let Some(geo) = self.geo
+        {
+            let old = self.size(&geo);
+            self.toolbar_w = drawn.toolbar_width;
+            if self.size(&geo) != old {
+                self.apply_zoom(old);
+            }
+        }
         if self.focus {
             let ppp = output.pixels_per_point;
             self.set_input(drawn.hit.iter().map(|r| to_pixels(*r, ppp)).collect());
@@ -511,6 +542,11 @@ fn present(
     for id in &textures.free {
         gpu.renderer.free_texture(id);
     }
+}
+
+/// The card in points, widened when the toolbar above it is wider.
+fn fit_card(card: (u32, u32), toolbar_width: f32) -> (f32, f32) {
+    ((card.0 as f32).max(toolbar_width.ceil()), card.1 as f32)
 }
 
 /// A window-relative rectangle in whole pixels, grown to cover partly covered ones.
@@ -595,11 +631,15 @@ impl ApplicationHandler<UiEvent> for Overlay {
                 if s.answer != self.state.answer {
                     self.blocks = crate::md::parse(&s.answer);
                 }
-                if s.turns != self.state.turns {
-                    if s.turns.len() < self.state.turns.len() {
+                if !Arc::ptr_eq(&s.turns, &self.state.turns) {
+                    if s.turns.is_empty() {
                         self.expanded.clear();
                     }
                     self.turns = s.turns.iter().map(TurnView::new).collect();
+                }
+                // A new ask shows its answer even if the feed was scrolled up in focus mode.
+                if s.answering && !self.state.answering {
+                    self.to_bottom = true;
                 }
                 self.state = *s;
                 self.state_at = Instant::now();
@@ -622,6 +662,7 @@ impl ApplicationHandler<UiEvent> for Overlay {
             UiEvent::Focus => self.set_focus(!self.focus),
             UiEvent::Zoom(step) => self.act(Action::Zoom(step)),
             UiEvent::Opacity(step) => self.act(Action::Opacity(step)),
+            UiEvent::ResetView => self.reset_view(),
             UiEvent::Quit => el.exit(),
         }
     }
@@ -749,6 +790,13 @@ mod tests {
         assert_eq!(resized((640, 420), (-500, -500), 1.0), crate::config::CARD_MIN);
         assert_eq!(resized((640, 420), (5000, 5000), 1.0), (2000, 2000));
         assert_eq!(resized((640, 420), (0, 0), 1.25), (640, 420));
+    }
+
+    #[test]
+    fn the_card_is_never_narrower_than_the_toolbar() {
+        assert_eq!(fit_card((640, 420), 500.0), (640.0, 420.0));
+        assert_eq!(fit_card((600, 420), 700.4), (701.0, 420.0));
+        assert_eq!(fit_card((600, 420), 0.0), (600.0, 420.0), "before the first frame");
     }
 
     #[test]

@@ -107,8 +107,26 @@ impl Default for LlmConfig {
     }
 }
 
+/// `overlay.width` used to be a fraction of the screen; such a config gets told what changed
+/// instead of a bare type error.
+fn card_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Int(i64),
+        Float(f64),
+    }
+    match Number::deserialize(d)? {
+        Number::Int(n) => u32::try_from(n).map_err(serde::de::Error::custom),
+        Number::Float(f) => Err(serde::de::Error::custom(format!(
+            "overlay.width is now the answer card width in pixels, e.g. 640 (got {f}, a \
+             fraction of the screen from an older config)"
+        ))),
+    }
+}
+
 /// Smallest answer card: the toolbar is about this wide in both languages.
-pub const CARD_MIN: (u32, u32) = (600, 120);
+pub const CARD_MIN: (u32, u32) = (600, 200);
 pub const CARD_MAX: u32 = 2000;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -117,6 +135,7 @@ pub struct OverlayConfig {
     pub enabled: bool,
     /// The answer card at zoom 1, in logical pixels: its width and the height it grows to
     /// before scrolling. The toolbar sits above it.
+    #[serde(deserialize_with = "card_width")]
     pub width: u32,
     pub height: u32,
     pub top_margin: u32,
@@ -382,10 +401,11 @@ mod tests {
         assert!(parse("[audio]\nchunk_ms = 50\n").is_err());
         assert!(parse("[audio]\nsink_name = \"x y\"\n").is_err());
         assert!(parse("[llm]\norder = [\"ghost\"]\n").is_err());
-        assert!(parse("[overlay]\nwidth = 0.5\n").is_err(), "a fraction from older configs");
+        let old = parse("[overlay]\nwidth = 0.5\n").unwrap_err().to_string();
+        assert!(old.contains("pixels"), "an older config says what changed: {old}");
         assert!(parse("[overlay]\nwidth = 599\n").is_err());
-        assert!(parse("[overlay]\nwidth = 600\nheight = 120\n").is_ok());
-        assert!(parse("[overlay]\nheight = 119\n").is_err());
+        assert!(parse("[overlay]\nwidth = 600\nheight = 200\n").is_ok());
+        assert!(parse("[overlay]\nheight = 199\n").is_err());
         assert!(parse("[overlay]\nlanguage = \"de\"\n").is_err());
         assert!(parse("[overlay]\nopacity = 0.1\n").is_err());
         assert!(parse("[overlay]\nheight = 0\n").is_err());

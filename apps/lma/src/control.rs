@@ -26,6 +26,7 @@ pub enum Command {
     OpacityUp,
     OpacityDown,
     Settings,
+    ResetView,
 }
 
 impl Command {
@@ -47,6 +48,7 @@ impl Command {
             "opacity-up" => Self::OpacityUp,
             "opacity-down" => Self::OpacityDown,
             "settings" => Self::Settings,
+            "reset-view" => Self::ResetView,
             _ => return None,
         })
     }
@@ -69,6 +71,7 @@ impl Command {
             Self::OpacityUp => "opacity-up",
             Self::OpacityDown => "opacity-down",
             Self::Settings => "settings",
+            Self::ResetView => "reset-view",
         }
     }
 }
@@ -204,6 +207,7 @@ mod tests {
             ("opacity-up", Command::OpacityUp),
             ("opacity-down", Command::OpacityDown),
             ("settings", Command::Settings),
+            ("reset-view", Command::ResetView),
         ] {
             assert_eq!(Command::parse(word), Some(cmd));
             assert_eq!(cmd.name(), word);

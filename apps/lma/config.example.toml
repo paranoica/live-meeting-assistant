@@ -65,8 +65,8 @@ model = "llama3.2-vision"
 # whoever listens on that port while Ollama is down gets the transcript and the screenshot.
 
 [overlay]
-# Size and place at zoom 1. The panel's own Scale, Opacity, RU/EN and dragging (in focus mode)
-# are remembered in ~/.local/state/lma/overlay.toml; its Reset button goes back to these.
+# Size and place at zoom 1. Zoom, opacity, dragging and resizing the card (in focus mode) are
+# remembered in ~/.local/state/lma/overlay.toml; `lma reset-view` goes back to these.
 enabled = true
 width = 640           # answer card width, pixels at zoom 1
 height = 420          # how tall the card grows before it scrolls

@@ -28,7 +28,7 @@ lma — Linux Meeting Assistant
 USAGE:
     lma run [--config PATH] [--no-overlay] [--no-web]
     lma ask | solve | toggle | focus | record | auto | clear | url | status | quit
-    lma zoom-in | zoom-out | opacity-up | opacity-down | settings
+    lma zoom-in | zoom-out | opacity-up | opacity-down | settings | reset-view
     lma init-config [--force]
     lma check-config [--config PATH]
     lma setup
@@ -46,6 +46,7 @@ COMMANDS:
     zoom-in, zoom-out         make the overlay bigger or smaller
     opacity-up, opacity-down  make the overlay more opaque or more transparent
     settings      open the config file
+    reset-view    put the overlay back: configured size, place, zoom and opacity
     url           print the phone page address
     status        one-line state of the running instance
     quit          stop the running instance
