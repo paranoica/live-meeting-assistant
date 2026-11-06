@@ -122,6 +122,7 @@ struct Feed {
     auto: Arc<AtomicBool>,
     /// Utterances on their way to the recogniser thread.
     jobs: std::sync::mpsc::SyncSender<Job>,
+    backlog: Arc<Backlog>,
 }
 
 /// One utterance waiting for the recogniser.
@@ -131,6 +132,42 @@ struct Job {
     at: Duration,
     audio: Vec<f32>,
 }
+
+/// Utterances handed to the recogniser and not yet in the transcript; a Hint waits for them.
+#[derive(Default)]
+struct Backlog {
+    count: std::sync::atomic::AtomicUsize,
+    settled: tokio::sync::Notify,
+}
+
+impl Backlog {
+    fn add(&self) {
+        self.count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn done(&self) {
+        if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.settled.notify_waiters();
+        }
+    }
+
+    /// Until everything handed over is in the transcript, or `limit` passes.
+    async fn wait(&self, limit: Duration) {
+        let all_in = async {
+            loop {
+                let settled = self.settled.notified();
+                if self.count.load(Ordering::SeqCst) == 0 {
+                    return;
+                }
+                settled.await;
+            }
+        };
+        let _ = tokio::time::timeout(limit, all_in).await;
+    }
+}
+
+/// How long a Hint waits for the last words to be recognised before it asks anyway.
+const SETTLE_LIMIT: Duration = Duration::from_secs(4);
 
 /// Utterances waiting beyond this are dropped: the recogniser cannot keep up, and a subtitle
 /// that comes a minute late is no use.
@@ -143,6 +180,7 @@ fn spawn_recogniser(
     jobs: std::sync::mpsc::Receiver<Job>,
     heard: mpsc::Sender<(Option<Speaker>, Duration, String)>,
     hub: Hub,
+    backlog: Arc<Backlog>,
 ) -> anyhow::Result<()> {
     std::thread::Builder::new().name("lma-stt".into()).spawn(move || {
         let began = Instant::now();
@@ -164,8 +202,11 @@ fn spawn_recogniser(
                         return;
                     }
                 }
-                Ok(_) => {}
-                Err(e) => tracing::warn!("recognition failed: {e:#}"),
+                Ok(_) => backlog.done(),
+                Err(e) => {
+                    tracing::warn!("recognition failed: {e:#}");
+                    backlog.done();
+                }
             }
         }
     })?;
@@ -180,6 +221,7 @@ struct Listener {
     transcript: Arc<Mutex<Transcript>>,
     commands: mpsc::Sender<Command>,
     auto: Arc<AtomicBool>,
+    backlog: Arc<Backlog>,
 }
 
 impl Feed {
@@ -189,6 +231,7 @@ impl Feed {
             transcript: self.transcript.clone(),
             commands: self.commands.clone(),
             auto: self.auto.clone(),
+            backlog: self.backlog.clone(),
         }
     }
 }
@@ -202,7 +245,9 @@ async fn take_heard(
     const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
     let mut last_auto: Option<Instant> = None;
     while let Some((who, at, text)) = heard.recv().await {
-        if !feed.transcript.lock().expect("transcript lock").push(at, who, &text) {
+        let pushed = feed.transcript.lock().expect("transcript lock").push(at, who, &text);
+        feed.backlog.done();
+        if !pushed {
             continue;
         }
         feed.hub.subtitle(who, text.trim());
@@ -306,7 +351,8 @@ async fn core(
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
     let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
     let (heard_tx, heard_rx) = mpsc::channel(16);
-    spawn_recogniser(cfg.stt.clone(), jobs_rx, heard_tx, hub.clone())?;
+    let backlog = Arc::new(Backlog::default());
+    spawn_recogniser(cfg.stt.clone(), jobs_rx, heard_tx, hub.clone(), backlog.clone())?;
     let feed = Feed {
         hub: hub.clone(),
         transcript: transcript.clone(),
@@ -315,6 +361,7 @@ async fn core(
         started: Instant::now(),
         auto: Arc::new(AtomicBool::new(false)),
         jobs: jobs_tx,
+        backlog,
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
@@ -377,6 +424,8 @@ async fn core(
 struct AudioGuard {
     _capture: Capture,
     _sink: Option<VirtualSink<SystemPactl>>,
+    /// Asks the pipeline to end the utterances in progress now.
+    flush: mpsc::Sender<oneshot::Sender<()>>,
 }
 
 const ZOOM_STEP: f32 = 0.1;
@@ -460,29 +509,56 @@ fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
     let labelled = matches!(plan, Plan::Streams { .. });
     let (tx, rx) = mpsc::channel::<Block>(256);
     let capture = Capture::start(plan, tx, feed.errors.clone())?;
-    tokio::spawn(pipeline(rx, labelled, cfg.stt.silence_dbfs, feed));
-    Ok(AudioGuard { _capture: capture, _sink: sink })
+    let (flush, flush_rx) = mpsc::channel(2);
+    tokio::spawn(pipeline(rx, flush_rx, labelled, cfg.stt.silence_dbfs, feed));
+    Ok(AudioGuard { _capture: capture, _sink: sink, flush })
 }
 
 /// Cuts each stream into utterances and hands them to the recogniser. With separate streams
 /// the microphone is "me" and the system output "them"; a mixed stream is nobody in
 /// particular.
-async fn pipeline(mut rx: mpsc::Receiver<Block>, labelled: bool, silence_dbfs: f32, feed: Feed) {
+async fn pipeline(
+    mut rx: mpsc::Receiver<Block>,
+    mut flush: mpsc::Receiver<oneshot::Sender<()>>,
+    labelled: bool,
+    silence_dbfs: f32,
+    feed: Feed,
+) {
     // Utterance starts count samples from here.
     let began = feed.started.elapsed();
     let mut mic = Utterer::new(silence_dbfs);
     let mut system = Utterer::new(silence_dbfs);
-    while let Some((channel, samples)) = rx.recv().await {
-        let (cut, who) = match channel {
-            Channel::Mic => (&mut mic, labelled.then_some(Speaker::Me)),
-            Channel::System => (&mut system, labelled.then_some(Speaker::Them)),
-        };
-        for u in cut.push(&samples) {
-            let at = began + Duration::from_secs_f64(u.start as f64 / f64::from(SAMPLE_RATE));
-            if let Err(std::sync::mpsc::TrySendError::Full(_)) =
-                feed.jobs.try_send(Job { who, at, audio: u.audio })
-            {
+    let me = labelled.then_some(Speaker::Me);
+    let them = labelled.then_some(Speaker::Them);
+    let hand_over = |who: Option<Speaker>, u: crate::audio::utter::Utterance| {
+        let at = began + Duration::from_secs_f64(u.start as f64 / f64::from(SAMPLE_RATE));
+        feed.backlog.add();
+        if let Err(e) = feed.jobs.try_send(Job { who, at, audio: u.audio }) {
+            feed.backlog.done();
+            if matches!(e, std::sync::mpsc::TrySendError::Full(_)) {
                 tracing::warn!("speech recognition is behind; an utterance was dropped");
+            }
+        }
+    };
+    loop {
+        tokio::select! {
+            block = rx.recv() => {
+                let Some((channel, samples)) = block else { break };
+                let (cut, who) = match channel {
+                    Channel::Mic => (&mut mic, me),
+                    Channel::System => (&mut system, them),
+                };
+                for u in cut.push(&samples) {
+                    hand_over(who, u);
+                }
+            }
+            Some(ack) = flush.recv() => {
+                for (cut, who) in [(&mut mic, me), (&mut system, them)] {
+                    if let Some(u) = cut.flush() {
+                        hand_over(who, u);
+                    }
+                }
+                let _ = ack.send(());
             }
         }
     }
@@ -610,14 +686,22 @@ impl Core {
         self.hub.notice(None);
         let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
         let (heard_tx, heard_rx) = mpsc::channel(16);
-        if let Err(e) = spawn_recogniser(self.cfg.stt.clone(), jobs_rx, heard_tx, self.hub.clone())
-        {
+        // A queue of its own, so jobs the old thread never finishes do not hold Hints up.
+        let backlog = Arc::new(Backlog::default());
+        if let Err(e) = spawn_recogniser(
+            self.cfg.stt.clone(),
+            jobs_rx,
+            heard_tx,
+            self.hub.clone(),
+            backlog.clone(),
+        ) {
             tracing::error!("speech recognition: {e:#}");
             return;
         }
         // The old thread ends once nothing holds its queue: this field, and the capture
         // pipeline that the restart below replaces.
         self.feed.jobs = jobs_tx;
+        self.feed.backlog = backlog;
         tokio::spawn(take_heard(heard_rx, self.feed.listener()));
         if self.audio.is_some() {
             self.restart_capture();
@@ -684,12 +768,9 @@ impl Core {
             h.abort();
         }
         // The placeholder recogniser has no words, so there is no question to show.
-        let question = match kind {
-            AskKind::Hint if auto_available(&self.cfg) => {
-                self.transcript.lock().expect("transcript lock").last_question(3).map(str::to_owned)
-            }
-            _ => None,
-        };
+        let find_question = kind == AskKind::Hint && auto_available(&self.cfg);
+        let flush = self.audio.as_ref().map(|a| a.flush.clone());
+        let backlog = self.feed.backlog.clone();
         let hub = self.hub.clone();
         let router = self.router.clone();
         let transcript = self.transcript.clone();
@@ -705,8 +786,24 @@ impl Core {
             if !current() {
                 return;
             }
-            hub.ask_begin(kind, question.as_deref(), llm.remember);
             hub.status("asking");
+            // What was just said is still being cut or recognised; wait for it, briefly.
+            if let Some(flush) = flush {
+                let (ack, done) = oneshot::channel();
+                if flush.send(ack).await.is_ok() {
+                    let _ = tokio::time::timeout(Duration::from_millis(500), done).await;
+                }
+            }
+            backlog.wait(SETTLE_LIMIT).await;
+            if !current() {
+                return;
+            }
+            let question = find_question
+                .then(|| {
+                    transcript.lock().expect("transcript lock").last_question(3).map(str::to_owned)
+                })
+                .flatten();
+            hub.ask_begin(kind, question.as_deref(), llm.remember);
             let window = Duration::from_secs(u64::from(llm.context_secs));
             let from = if window.is_zero() {
                 Duration::ZERO
@@ -908,18 +1005,84 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_hint_waits_for_what_is_still_being_recognised_but_not_forever() {
+        let backlog = Arc::new(Backlog::default());
+        let t = Instant::now();
+        backlog.wait(Duration::from_secs(1)).await;
+        assert!(t.elapsed() < Duration::from_millis(50), "nothing pending, no wait");
+        backlog.add();
+        backlog.add();
+        let b = backlog.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            b.done();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            b.done();
+        });
+        let t = Instant::now();
+        backlog.wait(Duration::from_secs(2)).await;
+        let waited = t.elapsed();
+        assert!(
+            waited >= Duration::from_millis(190) && waited < Duration::from_secs(1),
+            "{waited:?}"
+        );
+        backlog.add();
+        let t = Instant::now();
+        backlog.wait(Duration::from_millis(150)).await;
+        assert!(t.elapsed() < Duration::from_millis(400), "a stuck utterance does not hold a Hint");
+    }
+
+    #[tokio::test]
+    async fn a_flush_brings_the_phrase_in_progress_into_the_transcript() {
+        let hub = Hub::new(8);
+        let transcript = Arc::new(Mutex::new(Transcript::default()));
+        let (errors, _) = mpsc::channel(1);
+        let (commands, _) = mpsc::channel(1);
+        let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel(JOB_QUEUE);
+        let (heard_tx, heard_rx) = mpsc::channel(16);
+        let backlog = Arc::new(Backlog::default());
+        let stt = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
+        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone(), backlog.clone()).unwrap();
+        let feed = Feed {
+            hub: hub.clone(),
+            transcript: transcript.clone(),
+            errors,
+            commands,
+            started: Instant::now(),
+            auto: Arc::new(AtomicBool::new(false)),
+            jobs: jobs_tx,
+            backlog: backlog.clone(),
+        };
+        tokio::spawn(take_heard(heard_rx, feed.listener()));
+        let (tx, rx) = mpsc::channel::<Block>(8);
+        let (flush, flush_rx) = mpsc::channel(1);
+        tokio::spawn(pipeline(rx, flush_rx, true, -45.0, feed));
+        let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
+        tx.send((Channel::System, speech)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(transcript.lock().unwrap().len(), 0, "no pause yet, nothing cut");
+        let (ack, done) = oneshot::channel();
+        flush.send(ack).await.unwrap();
+        done.await.unwrap();
+        backlog.wait(Duration::from_secs(2)).await;
+        let text = transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
+        assert!(text.contains("Them: [speech 1."), "{text}");
+    }
+
+    #[tokio::test]
     async fn a_replaced_recogniser_and_its_listener_end() {
         let hub = Hub::new(8);
         let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
         let (heard_tx, heard_rx) = mpsc::channel(16);
         let stt = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
-        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone()).unwrap();
+        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone(), Arc::default()).unwrap();
         let (commands, _) = mpsc::channel(1);
         let listener = Listener {
             hub,
             transcript: Arc::new(Mutex::new(Transcript::default())),
             commands,
             auto: Arc::new(AtomicBool::new(false)),
+            backlog: Arc::default(),
         };
         let listening = tokio::spawn(take_heard(heard_rx, listener));
         drop(jobs_tx);
@@ -938,7 +1101,7 @@ mod tests {
         let (jobs_tx, jobs_rx) = std::sync::mpsc::sync_channel(JOB_QUEUE);
         let (heard_tx, heard_rx) = mpsc::channel(16);
         let stt = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
-        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone()).unwrap();
+        spawn_recogniser(stt, jobs_rx, heard_tx, hub.clone(), Arc::default()).unwrap();
         let feed = Feed {
             hub: hub.clone(),
             transcript: transcript.clone(),
@@ -947,10 +1110,12 @@ mod tests {
             started: Instant::now(),
             auto: Arc::new(AtomicBool::new(false)),
             jobs: jobs_tx,
+            backlog: Arc::default(),
         };
         tokio::spawn(take_heard(heard_rx, feed.listener()));
         let (tx, rx) = mpsc::channel::<Block>(64);
-        tokio::spawn(pipeline(rx, true, -45.0, feed));
+        let (_flush, flush_rx) = mpsc::channel(1);
+        tokio::spawn(pipeline(rx, flush_rx, true, -45.0, feed));
         let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
         let pause = vec![0.0; 16_000];
         for block in [speech.clone(), pause.clone()] {

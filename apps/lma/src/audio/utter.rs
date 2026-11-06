@@ -72,6 +72,17 @@ impl Utterer {
         out
     }
 
+    /// Ends the utterance in progress now, without waiting for the pause, so a Hint can use
+    /// what was just said. Too little speech gives nothing.
+    pub fn flush(&mut self) -> Option<Utterance> {
+        let done = self.current.take()?;
+        self.loud_run = 0;
+        (done.speech >= MIN_SPEECH).then(|| Utterance {
+            start: done.start_frame * FRAME as u64,
+            audio: done.frames.concat(),
+        })
+    }
+
     fn frame(&mut self, frame: Vec<f32>, out: &mut Vec<Utterance>) {
         let index = self.frames;
         self.frames += 1;
@@ -208,6 +219,31 @@ mod tests {
         let out = feed(&mut u, &[tone(14.6), quiet(2.0), tone(1.0), quiet(1.0)]);
         assert!(out.len() >= 2, "{}", out.len());
         assert!((secs(out.last().unwrap()) - 1.51).abs() < 0.05, "the next phrase comes whole");
+    }
+
+    #[test]
+    fn a_flush_ends_the_phrase_at_once() {
+        let mut u = Utterer::new(-45.0);
+        assert!(feed(&mut u, &[quiet(0.5), tone(1.0), quiet(0.2)]).is_empty());
+        let now = u.flush().expect("the phrase so far");
+        assert!(
+            (secs(&now) - 1.5).abs() < 0.04,
+            "pre-roll, speech and the quiet so far: {}",
+            secs(&now)
+        );
+        assert!(u.flush().is_none(), "nothing left");
+        assert!(u.push(&quiet(1.0)).is_empty(), "and the pause after it adds nothing");
+        let next = feed(&mut u, &[tone(1.0), quiet(1.0)]);
+        assert_eq!(next.len(), 1, "the next phrase is cut as usual");
+    }
+
+    #[test]
+    fn a_flush_in_silence_or_on_a_click_gives_nothing() {
+        let mut u = Utterer::new(-45.0);
+        u.push(&quiet(1.0));
+        assert!(u.flush().is_none());
+        u.push(&tone(0.15));
+        assert!(u.flush().is_none(), "a click is not a phrase");
     }
 
     #[test]
