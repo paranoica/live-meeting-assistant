@@ -117,6 +117,8 @@ struct Core {
     warmed: Option<(String, String)>,
     /// The loaded local model's window in tokens, as Ollama reports it.
     local_window: Arc<std::sync::atomic::AtomicUsize>,
+    /// The model `local_window` is of.
+    window_of: Option<String>,
 }
 
 /// What a (re)started capture feeds into.
@@ -716,6 +718,7 @@ async fn core(
         warming: None,
         warmed: None,
         local_window: Arc::new(crate::local::DEFAULT_WINDOW.into()),
+        window_of: None,
     };
     core.warm_local();
     core.hub.status("listening");
@@ -1024,6 +1027,8 @@ impl Core {
             }
             Err(e) => {
                 tracing::warn!("settings not applied: {e:#}");
+                // A document imported while another edit is still wrong is used all the same.
+                self.cfg.llm.docs = crate::context::load(&crate::context::dir());
                 return;
             }
         };
@@ -1105,6 +1110,12 @@ impl Core {
         let next = local_model(&self.cfg);
         if next != self.warmed {
             self.unload_local();
+        }
+        let model = next.as_ref().map(|(_, m)| m.clone());
+        if model != self.window_of {
+            // Until the new model reports its own.
+            self.local_window.store(crate::local::DEFAULT_WINDOW, Ordering::Relaxed);
+            self.window_of = model;
         } else if let Some(h) = self.warming.take() {
             h.abort();
         }
@@ -1112,7 +1123,6 @@ impl Core {
         self.warmed = Some((root.clone(), model.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
         let window = self.local_window.clone();
-        window.store(crate::local::DEFAULT_WINDOW, Ordering::Relaxed);
         self.warming = Some(tokio::spawn(async move {
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1300,17 +1310,22 @@ pub struct Budget {
 impl Budget {
     const CLOUD: Self =
         Self { docs: crate::config::DOC_CHARS, history: HISTORY_CHARS, total: None, floor: 0 };
-    /// Room kept for the answer.
-    const ANSWER_TOKENS: usize = 512;
     /// A screenshot counts as this much text: Gemma 3 takes 256 tokens per image.
     const IMAGE: usize = 600;
+    /// The headings and notes `build_prompt` puts around the parts.
+    const FRAME: usize = 300;
 
     /// For a local model with a window of `tokens`. Ollama drops the middle of a longer prompt,
     /// system prompt and question with it. Russian, English and transcripts measured 2.2 to 3
     /// characters a token on Gemma 3 and Qwen 2.5.
-    pub const fn local(tokens: usize) -> Self {
-        let total = tokens.saturating_sub(Self::ANSWER_TOKENS) * 22 / 10;
-        Self { docs: total / 4, history: total / 12, total: Some(total), floor: total / 5 }
+    pub fn local(tokens: usize) -> Self {
+        let total = tokens.saturating_sub(crate::local::ANSWER_TOKENS as usize) * 22 / 10;
+        Self {
+            docs: (total / 4).min(crate::config::DOC_CHARS),
+            history: (total / 12).min(HISTORY_CHARS),
+            total: Some(total),
+            floor: total / 5,
+        }
     }
 
     /// How long the transcript may be when the rest of the prompt takes `used` characters.
@@ -1334,6 +1349,50 @@ impl AskJob<'_> {
     fn question(&self, transcript: &Mutex<Transcript>) -> Option<String> {
         let tr = transcript.lock().expect("transcript lock");
         self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten()
+    }
+
+    /// The last few lines, to tell the language of the meeting now.
+    fn recent(&self, transcript: &Mutex<Transcript>) -> String {
+        transcript.lock().expect("transcript lock").last_words(3)
+    }
+
+    /// The system prompt, the task and the transcript for this ask, as the transcript is now,
+    /// within the budget: documents give way before the transcript drops below its floor.
+    fn compose(
+        &self,
+        transcript: &Mutex<Transcript>,
+        asked: Option<&str>,
+        earlier: &str,
+    ) -> (String, String, Said) {
+        let llm = self.llm;
+        let task = match self.kind {
+            AskKind::Hint => pointed(
+                &llm.task,
+                asked,
+                self.find_question,
+                &self.recent(transcript),
+                llm.answer_language == crate::config::AnswerLanguage::Auto,
+            ),
+            AskKind::Solve => llm.solve_task.clone(),
+        };
+        let fixed = task.chars().count()
+            + earlier.chars().count()
+            + Budget::FRAME
+            + if self.image { Budget::IMAGE } else { 0 };
+        let mut docs = self.budget.docs;
+        let (system, used) = loop {
+            let system = llm.system_with(docs);
+            let used = fixed + system.chars().count();
+            let over =
+                self.budget.total.map_or(0, |t| (used + self.budget.floor).saturating_sub(t));
+            if over == 0 || docs == 0 {
+                break (system, used);
+            }
+            // Two documents share the cut.
+            docs = docs.saturating_sub(over.div_ceil(2));
+        };
+        let said = self.read(transcript, self.budget.transcript(used, llm.max_transcript_chars));
+        (system, task, said)
     }
 
     fn read(&self, transcript: &Mutex<Transcript>, chars: usize) -> Said {
@@ -1365,20 +1424,12 @@ async fn answer(
     current: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), crate::llm::LlmError> {
     let llm = job.llm;
-    hub.ask_begin(job.kind, job.question(transcript).as_deref(), llm.remember);
-    let task = match job.kind {
-        AskKind::Hint => &llm.task,
-        AskKind::Solve => &llm.solve_task,
-    };
+    let asked = job.question(transcript);
+    hub.ask_begin(job.kind, asked.as_deref(), llm.remember);
     let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
-    let system = llm.system_with(job.budget.docs);
     let earlier = render_history(&history, job.budget.history);
-    let used = [&system, task, &earlier].iter().map(|s| s.chars().count()).sum::<usize>()
-        + if job.image { Budget::IMAGE } else { 0 };
-    let chars = job.budget.transcript(used, llm.max_transcript_chars);
-    let said = job.read(transcript, chars);
+    let (system, task, said) = job.compose(transcript, asked.as_deref(), &earlier);
     let image = shot.await;
-    let prompt = |text: &str, image| build_prompt(&system, task, text, &earlier, image);
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
         let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);
@@ -1392,17 +1443,18 @@ async fn answer(
             said.drafts.iter().map(|(id, d)| tr.text_of(*id).unwrap_or(d)).collect();
         crate::transcript::changes_meaning(&draft.join(" "), &now.join(" "))
     };
-    let first = prompt(&said.text, image.clone());
+    let first = build_prompt(&system, &task, &said.text, &earlier, image.clone());
     match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
         Some(result) => result,
         None => {
-            let again = job.read(transcript, chars);
+            // The question itself may be one of the words that changed.
+            let asked = job.question(transcript);
+            let (system, task, again) = job.compose(transcript, asked.as_deref(), &earlier);
             tracing::info!("the accurate text changed a term; asking again");
             hub.answer_again(again.question.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
-            stream(router, &prompt(&again.text, image), hub, job.began, current, none)
-                .await
-                .unwrap_or(Ok(()))
+            let prompt = build_prompt(&system, &task, &again.text, &earlier, image);
+            stream(router, &prompt, hub, job.began, current, none).await.unwrap_or(Ok(()))
         }
     }
 }
@@ -1588,6 +1640,56 @@ fn render_history(history: &[Turn], budget: usize) -> String {
 
 /// How much of earlier turns goes into one ask; the newest are kept.
 pub const HISTORY_CHARS: usize = 12_000;
+
+/// What a Hint asks for when nobody asked Me anything.
+const NOTES_TASK: &str = "Nobody asked the participant (Me) a question just now. In two short \
+lines note what the other side (Them) said last. These are notes for Me to read, not words to \
+say: no first person, no greeting, no reply.";
+
+/// "Russian" or "English" by the letters of `text`; `None` when it has none.
+fn language_of(text: &str) -> Option<&'static str> {
+    let letters = text.chars().filter(|c| c.is_alphabetic());
+    let (mut ru, mut other) = (0, 0);
+    for c in letters {
+        if matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё') { ru += 1 } else { other += 1 }
+    }
+    match (ru, other) {
+        (0, 0) => None,
+        // Latin terms are common inside Russian speech.
+        (ru, other) if ru * 3 >= other => Some("Russian"),
+        _ => Some("English"),
+    }
+}
+
+/// The Hint task with what the transcript says about the question: the question itself and its
+/// language when one was found, or that none was when it was looked for. Small models otherwise
+/// answer an older question, answer in the meeting's language, or reply where nothing was asked.
+/// `recent` is the last few lines, for the language of notes; `auto_language` is off when the
+/// answer language is fixed in the settings.
+pub fn pointed(
+    task: &str,
+    question: Option<&str>,
+    searched: bool,
+    recent: &str,
+    auto_language: bool,
+) -> String {
+    let (mut out, lang) = match question {
+        Some(q) => {
+            let q = q.trim();
+            (format!("{task}\n\nThe question to answer now: \"{q}\""), language_of(q))
+        }
+        // Told after the default task, which is all about replying, models still replied.
+        None if searched && task == crate::config::DEFAULT_TASK => {
+            (NOTES_TASK.to_owned(), language_of(recent))
+        }
+        None if searched => (format!("{task}\n\n{NOTES_TASK}"), language_of(recent)),
+        None => return task.to_owned(),
+    };
+    if auto_language && let Some(lang) = lang {
+        out.push_str(&format!("\nWrite it in {lang}."));
+    }
+    out
+}
 
 /// `earlier` is the conversation so far, from `render_history`.
 pub fn build_prompt(
@@ -2033,8 +2135,36 @@ mod tests {
         assert!(loaded.lock().unwrap().is_some_and(|at| at >= t), "loaded once the old ended");
     }
 
-    /// An OpenAI-style endpoint that sends "Hel" after `delay_ms` and "lo" 300 ms later, and
-    /// the prompts it got.
+    #[test]
+    fn a_hint_names_the_question_and_its_language_or_that_there_was_none() {
+        let ru = "[00:00:01] Them: У нас релизы каждый день";
+        let p = pointed("Answer.", Some(" Сколько лет? "), true, ru, true);
+        assert_eq!(
+            p,
+            "Answer.\n\nThe question to answer now: \"Сколько лет?\"\nWrite it in Russian."
+        );
+        let p = pointed("Answer.", Some("Have you used Kafka?"), true, ru, true);
+        assert!(
+            p.ends_with("\"Have you used Kafka?\"\nWrite it in English."),
+            "the question's, not the meeting's: {p}"
+        );
+        let p = pointed("Answer.", Some("Вы писали на Java и Spring Boot?"), true, ru, true);
+        assert!(p.ends_with("Write it in Russian."), "Latin words in a Russian question: {p}");
+        let p = pointed("Answer.", Some("Have you used Kafka?"), true, ru, false);
+        assert!(!p.contains("Write it in"), "a fixed answer language is left alone: {p}");
+        assert!(!pointed("Answer.", Some("42?"), true, ru, true).contains("Write it in"));
+        let p = pointed("Answer.", None, true, ru, true);
+        assert_eq!(
+            p,
+            format!("Answer.\n\n{NOTES_TASK}\nWrite it in Russian."),
+            "a task of the user's own is kept"
+        );
+        let p = pointed(crate::config::DEFAULT_TASK, None, true, "Them: we release daily", true);
+        assert_eq!(p, format!("{NOTES_TASK}\nWrite it in English."), "the default one gives way");
+        assert_eq!(pointed("Answer.", None, false, ru, true), "Answer.", "not looked for");
+        assert_eq!(pointed(crate::config::DEFAULT_TASK, None, true, "", true), NOTES_TASK);
+    }
+
     #[test]
     fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
         // 4096 tokens less 512 for the answer, at 2.2 characters a token.
@@ -2046,8 +2176,30 @@ mod tests {
         assert_eq!(l.transcript(50_000, 60_000), 1_576);
         assert_eq!(l.transcript(0, 1_000), 1_000, "nor above the config's own limit");
         assert_eq!(Budget::local(8192).total, Some(16_896), "a bigger window, more room");
+        let huge = Budget::local(200_000);
+        assert_eq!(
+            (huge.docs, huge.history),
+            (crate::config::DOC_CHARS, HISTORY_CHARS),
+            "no more than a cloud model"
+        );
         assert_eq!(Budget::local(100).total, Some(0));
         assert_eq!(Budget::CLOUD.transcript(50_000, 60_000), 60_000);
+    }
+
+    #[tokio::test]
+    async fn asked_again_the_model_is_pointed_at_the_corrected_question() {
+        let (prompts, _) = speculate_on(
+            "Вы работали с Кафкой?",
+            true,
+            WaitFor::Speculate,
+            400,
+            "Вы работали с Kafka?",
+            50,
+        )
+        .await;
+        assert_eq!(prompts.len(), 2, "{prompts:?}");
+        assert!(prompts[0].contains(r#"answer now: \"Вы работали с Кафкой?\""#), "{}", prompts[0]);
+        assert!(prompts[1].contains(r#"answer now: \"Вы работали с Kafka?\""#), "{}", prompts[1]);
     }
 
     /// A long meeting with a long CV: what a local model gets must stay within its window and
@@ -2080,6 +2232,7 @@ mod tests {
         llm.docs.cv =
             format!("Иван, Go 6 лет\n{}", "Компания: платежи, Kafka, PostgreSQL.\n".repeat(400));
         llm.docs.client = "Клиент: банк\n".repeat(600);
+        llm.about = "Отвечай коротко и по делу, примеры на Go. ".repeat(36);
         let local = Budget::local(4096);
         for budget in [local, Budget::CLOUD] {
             got.lock().unwrap().clear();
@@ -2101,7 +2254,7 @@ mod tests {
             assert!(system.contains("Иван, Go 6 лет") && system.contains("Клиент: банк"));
             assert!(user.trim_end().ends_with("Сколько лет вы пишете на Go?"), "{user}");
             if budget == local {
-                assert!(all + Budget::IMAGE <= 7_884 + 200, "{all} characters for a local model");
+                assert!(all + Budget::IMAGE <= 7_884, "{all} characters for a local model");
                 assert!(user.contains("earlier part of the meeting omitted"));
                 assert!(user.chars().count() > local.floor);
             } else {
@@ -2110,6 +2263,97 @@ mod tests {
         }
     }
 
+    /// Runs the interview cases of `bench/hints.toml` through local models with the prompt
+    /// LMA builds, and prints each answer with its time. `LMA_HINT_MODELS` lists the models,
+    /// `LMA_HINT_TASK` tries another Hint task.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs Ollama with the models pulled"]
+    async fn bench_hints() {
+        #[derive(serde::Deserialize)]
+        struct Bench {
+            cv: String,
+            client: String,
+            case: Vec<Case>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            lines: Vec<String>,
+            right: String,
+        }
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/hints.toml");
+        let bench: Bench = toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let models = std::env::var("LMA_HINT_MODELS").unwrap_or_else(|_| {
+            crate::local::CATALOG.iter().map(|k| k.name).collect::<Vec<_>>().join(",")
+        });
+        let mut llm = crate::config::LlmConfig::default();
+        if let Ok(task) = std::env::var("LMA_HINT_TASK") {
+            llm.task = task;
+        }
+        llm.docs =
+            crate::context::Docs { cv: bench.cv.trim().into(), client: bench.client.trim().into() };
+        let budget = Budget::local(crate::local::DEFAULT_WINDOW);
+        let system = llm.system_with(budget.docs);
+        for model in models.split(',') {
+            let mut provider: crate::llm::ProviderConfig = toml::from_str(&format!(
+                "name = \"ollama\"\nkind = \"openai\"\nmodel = \"{model}\"\nbase_url = \"http://127.0.0.1:11434/v1\"\n"
+            ))
+            .unwrap();
+            provider.images = false;
+            let router = Router::new(vec![provider], Timeouts::default()).unwrap();
+            let warm = Prompt { system: system.clone(), text: "hi".into(), image_png: None };
+            let (tx, mut rx) = mpsc::channel(64);
+            let drain = async { while rx.recv().await.is_some() {} };
+            let (r, ()) = tokio::join!(router.ask(&warm, tx), drain);
+            r.unwrap();
+            for case in &bench.case {
+                let mut tr = Transcript::default();
+                for (i, line) in case.lines.iter().enumerate() {
+                    let (who, text) = match line.split_once(": ") {
+                        Some(("Me", t)) => (Speaker::Me, t),
+                        Some((_, t)) => (Speaker::Them, t),
+                        None => (Speaker::Them, line.as_str()),
+                    };
+                    let i = i as u64;
+                    tr.confirm(i, Duration::from_secs(i * 5), Some(who), Some(text));
+                }
+                let recent = tr.last_words(3);
+                let task = pointed(&llm.task, tr.last_question(3), true, &recent, true);
+                let used = system.chars().count() + task.chars().count();
+                let text = tr.render_since(
+                    budget.transcript(used, llm.max_transcript_chars),
+                    Duration::ZERO,
+                );
+                let prompt = build_prompt(&system, &task, &text, "", None);
+                let (tx, mut rx) = mpsc::channel(64);
+                let t = Instant::now();
+                let ask = router.ask(&prompt, tx);
+                let mut answer = String::new();
+                let mut first = None;
+                let collect = async {
+                    while let Some(e) = rx.recv().await {
+                        if let crate::llm::LlmEvent::Delta(d) = e {
+                            first.get_or_insert(t.elapsed());
+                            answer.push_str(&d);
+                        }
+                    }
+                };
+                let (r, ()) = tokio::join!(ask, collect);
+                r.unwrap();
+                println!(
+                    "=== {model} | {} | first {:.1} s, all {:.1} s\n  want: {}\n{}\n",
+                    case.name,
+                    first.unwrap_or_default().as_secs_f32(),
+                    t.elapsed().as_secs_f32(),
+                    case.right,
+                    answer.trim()
+                );
+            }
+        }
+    }
+
+    /// An OpenAI-style endpoint that sends "Hel" after `delay_ms` and "lo" 300 ms later, and
+    /// the prompts it got.
     async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
         use axum::routing::post;
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -2159,10 +2403,21 @@ mod tests {
         fixed: &'static str,
         fix_ms: u64,
     ) -> (Vec<String>, ViewStateAnswer) {
+        speculate_on("отвалился Рейдис", false, wait_for, llm_ms, fixed, fix_ms).await
+    }
+
+    async fn speculate_on(
+        drafted: &'static str,
+        find_question: bool,
+        wait_for: WaitFor,
+        llm_ms: u64,
+        fixed: &'static str,
+        fix_ms: u64,
+    ) -> (Vec<String>, ViewStateAnswer) {
         let (router, got) = llm_server(llm_ms).await;
         let hub = Hub::new(8);
         let transcript = Arc::new(Mutex::new(Transcript::default()));
-        transcript.lock().unwrap().draft(1, Duration::from_secs(1), None, "отвалился Рейдис");
+        transcript.lock().unwrap().draft(1, Duration::from_secs(1), None, drafted);
         let left = Left {
             finals: Arc::default(),
             drafts: Arc::default(),
@@ -2179,7 +2434,7 @@ mod tests {
         let llm = crate::config::LlmConfig { wait_for, ..Default::default() };
         let job = AskJob {
             kind: AskKind::Hint,
-            find_question: false,
+            find_question,
             llm: &llm,
             started: Instant::now(),
             upto: 1,
@@ -2264,15 +2519,18 @@ mod tests {
             warming: None,
             warmed: None,
             local_window: Arc::new(crate::local::DEFAULT_WINDOW.into()),
+            window_of: None,
         }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_local_model_leaves_the_gpu_before_whisper_reloads_and_comes_back_after() {
-        use axum::routing::post;
+        use axum::routing::{get, post};
         let calls = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = calls.clone();
-        let app = axum::Router::new().route(
+        let ps = r#"{"models":[{"name":"gemma3:4b","context_length":8192},
+                                {"name":"qwen2.5:3b","context_length":2048}]}"#;
+        let app = axum::Router::new().route("/api/ps", get(move || async move { ps })).route(
             "/api/generate",
             post(move |body: String| {
                 let seen = seen.clone();
@@ -2304,10 +2562,25 @@ mod tests {
                 }
             }
         };
+        let window = core.local_window.clone();
+        let window_is = |n: usize| {
+            let window = window.clone();
+            async move {
+                for _ in 0..300 {
+                    if window.load(Ordering::Relaxed) == n {
+                        return true;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                false
+            }
+        };
         core.warm_local();
         wait(1).await;
         assert_eq!(*calls.lock().unwrap(), ["warm gemma3:4b"]);
+        assert!(window_is(8192).await, "the window the model was loaded with");
         core.apply_settings(&Settings { words: Some("Kafka".into()), ..Settings::default() });
+        assert_eq!(window.load(Ordering::Relaxed), 8192, "the same model keeps its window");
         assert_eq!(calls.lock().unwrap()[1], "unload gemma3:4b", "out before the new recogniser");
         wait(3).await;
         assert_eq!(calls.lock().unwrap()[2], "warm gemma3:4b", "and back once it loaded");
@@ -2318,6 +2591,7 @@ mod tests {
         core.apply_settings(&qwen);
         wait(5).await;
         assert_eq!(calls.lock().unwrap()[3..], ["unload gemma3:4b", "warm qwen2.5:3b"]);
+        assert!(window_is(2048).await, "another model, its own window");
     }
 
     #[tokio::test]

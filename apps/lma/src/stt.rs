@@ -135,8 +135,18 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
             let mut detector = if cfg.language == "auto" { detector_path() } else { None };
             if cfg.gpu {
                 let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
-                let free = whisper::gpu_free();
-                match room(free, size(&path), detector.as_deref().map(size)) {
+                let det = detector.as_deref().map(size);
+                let mut free = whisper::gpu_free();
+                // Memory another program just let go of shows as free a moment later: Ollama
+                // reports a model unloaded ~0.2 s before its video memory is back.
+                for _ in 0..4 {
+                    if room(free, size(&path), det) == Room::All {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    free = whisper::gpu_free();
+                }
+                match room(free, size(&path), det) {
                     Room::All => {}
                     Room::NoDetector => {
                         tracing::warn!("no room on the GPU for the language detector");

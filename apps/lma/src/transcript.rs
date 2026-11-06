@@ -190,6 +190,13 @@ impl Transcript {
     }
 
     /// The newest of the last `n` segments that reads as a question someone else asked.
+    /// The words of the last `n` segments, newest last, for telling their language.
+    pub fn last_words(&self, n: usize) -> String {
+        let start = self.segments.len().saturating_sub(n);
+        let texts: Vec<&str> = self.segments[start..].iter().map(|s| s.text.as_str()).collect();
+        texts.join(" ")
+    }
+
     pub fn last_question(&self, n: usize) -> Option<&str> {
         let start = self.segments.len().saturating_sub(n);
         self.segments[start..]
@@ -761,6 +768,18 @@ mod tests {
         ] {
             assert!(!looks_like_question(not), "{not}");
         }
+    }
+
+    #[test]
+    fn the_last_words_are_the_newest_segments_text_alone() {
+        let mut tr = Transcript::default();
+        assert_eq!(tr.last_words(3), "");
+        tr.push(t(1), None, "старое");
+        tr.push(t(2), None, &"длинная реплика ".repeat(60));
+        tr.push(t(3), None, "Ок");
+        let w = tr.last_words(2);
+        assert!(w.starts_with("длинная") && w.ends_with(" Ок"), "{w}");
+        assert!(!w.contains("старое") && !w.contains("Them") && !w.contains("omitted"));
     }
 
     #[test]

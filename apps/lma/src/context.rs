@@ -89,9 +89,11 @@ fn extract(src: &Path) -> anyhow::Result<String> {
     let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "pdf" => {
+            // Absolute, so nothing typed in can look like an option.
+            let src = std::path::absolute(src)?;
             let out = Command::new("pdftotext")
                 .args(["-enc", "UTF-8", "-nopgbrk"])
-                .arg(src)
+                .arg(&src)
                 .arg("-")
                 .output()
                 .map_err(|e| anyhow::anyhow!("pdftotext ({e}); it comes with poppler"))?;

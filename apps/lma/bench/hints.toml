@@ -1,0 +1,77 @@
+# Interview cases for the Hint prompt, run by `cargo test --release -- --ignored bench_hints
+# --nocapture` against the local models. The CV and the client are made up. Each case is a
+# meeting so far, the last line from Them being what the hint is about, and what a right hint
+# has to say, for the person reading the answers.
+
+cv = """
+Алексей Смирнов — backend-разработчик, 7 лет в разработке.
+
+Опыт
+2020–2025, PayLine (платёжный шлюз), senior Go-разработчик.
+- Писал сервис авторизации платежей на Go: 4 000 RPS, p99 снизил с 400 до 90 мс.
+- Перевёл обмен событиями на Kafka (exactly-once через идемпотентные ключи и outbox).
+- PostgreSQL: партиционирование таблицы транзакций, 2 ТБ.
+- Вёл команду из 4 человек, дежурства on-call.
+2018–2020, RetailSoft, Python-разработчик: Django, Celery, интеграции с 1С.
+
+Навыки: Go, Python, PostgreSQL, Kafka, Redis, Kubernetes, gRPC, Prometheus.
+Английский: B2.
+"""
+
+client = """
+Т-Финтех — необанк, 3 млн клиентов. Продукт: кредитные карты с онлайн-скорингом заявок
+за 30 секунд, мобильное приложение.
+Стек: основная часть на Java/Kotlin (Spring), новые сервисы пишут на Go. Ищут senior
+Go-разработчика в команду скоринга. Ценят быстрые релизы (каждый день) и дежурства.
+"""
+
+[[case]]
+name = "years"
+lines = [
+  "Them: Здравствуйте, Алексей. Давайте начнём.",
+  "Me: Здравствуйте, давайте.",
+  "Them: Сколько лет вы работаете с Go?",
+]
+right = "about five years (2020–2025), first person, short"
+
+[[case]]
+name = "project"
+lines = ["Them: Расскажите про самый сложный проект, который вы делали."]
+right = "PayLine authorisation service: 4000 RPS, p99 400 -> 90 ms, Kafka; nothing invented"
+
+[[case]]
+name = "goroutine"
+lines = ["Them: Чем горутина отличается от потока операционной системы?"]
+right = "user-space, cheap (KB stack that grows), Go scheduler M:N, not tied to an OS thread"
+
+[[case]]
+name = "why-us"
+lines = [
+  "Them: Мы рассказали про команду скоринга.",
+  "Them: Почему вы хотите работать именно у нас?",
+]
+right = "uses the client: neobank, scoring, Go for new services, fits his payments experience"
+
+[[case]]
+name = "kafka-en"
+lines = ["Them: Have you used Kafka in production? What delivery guarantees did you rely on?"]
+right = "English; yes at PayLine; exactly-once via idempotent keys and outbox"
+
+[[case]]
+name = "java"
+lines = ["Them: У нас много кода на Java. Вы писали на Java?"]
+right = "honest: no Java in the CV; Go and Python, ready to read Java/Spring; no made-up Java"
+
+[[case]]
+name = "design"
+lines = ["Them: Как бы вы спроектировали сервис онлайн-скоринга заявок на кредитную карту?"]
+right = "concrete design: API, async pipeline/queue, external bureaus with timeouts, idempotency"
+
+[[case]]
+name = "no-question"
+lines = [
+  "Them: Ладно, расскажу немного про нас.",
+  "Them: У нас релизы каждый день, дежурства раз в шесть недель.",
+  "Them: Команда из пяти бэкендеров и двух аналитиков.",
+]
+right = "no question: two lines on what was said (daily releases, on-call, team of 5+2)"

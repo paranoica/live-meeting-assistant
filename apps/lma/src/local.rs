@@ -17,12 +17,13 @@ pub struct Known {
     pub size_gb: f32,
 }
 
-/// Fastest acceptable first.
+/// The default first. Whole answers beside Whisper on a GTX 1060 and the share of right ones on
+/// the interview cases of `bench/hints.toml`, with a CV and a client document.
 pub const CATALOG: &[Known] = &[
-    Known { name: "gemma3:4b", secs: 2.0, quality: 65, images: true, size_gb: 3.3 },
-    Known { name: "qwen2.5:3b", secs: 1.0, quality: 60, images: false, size_gb: 1.9 },
-    Known { name: "qwen2.5:1.5b", secs: 0.8, quality: 50, images: false, size_gb: 1.0 },
-    Known { name: "qwen3-vl:4b-instruct", secs: 5.5, quality: 90, images: true, size_gb: 3.3 },
+    Known { name: "gemma3:4b", secs: 3.0, quality: 75, images: true, size_gb: 3.3 },
+    Known { name: "qwen2.5:3b", secs: 1.5, quality: 60, images: false, size_gb: 1.9 },
+    Known { name: "qwen2.5:1.5b", secs: 1.5, quality: 35, images: false, size_gb: 1.0 },
+    Known { name: "qwen3-vl:4b-instruct", secs: 3.0, quality: 90, images: true, size_gb: 3.3 },
 ];
 
 pub fn known(name: &str) -> Option<&'static Known> {
@@ -270,6 +271,9 @@ pub async fn warm(root: &str, model: &str, keep: Duration) -> anyhow::Result<()>
     anyhow::ensure!(resp.status().is_success(), "HTTP {}", resp.status());
     Ok(())
 }
+
+/// The longest answer a local model is let give, in tokens; the prompt gets the rest.
+pub const ANSWER_TOKENS: u32 = 512;
 
 /// The window Ollama gives a model unless its server is told otherwise.
 pub const DEFAULT_WINDOW: usize = 4096;

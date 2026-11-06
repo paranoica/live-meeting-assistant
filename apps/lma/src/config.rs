@@ -200,7 +200,9 @@ impl LlmConfig {
         let mut lines = vec![self.system_prompt.trim_end().to_owned()];
         lines.push(
             match self.answer_language {
-                AnswerLanguage::Auto => "Answer in the language the meeting is held in.",
+                AnswerLanguage::Auto => {
+                    "Answer in the language of the question, or of the meeting when there is none."
+                }
                 AnswerLanguage::Ru => {
                     "Answer in Russian; keep technical terms the way Russian speakers write them."
                 }
@@ -210,7 +212,7 @@ impl LlmConfig {
         );
         match self.answer_format {
             AnswerFormat::Brief => lines.push(
-                "Be brief and concrete: short points, at most 8 lines, no preamble.".to_owned(),
+                "Be brief and concrete: short points, at most 5 lines, no preamble.".to_owned(),
             ),
             AnswerFormat::Natural => lines.push(
                 "Answer in a few natural sentences the participant can say out loud; no lists \
@@ -250,13 +252,15 @@ impl LlmConfig {
 /// How much of each document goes to a cloud model; a local one gets less.
 pub const DOC_CHARS: usize = 20_000;
 
-// Measured on local 1.5B-4B models: offering "otherwise summarise and list action items" made
-// them summarise even right after a question, and naming the participant's background made
-// them refuse questions outside it.
-pub const DEFAULT_TASK: &str = "If someone in the call (Them) just asked the participant (Me) a \
-question, give the answer Me can say right now: correct and concrete, in the language of the \
-question, even when the topic is outside what Me said about themselves. No summary, no action \
-items. If nobody asked anything, sum up in two lines what was discussed last.";
+// Measured on local 1.5B-4B models (bench/hints.toml): offering "otherwise summarise and list
+// action items" made them summarise right after a question, naming the participant's background
+// made them refuse questions outside it, and without "only from the CV" they made up experience.
+pub const DEFAULT_TASK: &str = "Write what the participant (Me) can say right now in reply to \
+the other side of the call (Them): in Me's own words, first person, in the language of the \
+question, correct and concrete, even when the topic is outside Me's background. Facts about Me \
+only from the CV and what Me said; when they show no such experience, say so honestly and name \
+the closest one. Count years from the dates. Only the reply itself: no \"Me:\" label, no \
+summary, no action items. If Them asked nothing, sum up in two lines what Them said last.";
 
 pub const DEFAULT_SOLVE_TASK: &str = "Solve the task shown on the screenshot: a coding problem, \
 a test question, an error message or whatever the participant is looking at. Give the answer \
@@ -598,8 +602,10 @@ mod tests {
     #[test]
     fn a_hint_asks_for_the_answer_not_a_summary_of_the_meeting() {
         let task = LlmConfig::default().task;
-        assert!(task.contains("No summary, no action items"), "{task}");
+        assert!(task.contains("no summary, no action items"), "{task}");
         assert!(!task.contains("list open action items"), "{task}");
+        assert!(task.contains("only from the CV") && task.contains("say so honestly"), "{task}");
+        assert!(task.contains("first person") && task.contains("no \"Me:\" label"), "{task}");
     }
 
     #[test]
@@ -627,23 +633,23 @@ mod tests {
         let mut llm = LlmConfig::default();
         let s = llm.system();
         assert!(s.starts_with(DEFAULT_SYSTEM_PROMPT));
-        assert!(s.contains("language the meeting is held in"), "{s}");
-        assert!(s.contains("at most 8"), "{s}");
+        assert!(s.contains("language of the question"), "{s}");
+        assert!(s.contains("at most 5"), "{s}");
         assert!(!s.contains("About the participant") && !s.contains("write it in"));
         llm.answer_language = AnswerLanguage::Ru;
         llm.answer_format = AnswerFormat::Natural;
         llm.code_language = "Go".into();
         llm.about = "backend, 5 years".into();
         let s = llm.system();
-        assert!(s.contains("in Russian") && !s.contains("meeting is held in"), "{s}");
-        assert!(s.contains("say out loud") && !s.contains("at most 8"), "{s}");
+        assert!(s.contains("in Russian") && !s.contains("language of the question"), "{s}");
+        assert!(s.contains("say out loud") && !s.contains("at most 5"), "{s}");
         assert!(s.contains("write it in Go"), "{s}");
         assert!(s.contains("backend, 5 years"), "{s}");
         llm.answer_format = AnswerFormat::Prompt;
         llm.code_language = "  ".into();
         let s = llm.system();
         assert!(
-            !s.contains("at most 8") && !s.contains("say out loud") && !s.contains("write it in")
+            !s.contains("at most 5") && !s.contains("say out loud") && !s.contains("write it in")
         );
     }
 

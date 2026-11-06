@@ -61,6 +61,8 @@ pub struct SettingsWindow {
     doc_note: Option<crate::context::Outcome>,
     /// A path typed in when the file chooser is not there.
     doc_path: String,
+    /// Each document's file name and length, read again after an import or removal.
+    doc_status: Option<Vec<Option<(String, usize)>>>,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -104,6 +106,7 @@ impl SettingsWindow {
             importer: crate::context::Importer::default(),
             doc_note: None,
             doc_path: String::new(),
+            doc_status: None,
         }
     }
 
@@ -171,6 +174,7 @@ impl SettingsWindow {
                 let _ = self.tx.try_send(self.settings.clone());
             }
             self.doc_note = Some(outcome);
+            self.doc_status = None;
         }
         egui::Panel::left("sections").resizable(false).exact_size(200.0).show_inside(ui, |ui| {
             ui.add_space(10.0);
@@ -479,7 +483,10 @@ impl SettingsWindow {
                     ),
                 };
                 ui.label(name);
-                let status = crate::context::status(&dir, doc);
+                let status = self.doc_status.get_or_insert_with(|| {
+                    Doc::ALL.iter().map(|&d| crate::context::status(&dir, d)).collect()
+                })[Doc::ALL.iter().position(|&d| d == doc).unwrap_or(0)]
+                .clone();
                 match &status {
                     Some((file, chars)) => {
                         let file =
@@ -492,7 +499,9 @@ impl SettingsWindow {
                     }
                 }
                 ui.horizontal(|ui| {
-                    let pick = if status.is_some() {
+                    let pick = if !self.doc_path.trim().is_empty() {
+                        t("Загрузить по пути", "Load from the path")
+                    } else if status.is_some() {
                         t("Заменить…", "Replace…")
                     } else {
                         t("Выбрать файл…", "Choose a file…")
@@ -504,13 +513,17 @@ impl SettingsWindow {
                             (Some(rest), Some(home)) => Some(PathBuf::from(home).join(rest)),
                             _ => Some(PathBuf::from(typed)),
                         };
+                        // Used once: the next button should not take it for its own document.
+                        self.doc_path.clear();
                         self.importer.import(doc, path, title.to_owned(), redraw.clone());
                     }
-                    if status.is_some() && ui.small_button(t("убрать", "remove")).clicked() {
+                    let remove = egui::Button::new(t("убрать", "remove")).small();
+                    if status.is_some() && ui.add_enabled(!busy, remove).clicked() {
                         let outcome = crate::context::remove(&dir, doc)
                             .map(|()| None)
                             .map_err(|e| format!("{e:#}"));
                         self.doc_note = Some((doc, outcome));
+                        self.doc_status = None;
                         let _ = self.tx.try_send(self.settings.clone());
                     }
                 });
@@ -1126,11 +1139,11 @@ mod tests {
     fn a_local_model_says_how_fast_and_how_good_it_is() {
         assert_eq!(
             super::local_label("gemma3:4b", true, true),
-            "gemma3:4b — ~2 с, ~65%, видит экран"
+            "gemma3:4b — ~3 с, ~75%, видит экран"
         );
         assert_eq!(
             super::local_label("qwen2.5:3b", false, false),
-            "qwen2.5:3b — ~1 s, ~60% (not downloaded)"
+            "qwen2.5:3b — ~1.5 s, ~60% (not downloaded)"
         );
         assert_eq!(super::local_label("mistral:7b", true, true), "mistral:7b — своя");
     }

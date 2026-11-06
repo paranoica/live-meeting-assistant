@@ -31,7 +31,10 @@ impl Dialect for OpenAi {
         }
         messages.push(json!({"role": "user", "content": user}));
         let mut body = json!({"model": cfg.model, "stream": true, "messages": messages});
-        if let Some(max) = cfg.max_tokens {
+        // A local model's window holds the prompt and the answer both; past it Ollama drops
+        // the start of the prompt, and a rambling small model would run on for minutes.
+        let local = crate::local::is_ollama(cfg).then_some(crate::local::ANSWER_TOKENS);
+        if let Some(max) = cfg.max_tokens.or(local) {
             body["max_tokens"] = json!(max);
         }
         merge_extra(&mut body, cfg.extra_body.as_ref());
@@ -97,6 +100,20 @@ mod tests {
         assert_eq!(r.body["messages"][0]["role"], "system");
         assert_eq!(r.body["messages"][1]["content"], "q");
         assert_eq!(r.body["max_tokens"], 1000);
+    }
+
+    #[test]
+    fn a_local_model_answers_within_the_room_left_for_it() {
+        let p = Prompt { system: String::new(), text: "q".into(), image_png: None };
+        let ollama = ProviderConfig {
+            base_url: Some("http://127.0.0.1:11434/v1".into()),
+            max_tokens: None,
+            ..cfg()
+        };
+        let r = OpenAi.build(&ollama, None, &p);
+        assert_eq!(r.body["max_tokens"], crate::local::ANSWER_TOKENS);
+        let r = OpenAi.build(&ProviderConfig { max_tokens: Some(64), ..ollama }, None, &p);
+        assert_eq!(r.body["max_tokens"], 64, "the config's own limit wins");
     }
 
     #[test]

@@ -117,19 +117,25 @@ window never shows a saved key again, only that one is saved, with a button to r
 When no provider has a key, answers come from a local model through
 [Ollama](https://ollama.com) (`ollama serve` on 127.0.0.1:11434). The settings window's Models
 section lists the measured models, downloads one and takes any other name from the Ollama
-library. Measured beside Whisper on a GTX 1060 6 GB, warm, on eight interview questions in
-Russian and English:
+library. Measured beside Whisper on a GTX 1060 6 GB, warm, on the eight interview cases of
+`apps/lma/bench/hints.toml` (a CV and a client document, questions in Russian and English):
 
 | Model | Whole answer | Right | Sees the screen |
 |---|---|---|---|
-| `gemma3:4b` (default) | ~2 s | ~65% | yes |
-| `qwen2.5:3b` | ~1 s | ~60% | no |
-| `qwen2.5:1.5b` | ~0.8 s | ~50% | no |
-| `qwen3-vl:4b-instruct` | ~5.5 s | ~90% | yes |
+| `gemma3:4b` (default) | 1.5–4 s | ~75% | yes |
+| `qwen2.5:3b` | 0.5–2.5 s | ~60% | no |
+| `qwen2.5:1.5b` | 0.5–2 s | ~35% | no |
+| `qwen3-vl:4b-instruct` | 1–4 s | ~90% | yes |
 
-The share right moves by about ten points from run to run. It depends on the Hint task too:
-with the earlier one ("answer, or else summarise and list action items") these models mostly
-summarised instead of answering.
+The share right moves by about one case in eight from run to run; the typical misses are a
+wrong count of years, a garbled number, a thin technical answer. `qwen3-vl:4b-instruct` takes
+~4 GB of video memory against ~3 GB for `gemma3:4b`, so on a 6 GB card it runs partly on the
+CPU beside Whisper; on a smaller card `gemma3:4b` is the safer pick. `cargo test --release --
+--ignored bench_hints --nocapture` runs the cases again.
+
+The Hint names the question it is about and its language, found in the last lines, and the
+model answers in the participant's own voice, with facts about them only from the CV. When no
+question was found the default task gives way to two lines of notes on what was said.
 
 LMA loads the local model once Whisper is on the GPU and keeps it loaded while it is the
 provider that would answer, so the first Hint does not wait ~10 s for it. Loaded the other way
