@@ -1,6 +1,8 @@
 //! Audio capture: the microphone and the system output as separate 16 kHz mono streams.
 
 pub mod utter;
+#[cfg(feature = "sherpa")]
+pub mod vad;
 pub mod virtual_sink;
 
 use std::thread::JoinHandle;
@@ -186,4 +188,48 @@ fn format_pod() -> anyhow::Result<Vec<u8>> {
     )
     .map_err(|e| anyhow::anyhow!("serialize format pod: {e:?}"))?;
     Ok(cursor.into_inner())
+}
+
+/// Cuts one stream into utterances: Silero VAD when it is built in and its model is there,
+/// loudness otherwise.
+pub enum Cutter {
+    Loud(utter::Utterer),
+    #[cfg(feature = "sherpa")]
+    Silero(Box<vad::Silero>),
+}
+
+impl Cutter {
+    /// `silero` is the model path when `stt.vad` asks for it.
+    pub fn new(silence_dbfs: f32, silero: Option<&std::path::Path>) -> Self {
+        #[cfg(feature = "sherpa")]
+        if let Some(model) = silero {
+            match vad::Silero::new(model) {
+                Ok(v) => return Self::Silero(Box::new(v)),
+                Err(e) => tracing::warn!("{e:#}; cutting speech by loudness"),
+            }
+        }
+        #[cfg(not(feature = "sherpa"))]
+        let _ = silero;
+        Self::Loud(utter::Utterer::new(silence_dbfs))
+    }
+
+    pub fn push(&mut self, samples: &[f32]) -> Vec<utter::Utterance> {
+        match self {
+            Self::Loud(u) => u.push(samples),
+            #[cfg(feature = "sherpa")]
+            Self::Silero(v) => v.push(samples),
+        }
+    }
+
+    pub fn flush(&mut self) -> Vec<utter::Utterance> {
+        match self {
+            Self::Loud(u) => u.flush().into_iter().collect(),
+            #[cfg(feature = "sherpa")]
+            Self::Silero(v) => v.flush(),
+        }
+    }
+
+    pub fn is_silero(&self) -> bool {
+        !matches!(self, Self::Loud(_))
+    }
 }

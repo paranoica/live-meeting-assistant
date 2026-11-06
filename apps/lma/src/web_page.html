@@ -85,7 +85,7 @@
   // Same rule as the server: the final text replaces the draft of the same utterance, never
   // the other way round, and lines stay in utterance order.
   function withSubtitle(subs, u) {
-    const line = { id: u.id, who: u.who, text: u.text, draft: u.draft };
+    const line = { id: u.id, who: u.who, text: u.text, draft: u.draft, voice: u.voice };
     const old = subs.findIndex((x) => x.id === u.id);
     if (old >= 0) {
       if (!subs[old].draft && u.draft) return subs;
@@ -173,7 +173,8 @@
     $("recl").textContent = s.recording ? t.recording : t.paused;
     $("subs").replaceChildren(...s.subtitles.slice(-keep).map((x) => {
       const d = document.createElement("div");
-      d.textContent = (x.who ? `${x.who === "me" ? t.me : t.they}: ` : "") + x.text;
+      const they = x.voice && s.voices > 1 ? `${t.they} ${x.voice}` : t.they;
+      d.textContent = (x.who ? `${x.who === "me" ? t.me : they}: ` : "") + x.text;
       if (x.draft) d.className = "draft";
       return d;
     }));
@@ -238,7 +239,9 @@
     const u = JSON.parse(m.data);
     switch (u.type) {
       case "snapshot": s = u.state; recBase = s.recorded_ms; recAt = Date.now(); turnsStale = true; break;
-      case "subtitle": if (s) s.subtitles = withSubtitle(s.subtitles, u); break;
+      case "subtitle":
+        if (s) { s.subtitles = withSubtitle(s.subtitles, u); s.voices = Math.max(s.voices || 0, u.voice || 0); }
+        break;
       case "answer_start": if (s) { s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; } break;
       case "answer_delta": if (s) s.answer += u.text; break;
       case "answer_end": if (s) s.answering = false; break;

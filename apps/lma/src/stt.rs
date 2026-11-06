@@ -34,6 +34,12 @@ pub fn model_path(cfg: &SttConfig) -> PathBuf {
     crate::config::Config::data_dir().join("models").join(name)
 }
 
+/// Silero's model when `stt.vad` asks for it and it is in the models directory.
+pub fn vad_path(cfg: &SttConfig) -> Option<PathBuf> {
+    let p = crate::config::Config::data_dir().join("models").join("silero_vad.onnx");
+    (cfg.vad == "silero" && p.exists()).then_some(p)
+}
+
 /// What each recogniser runs: the final pass always, and in hybrid Parakeet's quick draft
 /// before it, from `draft_model`.
 pub fn passes(cfg: &SttConfig) -> (SttConfig, Option<SttConfig>) {

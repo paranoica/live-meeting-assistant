@@ -84,6 +84,9 @@ pub struct Options {
     pub vocabulary: String,
     /// `whisper`, or `sherpa` for a transducer directory in `model`.
     pub engine: String,
+    /// How the recordings are cut: `offline` (Whisper's VAD on the whole file), or the live
+    /// cutters, `silero` and `loudness`.
+    pub cut: String,
     pub threads: i32,
 }
 
@@ -155,16 +158,37 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
         };
         let audio = read_wav(&std::fs::read(&wav)?).with_context(|| wav.display().to_string())?;
         let rate = crate::audio::SAMPLE_RATE as f32;
-        let segments =
-            vad.segments_from_samples(utterances(), &audio).context("voice activity detection")?;
+        let segments: Vec<(usize, usize)> = match o.cut.as_str() {
+            "offline" => vad
+                .segments_from_samples(utterances(), &audio)
+                .context("voice activity detection")?
+                // Timestamps are in hundredths of a second.
+                .map(|seg| {
+                    let a = ((seg.start / 100.0 * rate) as usize).min(audio.len());
+                    (a, ((seg.end / 100.0 * rate) as usize).clamp(a, audio.len()))
+                })
+                .collect(),
+            // As live capture hands them over: 20 ms blocks, then a flush at the end.
+            live => {
+                let model = models_dir().join("silero_vad.onnx");
+                let mut cut =
+                    crate::audio::Cutter::new(-45.0, (live == "silero").then_some(&*model));
+                anyhow::ensure!(cut.is_silero() == (live == "silero"), "Silero did not load");
+                let mut out: Vec<_> = audio.chunks(320).flat_map(|c| cut.push(c)).collect();
+                out.extend(cut.flush());
+                out.into_iter()
+                    .map(|u| {
+                        let a = usize::try_from(u.start).unwrap_or(0).min(audio.len());
+                        (a, (a + u.audio.len()).min(audio.len()))
+                    })
+                    .collect()
+            }
+        };
         let mut heard = Vec::new();
         let mut langs = Vec::new();
         let mut took = Vec::new();
         let mut rows = String::new();
-        for seg in segments {
-            // Timestamps are in hundredths of a second.
-            let a = ((seg.start / 100.0 * rate) as usize).min(audio.len());
-            let b = ((seg.end / 100.0 * rate) as usize).clamp(a, audio.len());
+        for (a, b) in segments {
             if std::env::var_os("LMA_BENCH_TRACE").is_some() {
                 eprintln!(
                     "segment {:.2}-{:.2} s ({} samples)",
@@ -208,6 +232,11 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(feature = "whisper")]
+fn models_dir() -> std::path::PathBuf {
+    crate::config::Config::data_dir().join("models")
 }
 
 /// Utterances the way a live call is cut: a pause of half a second ends one, and none runs

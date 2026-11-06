@@ -27,6 +27,9 @@ engine = "hybrid"
 # draft_model = "/path/to/parakeet"  # Parakeet's directory in hybrid
 # default for both: the usual name in ~/.local/share/lma/models
 show_drafts = true    # hybrid: show the draft until Whisper's text replaces it
+vad = "silero"        # how speech is cut into phrases: silero (a voice detector, silero_vad.onnx)
+                      # | loudness (no model; also takes music or noise for speech)
+voices = true         # number the call's voices ("Собеседник 2") with nemo_en_titanet_small.onnx
 gpu = true            # whisper only
 threads = 2           # parakeet and gigaam
 silence_dbfs = -45.0  # quieter than this is not speech

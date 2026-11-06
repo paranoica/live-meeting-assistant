@@ -21,6 +21,10 @@ pub struct Segment {
     pub text: String,
     /// Quick text that the accurate recogniser has not confirmed or corrected yet.
     pub draft: bool,
+    /// When the utterance ended; `at` until it is known.
+    pub end: Duration,
+    /// Which of the call's voices, from 1, when they are told apart.
+    pub voice: Option<u8>,
 }
 
 #[derive(Debug, Default)]
@@ -28,6 +32,8 @@ pub struct Transcript {
     segments: Vec<Segment>,
     /// Utterances whose final pass kept the draft before the draft itself came in.
     kept: HashSet<u64>,
+    /// "Me" utterances that were the call's sound coming back through the microphone.
+    echoes: HashSet<u64>,
 }
 
 /// Enough for drafts held up behind a busy recogniser; older entries are not worth keeping.
@@ -44,13 +50,13 @@ impl Transcript {
         text: &str,
     ) -> Option<Segment> {
         let text = text.trim();
-        if text.is_empty() || self.find(id).is_some() {
+        if text.is_empty() || self.find(id).is_some() || self.echoes.contains(&id) {
             return None;
         }
         let draft = !self.kept.remove(&id);
         // Drafts come in utterance order, so a kept mark below this one has lost its draft.
         self.kept.retain(|k| *k > id);
-        let seg = Segment { id, at, who, text: text.to_owned(), draft };
+        let seg = Segment { id, at, who, text: text.to_owned(), draft, end: at, voice: None };
         self.insert(seg.clone());
         Some(seg)
     }
@@ -65,6 +71,9 @@ impl Transcript {
         text: Option<&str>,
     ) -> Option<Segment> {
         let text = text.map(str::trim).filter(|t| !t.is_empty());
+        if self.echoes.contains(&id) {
+            return None;
+        }
         let i = self.find(id);
         match (i, text) {
             (Some(i), Some(t)) => {
@@ -77,7 +86,8 @@ impl Transcript {
                 Some(self.segments[i].clone())
             }
             (None, Some(t)) => {
-                let seg = Segment { id, at, who, text: t.to_owned(), draft: false };
+                let seg =
+                    Segment { id, at, who, text: t.to_owned(), draft: false, end: at, voice: None };
                 self.insert(seg.clone());
                 Some(seg)
             }
@@ -89,6 +99,58 @@ impl Transcript {
                 None
             }
         }
+    }
+
+    /// Records which voice said utterance `id`.
+    pub fn voice(&mut self, id: u64, voice: u8) -> Option<Segment> {
+        let i = self.find(id)?;
+        self.segments[i].voice = Some(voice);
+        Some(self.segments[i].clone())
+    }
+
+    /// Records when utterance `id` ended.
+    pub fn ended(&mut self, id: u64, end: Duration) {
+        if let Some(i) = self.find(id) {
+            self.segments[i].end = end;
+        }
+    }
+
+    /// Without headphones the microphone hears the call too, and the participant seems to
+    /// say what the other side just said. Finds such a "Me" utterance next to utterance `id`:
+    /// one that overlaps a "Them" utterance in time and mostly repeats its words. It is taken
+    /// out of the transcript and kept out; its id is returned so its subtitle goes too.
+    pub fn take_echo(&mut self, id: u64) -> Option<u64> {
+        // The microphone hears the speakers a little later than the call plays them.
+        const SLACK: Duration = Duration::from_millis(700);
+        let seg = &self.segments[self.find(id)?];
+        // The placeholder recogniser's "[speech 1.5s, ...]" marks are alike for anyone.
+        if seg.text.starts_with("[speech ") {
+            return None;
+        }
+        let overlaps = |a: &Segment, b: &Segment| a.at < b.end + SLACK && b.at < a.end + SLACK;
+        let echo = match seg.who {
+            Some(Speaker::Me) => self
+                .segments
+                .iter()
+                .any(|t| {
+                    t.who == Some(Speaker::Them) && overlaps(seg, t) && repeats(&seg.text, &t.text)
+                })
+                .then_some(seg.id),
+            Some(Speaker::Them) => self
+                .segments
+                .iter()
+                .find(|m| {
+                    m.who == Some(Speaker::Me) && overlaps(m, seg) && repeats(&m.text, &seg.text)
+                })
+                .map(|m| m.id),
+            None => None,
+        }?;
+        self.segments.retain(|s| s.id != echo);
+        if self.echoes.len() >= KEPT_MAX {
+            self.echoes.clear();
+        }
+        self.echoes.insert(echo);
+        Some(echo)
     }
 
     /// Utterances up to `upto` that still have only their draft, with that text.
@@ -140,16 +202,19 @@ impl Transcript {
 
     /// Like `render`, only for segments at or after `from` on the meeting clock.
     pub fn render_since(&self, max_chars: usize, from: Duration) -> String {
+        // Numbers only once a second voice has spoken: "Them" alone is clear enough.
+        let several = self.segments.iter().any(|s| s.voice.is_some_and(|v| v > 1));
         let mut lines: Vec<String> = Vec::new();
         let mut used = 0;
         let mut omitted = false;
         // Lines arrive as they are recognised, so a long one can come after a newer short one.
         for seg in self.segments.iter().rev().filter(|s| s.at >= from) {
             let secs = seg.at.as_secs();
-            let who = match seg.who {
-                Some(Speaker::Me) => "Me: ",
-                Some(Speaker::Them) => "Them: ",
-                None => "",
+            let who = match (seg.who, seg.voice) {
+                (Some(Speaker::Me), _) => "Me: ".to_owned(),
+                (Some(Speaker::Them), Some(v)) if several => format!("Them {v}: "),
+                (Some(Speaker::Them), _) => "Them: ".to_owned(),
+                (None, _) => String::new(),
             };
             let (h, m, sec) = (secs / 3600, secs / 60 % 60, secs % 60);
             let line = format!("[{h:02}:{m:02}:{sec:02}] {who}{}", seg.text);
@@ -169,6 +234,32 @@ impl Transcript {
         out.push_str(&lines.join("\n"));
         out
     }
+}
+
+/// Whether `mine` is mostly the words of `theirs`, in any order: at least three in five of
+/// them, all of them for a phrase of one or two words.
+fn repeats(mine: &str, theirs: &str) -> bool {
+    let words = |t: &str| -> Vec<String> {
+        t.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(|w| w.to_lowercase().replace('ё', "е"))
+            .collect()
+    };
+    let (mine, mut theirs) = (words(mine), words(theirs));
+    if mine.is_empty() {
+        return false;
+    }
+    let found = mine
+        .iter()
+        .filter(|w| match theirs.iter().position(|t| t == *w) {
+            Some(i) => {
+                theirs.swap_remove(i);
+                true
+            }
+            None => false,
+        })
+        .count();
+    if mine.len() <= 2 { found == mine.len() } else { found * 5 >= mine.len() * 3 }
 }
 
 /// Whether the accurate text of an utterance says something the draft did not, enough to be
@@ -382,6 +473,44 @@ mod tests {
         assert_eq!(tr.segments.last().unwrap().id, 4);
     }
 
+    fn heard(tr: &mut Transcript, id: u64, who: Speaker, from: u64, to: u64, text: &str) {
+        tr.confirm(id, t(from), Some(who), Some(text));
+        tr.ended(id, t(to));
+    }
+
+    #[test]
+    fn the_call_heard_again_through_the_microphone_is_dropped() {
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Them, 10, 14, "Как бы вы спроектировали сокращатель ссылок?");
+        heard(&mut tr, 2, Speaker::Me, 10, 15, "как бы вы спроектировали сокращатель");
+        assert_eq!(tr.take_echo(2), Some(2));
+        assert_eq!(tr.len(), 1);
+        assert_eq!(tr.draft(2, t(10), Some(Speaker::Me), "как бы вы"), None, "kept out");
+        assert_eq!(tr.confirm(2, t(10), Some(Speaker::Me), Some("как бы вы")), None);
+        // The other way round: the microphone's copy came first.
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Me, 20, 22, "Есть ли у вас вопросы к нам");
+        heard(&mut tr, 2, Speaker::Them, 20, 22, "Есть ли у вас вопросы к нам?");
+        assert_eq!(tr.take_echo(2), Some(1));
+        assert_eq!(texts(&tr), [(2, "Есть ли у вас вопросы к нам?", false)]);
+    }
+
+    #[test]
+    fn my_own_words_stay_even_when_they_echo_the_question() {
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Them, 10, 13, "Чем процесс отличается от потока?");
+        heard(&mut tr, 2, Speaker::Me, 20, 24, "чем процесс отличается от потока");
+        assert_eq!(tr.take_echo(2), None, "said later, after the question: a real answer");
+        heard(&mut tr, 3, Speaker::Me, 12, 16, "у процесса своя память, а потоки делят её");
+        assert_eq!(tr.take_echo(3), None, "at the same time but other words");
+        heard(&mut tr, 4, Speaker::Them, 30, 31, "Да.");
+        heard(&mut tr, 5, Speaker::Me, 30, 31, "Нет.");
+        assert_eq!(tr.take_echo(5), None);
+        assert_eq!(tr.len(), 5);
+        heard(&mut tr, 6, Speaker::Me, 30, 31, "Да");
+        assert_eq!(tr.take_echo(6), Some(6), "a short phrase repeated whole");
+    }
+
     #[test]
     fn only_utterances_still_in_draft_are_listed() {
         let mut tr = Transcript::default();
@@ -454,6 +583,24 @@ mod tests {
         let out = tr.render_since(10_000, t(60));
         assert!(out.contains("short") && out.contains("newest"), "{out}");
         assert!(!out.contains("long one"), "{out}");
+    }
+
+    #[test]
+    fn several_voices_on_the_call_are_numbered_for_the_model() {
+        let mut tr = Transcript::default();
+        tr.confirm(1, t(1), Some(Speaker::Them), Some("first"));
+        tr.voice(1, 1);
+        tr.confirm(2, t(2), Some(Speaker::Me), Some("mine"));
+        assert_eq!(tr.render(1000), "[00:00:01] Them: first\n[00:00:02] Me: mine", "one voice");
+        tr.confirm(3, t(3), Some(Speaker::Them), Some("second"));
+        tr.voice(3, 2);
+        tr.confirm(4, t(4), Some(Speaker::Them), Some("unknown"));
+        assert_eq!(
+            tr.render(1000),
+            "[00:00:01] Them 1: first\n[00:00:02] Me: mine\n[00:00:03] Them 2: second\n\
+             [00:00:04] Them: unknown"
+        );
+        assert_eq!(tr.voice(9, 1), None);
     }
 
     #[test]

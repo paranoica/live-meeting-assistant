@@ -27,6 +27,9 @@ pub struct Subtitle {
     pub text: String,
     /// Quick text still waiting for the accurate recogniser.
     pub draft: bool,
+    /// Which of the call's voices, from 1, when they are told apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<u8>,
 }
 
 /// A finished ask, kept in the conversation feed until a new conversation starts.
@@ -72,6 +75,8 @@ pub struct ViewState {
     pub show_question: bool,
     pub first_token_ms: Option<u64>,
     pub recording: bool,
+    /// How many voices the call's side has had; past one, subtitles number them.
+    pub voices: u8,
     /// Recorded time as of when this state was published; views add their own clock while
     /// `recording` is true.
     pub recorded_ms: u64,
@@ -158,6 +163,7 @@ impl Hub {
     pub fn subtitle(&self, sub: Subtitle) {
         let keep = self.inner.keep_subtitles;
         let mut s = self.inner.state.lock().expect("hub state lock");
+        s.voices = s.voices.max(sub.voice.unwrap_or(0));
         let subs = &mut s.subtitles;
         if let Some(old) = subs.iter_mut().find(|x| x.id == sub.id) {
             if !old.draft && sub.draft {
@@ -176,6 +182,19 @@ impl Hub {
         }
         let _ = self.inner.updates.send(Update::Subtitle(sub));
         self.notify(&s.stamped());
+    }
+
+    /// Takes an utterance off the screen, such as the call's sound picked up by the mic.
+    pub fn drop_subtitle(&self, id: u64) {
+        let mut s = self.inner.state.lock().expect("hub state lock");
+        let before = s.subtitles.len();
+        s.subtitles.retain(|x| x.id != id);
+        if s.subtitles.len() == before {
+            return;
+        }
+        let state = s.stamped();
+        let _ = self.inner.updates.send(Update::Snapshot { state: Box::new(state.clone()) });
+        self.notify(&state);
     }
 
     pub fn answer_start(&self, provider: Option<&str>) {
@@ -349,7 +368,17 @@ mod tests {
     use super::*;
 
     fn sub(id: u64, text: &str, draft: bool) -> Subtitle {
-        Subtitle { id, who: None, text: text.into(), draft }
+        Subtitle { id, who: None, text: text.into(), draft, voice: None }
+    }
+
+    #[test]
+    fn the_count_of_voices_grows_with_the_highest_number_seen() {
+        let hub = Hub::new(3);
+        hub.subtitle(sub(1, "a", false));
+        assert_eq!(hub.snapshot().voices, 0);
+        hub.subtitle(Subtitle { voice: Some(2), ..sub(2, "b", false) });
+        hub.subtitle(Subtitle { voice: Some(1), ..sub(3, "c", false) });
+        assert_eq!(hub.snapshot().voices, 2);
     }
 
     fn lines(hub: &Hub) -> Vec<(u64, String, bool)> {
@@ -375,6 +404,19 @@ mod tests {
         assert_eq!(lines(&hub), [(1, "Redis".into(), false), (2, "дальше".into(), true)]);
         hub.subtitle(sub(1, "Рейдис", true));
         assert_eq!(lines(&hub)[0], (1, "Redis".into(), false), "a draft never undoes a fix");
+    }
+
+    #[test]
+    fn a_dropped_line_goes_from_every_view() {
+        let hub = Hub::new(3);
+        hub.subtitle(sub(1, "a", false));
+        hub.subtitle(sub(2, "b", false));
+        let (_, mut rx) = hub.subscribe();
+        hub.drop_subtitle(1);
+        assert_eq!(lines(&hub), [(2, "b".into(), false)]);
+        assert!(matches!(rx.try_recv().unwrap(), Update::Snapshot { .. }));
+        hub.drop_subtitle(9);
+        assert!(rx.try_recv().is_err(), "nothing to drop, nothing sent");
     }
 
     #[test]
@@ -669,6 +711,7 @@ mod tests {
             who: Some(Speaker::Them),
             text: "how do you deploy?".into(),
             draft: true,
+            voice: None,
         });
         let json = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
         assert_eq!(

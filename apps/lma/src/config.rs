@@ -71,6 +71,12 @@ pub struct SttConfig {
     pub draft_model: Option<PathBuf>,
     /// In hybrid, subtitles show the draft until Whisper's text replaces it.
     pub show_drafts: bool,
+    /// Numbers the call's voices ("Them 2") with a voice print model, `nemo_en_titanet_small.onnx`
+    /// in the models directory.
+    pub voices: bool,
+    /// How speech is cut into phrases: `silero` (a voice detector; needs the sherpa build and
+    /// `silero_vad.onnx` in the models directory) or `loudness`.
+    pub vad: String,
     /// Whisper on the GPU.
     pub gpu: bool,
     /// CPU threads for parakeet and gigaam.
@@ -100,6 +106,8 @@ impl Default for SttConfig {
             model: None,
             draft_model: None,
             show_drafts: true,
+            vad: if cfg!(feature = "sherpa") { "silero" } else { "loudness" }.into(),
+            voices: true,
             gpu: true,
             threads: 2,
             silence_dbfs: -45.0,
@@ -448,6 +456,10 @@ impl Config {
             ["placeholder", "whisper", "parakeet", "gigaam", "hybrid"]
                 .contains(&self.stt.engine.as_str()),
             "stt.engine must be placeholder, whisper, parakeet, gigaam or hybrid"
+        );
+        anyhow::ensure!(
+            ["silero", "loudness"].contains(&self.stt.vad.as_str()),
+            "stt.vad must be silero or loudness"
         );
         anyhow::ensure!(
             ["auto", "ru", "en"].contains(&self.stt.language.as_str()),

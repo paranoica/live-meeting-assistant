@@ -16,6 +16,7 @@ mod portal;
 mod settings;
 mod stt;
 mod transcript;
+mod voices;
 mod web;
 #[cfg(any(test, feature = "whisper"))]
 mod wer;
@@ -171,7 +172,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
 }
 
 /// `lma bench-stt [--model PATH] [--detect PATH | --no-detect] [--cpu] [--lang auto|ru|en]
-/// [--no-vocab] [--texts DIR] DIR`
+/// [--no-vocab] [--texts DIR] [--cut offline|silero|loudness] DIR`
 #[cfg(feature = "whisper")]
 fn bench_stt(args: &[String]) -> anyhow::Result<()> {
     let models = config::Config::data_dir().join("models");
@@ -185,6 +186,7 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
         language: "auto".into(),
         vocabulary: stt::vocabulary(&["it".into(), "med".into()], ""),
         engine: "whisper".into(),
+        cut: "offline".into(),
         threads: 4,
     };
     let mut it = args.iter();
@@ -206,6 +208,7 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
             }
             "--engine" => o.engine = value()?,
             "--threads" => o.threads = value()?.parse()?,
+            "--cut" => o.cut = value()?,
             _ if a.starts_with("--") => anyhow::bail!("unknown flag {a}"),
             _ => dir = Some(PathBuf::from(a)),
         }

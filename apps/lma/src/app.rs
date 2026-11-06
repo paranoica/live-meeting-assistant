@@ -10,9 +10,8 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::audio::utter::Utterer;
 use crate::audio::virtual_sink::{SystemPactl, VirtualSink};
-use crate::audio::{Block, Capture, Channel, Plan, SAMPLE_RATE};
+use crate::audio::{Block, Capture, Channel, Cutter, Plan, SAMPLE_RATE};
 use crate::config::{AudioMode, AudioSource, Config, SttConfig, WaitFor};
 use crate::control::{self, Command};
 use crate::hub::{AskKind, Hub, Subtitle, Turn};
@@ -177,8 +176,11 @@ struct Heard {
     id: u64,
     who: Option<Speaker>,
     at: Duration,
+    end: Duration,
     text: Option<String>,
     promote: bool,
+    /// Which of the call's voices said it, when the pass tells them apart.
+    voice: Option<u8>,
 }
 
 /// Utterances handed to a recogniser and not yet in the transcript; an ask waits for the ones
@@ -234,18 +236,26 @@ fn start_recognisers(
     let (fin, draft) = crate::stt::passes(cfg);
     let load =
         |c: SttConfig| -> Engine { (c.engine.clone(), Box::new(move || crate::stt::engine(&c))) };
-    start_lanes(load(fin), draft.map(load), hub, after)
+    let voices = crate::voices::model_path(cfg)
+        .map(|model| -> VoiceLoad { Box::new(move || crate::voices::load(&model)) });
+    start_lanes(load(fin), draft.map(load), voices, hub, after)
 }
+
+/// How to load what tells the call's voices apart.
+type VoiceLoad = Box<dyn FnOnce() -> Option<Box<dyn crate::voices::Tell>> + Send>;
 
 /// A recogniser's name for the log, and how to load it.
 type Engine = (String, Box<dyn FnOnce() -> anyhow::Result<Box<dyn Hear>> + Send>);
 
+/// `voices` goes to the pass that sees an utterance first: the draft when there is one.
 fn start_lanes(
     fin: Engine,
     draft: Option<Engine>,
+    voices: Option<VoiceLoad>,
     hub: &Hub,
     after: Vec<std::thread::JoinHandle<()>>,
 ) -> anyhow::Result<(Lanes, mpsc::Receiver<Heard>, Vec<std::thread::JoinHandle<()>>)> {
+    let (fin_voices, draft_voices) = if draft.is_some() { (None, voices) } else { (voices, None) };
     let (heard_tx, heard_rx) = mpsc::channel(16);
     let after = Arc::new(Mutex::new(after));
     let left = Left {
@@ -256,7 +266,7 @@ fn start_lanes(
     let (fin_tx, fin_rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
     let mut threads = vec![spawn_recogniser(
         fin,
-        Pass::Final,
+        (Pass::Final, fin_voices),
         after.clone(),
         fin_rx,
         heard_tx.clone(),
@@ -268,7 +278,7 @@ fn start_lanes(
             let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
             threads.push(spawn_recogniser(
                 c,
-                Pass::Draft,
+                (Pass::Draft, draft_voices),
                 after,
                 rx,
                 heard_tx,
@@ -287,7 +297,7 @@ fn start_lanes(
 /// takes its queue, so nothing waits on it.
 fn spawn_recogniser(
     (label, load): Engine,
-    pass: Pass,
+    (pass, voices): (Pass, Option<VoiceLoad>),
     after: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
     jobs: std::sync::mpsc::Receiver<Job>,
     heard: mpsc::Sender<Heard>,
@@ -330,11 +340,16 @@ fn spawn_recogniser(
                 None
             }
         };
+        let mut voices = voices.and_then(|load| load());
         let backlog = match pass {
             Pass::Final => &left.finals,
             Pass::Draft => &left.drafts,
         };
         while let Some(job) = first.take().or_else(|| jobs.recv().ok()) {
+            let voice = voices
+                .as_mut()
+                .filter(|_| job.who == Some(Speaker::Them))
+                .and_then(|v| v.who(&job.audio));
             let t = Instant::now();
             let text = engine.as_mut().and_then(|e| match e.hear(&job.audio) {
                 Ok(h) => {
@@ -361,7 +376,17 @@ fn spawn_recogniser(
                 }
                 continue;
             }
-            let h = Heard { pass, id: job.id, who: job.who, at: job.at, text, promote: job.promote };
+            let end = job.at + Duration::from_secs_f64(job.audio.len() as f64 / f64::from(SAMPLE_RATE));
+            let h = Heard {
+                pass,
+                id: job.id,
+                who: job.who,
+                at: job.at,
+                end,
+                text,
+                promote: job.promote,
+                voice,
+            };
             if heard.blocking_send(h).is_err() {
                 return;
             }
@@ -400,20 +425,30 @@ async fn take_heard(mut heard: mpsc::Receiver<Heard>, feed: Listener) {
     const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
     let mut last_auto: Option<Instant> = None;
     while let Some(h) = heard.recv().await {
-        let seg = {
+        let (seg, echo) = {
             let mut tr = feed.transcript.lock().expect("transcript lock");
-            if h.pass == Pass::Draft && !h.promote {
+            let seg = if h.pass == Pass::Draft && !h.promote {
                 tr.draft(h.id, h.at, h.who, h.text.as_deref().unwrap_or_default())
             } else {
                 tr.confirm(h.id, h.at, h.who, h.text.as_deref())
-            }
+            };
+            tr.ended(h.id, h.end);
+            let seg = match h.voice {
+                Some(v) => tr.voice(h.id, v).filter(|_| seg.is_some()).or(seg),
+                None => seg,
+            };
+            let echo = seg.as_ref().and_then(|s| tr.take_echo(s.id));
+            (seg, echo)
         };
         // A final text also settles a draft that never came.
         if h.pass == Pass::Final {
             feed.left.finals.done(h.id);
         }
         feed.left.drafts.done(h.id);
-        let Some(seg) = seg else { continue };
+        if let Some(echo) = echo {
+            feed.hub.drop_subtitle(echo);
+        }
+        let Some(seg) = seg.filter(|s| echo != Some(s.id)) else { continue };
         if seg.draft && !feed.show_drafts.load(Ordering::Relaxed) {
             continue;
         }
@@ -422,6 +457,7 @@ async fn take_heard(mut heard: mpsc::Receiver<Heard>, feed: Listener) {
             who: seg.who,
             text: seg.text.clone(),
             draft: seg.draft,
+            voice: seg.voice,
         });
         if !seg.draft
             && seg.who != Some(Speaker::Me)
@@ -683,7 +719,10 @@ fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
     let (tx, rx) = mpsc::channel::<Block>(256);
     let capture = Capture::start(plan, tx, feed.errors.clone())?;
     let (flush, flush_rx) = mpsc::channel(2);
-    tokio::spawn(pipeline(rx, flush_rx, labelled, cfg.stt.silence_dbfs, feed));
+    let cut = || Cutter::new(cfg.stt.silence_dbfs, crate::stt::vad_path(&cfg.stt).as_deref());
+    let cutters = (cut(), cut());
+    tracing::info!(silero = cutters.0.is_silero(), "speech cutting");
+    tokio::spawn(pipeline(rx, flush_rx, labelled, cutters, feed));
     Ok(AudioGuard { _capture: capture, _sink: sink, flush })
 }
 
@@ -694,13 +733,11 @@ async fn pipeline(
     mut rx: mpsc::Receiver<Block>,
     mut flush: mpsc::Receiver<oneshot::Sender<()>>,
     labelled: bool,
-    silence_dbfs: f32,
+    (mut mic, mut system): (Cutter, Cutter),
     feed: Feed,
 ) {
     // Utterance starts count samples from here.
     let began = feed.started.elapsed();
-    let mut mic = Utterer::new(silence_dbfs);
-    let mut system = Utterer::new(silence_dbfs);
     let me = labelled.then_some(Speaker::Me);
     let them = labelled.then_some(Speaker::Them);
     let hand_over = |who: Option<Speaker>, u: crate::audio::utter::Utterance| {
@@ -725,7 +762,7 @@ async fn pipeline(
             }
             Some(ack) = flush.recv() => {
                 for (cut, who) in [(&mut mic, me), (&mut system, them)] {
-                    if let Some(u) = cut.flush() {
+                    for u in cut.flush() {
                         hand_over(who, u);
                     }
                 }
@@ -1400,7 +1437,7 @@ mod tests {
         let transcript = Arc::new(Mutex::new(Transcript::default()));
         let (errors, _) = mpsc::channel(1);
         let (commands, asks) = mpsc::channel(4);
-        let (lanes, heard_rx, threads) = start_lanes(fin, draft, &hub, Vec::new()).unwrap();
+        let (lanes, heard_rx, threads) = start_lanes(fin, draft, None, &hub, Vec::new()).unwrap();
         let feed = Feed {
             hub: hub.clone(),
             transcript: transcript.clone(),
@@ -1516,6 +1553,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_call_coming_back_through_the_microphone_is_not_shown_as_me() {
+        let r = rig(
+            fake("Как бы вы спроектировали сокращатель ссылок?", 50),
+            Some(fake("Как бы вы", 0)),
+        );
+        r.say(Some(Speaker::Them));
+        r.say(Some(Speaker::Me));
+        r.until("settled", Rig::settled).await;
+        let who: Vec<_> = r.hub.snapshot().subtitles.iter().map(|s| s.who).collect();
+        assert_eq!(who, [Some(Speaker::Them)]);
+        assert_eq!(r.transcript.lock().unwrap().len(), 1);
+    }
+
+    /// Numbers voices by the length of the audio: a stand-in for voice prints.
+    struct ByLength;
+
+    impl crate::voices::Tell for ByLength {
+        fn who(&mut self, audio: &[f32]) -> Option<u8> {
+            u8::try_from(audio.len() / 1600).ok()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_call_s_voices_are_numbered_and_mine_is_not() {
+        let hub = Hub::new(8);
+        let voices: VoiceLoad =
+            Box::new(|| Some(Box::new(ByLength) as Box<dyn crate::voices::Tell>));
+        let (lanes, heard_rx, _t) =
+            start_lanes(fake("final", 100), Some(fake("draft", 0)), Some(voices), &hub, Vec::new())
+                .unwrap();
+        let r = rig(fake("x", 0), None);
+        let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
+        tokio::spawn(take_heard(heard_rx, feed.listener()));
+        let left = feed.lanes.left.clone();
+        // Apart in time, or the same text at once would be taken for an echo.
+        let speak = |who, at: u64, secs: usize| {
+            hand_over(&feed, Some(who), Duration::from_secs(at), vec![0.1; 1600 * secs]);
+        };
+        speak(Speaker::Them, 1, 1);
+        speak(Speaker::Them, 10, 2);
+        speak(Speaker::Me, 20, 3);
+        settle(&left, 3, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+        let got: Vec<_> =
+            hub.snapshot().subtitles.iter().map(|s| (s.who, s.voice, s.draft)).collect();
+        assert_eq!(
+            got,
+            [
+                (Some(Speaker::Them), Some(1), false),
+                (Some(Speaker::Them), Some(2), false),
+                (Some(Speaker::Me), None, false)
+            ],
+            "the final text keeps the draft's voice"
+        );
+        assert_eq!(hub.snapshot().voices, 2);
+        let text = r.transcript.lock().unwrap().render(1000);
+        assert!(text.contains("Them 1: final") && text.contains("Them 2: final"), "{text}");
+        assert!(text.contains("Me: final"), "{text}");
+    }
+
+    #[tokio::test]
     async fn hidden_drafts_show_only_the_accurate_text() {
         let r = rig(fake("final", 150), Some(fake("draft", 0)));
         r.feed.show_drafts.store(false, Ordering::Relaxed);
@@ -1578,7 +1675,7 @@ mod tests {
         };
         let hub = Hub::new(8);
         let (middle, _rx, middle_threads) =
-            start_lanes(probe(loads.clone()), None, &hub, threads).unwrap();
+            start_lanes(probe(loads.clone()), None, None, &hub, threads).unwrap();
         drop(middle);
         drop(feed);
         for t in middle_threads {
@@ -1603,7 +1700,7 @@ mod tests {
             }),
         );
         let hub = Hub::new(8);
-        let (_lanes, _rx, _new) = start_lanes(probe, None, &hub, threads).unwrap();
+        let (_lanes, _rx, _new) = start_lanes(probe, None, None, &hub, threads).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(loaded.lock().unwrap().is_none(), "the old queues are still held");
         let t = Instant::now();
@@ -1729,6 +1826,75 @@ mod tests {
         assert_eq!(prompts.len(), 1, "an accurate text that never comes in time");
     }
 
+    fn core(cfg: Config) -> Core {
+        let hub = Hub::new(8);
+        let (lanes, heard_rx, stt_threads) = start_recognisers(&cfg.stt, &hub, Vec::new()).unwrap();
+        let (errors, _) = mpsc::channel(1);
+        let (commands, _) = mpsc::channel(1);
+        let feed = Feed {
+            hub: hub.clone(),
+            transcript: Arc::default(),
+            errors,
+            commands,
+            started: Instant::now(),
+            auto: Arc::new(AtomicBool::new(false)),
+            show_drafts: Arc::new(AtomicBool::new(cfg.stt.show_drafts)),
+            next_id: Arc::default(),
+            last_id: Arc::default(),
+            lanes,
+        };
+        tokio::spawn(take_heard(heard_rx, feed.listener()));
+        Core {
+            router: Arc::new(
+                Router::new(cfg.ordered_providers().unwrap(), Timeouts::default()).unwrap(),
+            ),
+            base: cfg.clone(),
+            cfg,
+            keys_tx: None,
+            config_path: "/nonexistent/config.toml".into(),
+            hub,
+            ui: None,
+            transcript: feed.transcript.clone(),
+            portal: None,
+            url: None,
+            asking: None,
+            ask_gen: Arc::default(),
+            audio: None,
+            feed,
+            stt_threads,
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_from_the_window_take_effect_without_a_restart() {
+        let mut base = Config::default();
+        base.stt.engine = "placeholder".into();
+        let mut core = core(base);
+        let old: Vec<_> = core.stt_threads.iter().map(|t| t.thread().id()).collect();
+        let s = Settings {
+            show_drafts: Some(false),
+            wait_for: Some(WaitFor::Speculate),
+            ..Settings::default()
+        };
+        core.apply_settings(&s);
+        assert!(!core.feed.show_drafts.load(Ordering::Relaxed), "drafts hidden at once");
+        assert_eq!(core.cfg.llm.wait_for, WaitFor::Speculate, "the next ask uses it");
+        let same: Vec<_> = core.stt_threads.iter().map(|t| t.thread().id()).collect();
+        assert_eq!(same, old, "nothing about recognition changed, nothing restarted");
+        let words = Settings { words: Some("Kafka, Argo CD".into()), ..s };
+        core.apply_settings(&words);
+        let new: Vec<_> = core.stt_threads.iter().map(|t| t.thread().id()).collect();
+        assert_ne!(new, old, "new words reload the recogniser");
+        assert_eq!(core.cfg.stt.words, "Kafka, Argo CD");
+        let bad = Settings { speech_language: Some("de".into()), ..words };
+        core.apply_settings(&bad);
+        assert_eq!(core.cfg.stt.language, "auto", "an invalid setting changes nothing");
+    }
+
+    fn loud() -> (Cutter, Cutter) {
+        (Cutter::new(-45.0, None), Cutter::new(-45.0, None))
+    }
+
     fn placeholder() -> SttConfig {
         SttConfig { engine: "placeholder".into(), ..SttConfig::default() }
     }
@@ -1744,7 +1910,7 @@ mod tests {
         let last_id = feed.last_id.clone();
         let (tx, rx) = mpsc::channel::<Block>(8);
         let (flush, flush_rx) = mpsc::channel(1);
-        tokio::spawn(pipeline(rx, flush_rx, true, -45.0, feed));
+        tokio::spawn(pipeline(rx, flush_rx, true, loud(), feed));
         let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
         tx.send((Channel::System, speech)).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1762,7 +1928,7 @@ mod tests {
     async fn a_replaced_recogniser_and_its_listener_end() {
         let hub = Hub::new(8);
         let (lanes, heard_rx, threads) =
-            start_lanes(fake("a", 0), Some(fake("b", 0)), &hub, Vec::new()).unwrap();
+            start_lanes(fake("a", 0), Some(fake("b", 0)), None, &hub, Vec::new()).unwrap();
         let (commands, _) = mpsc::channel(1);
         let listener = Listener {
             hub,
@@ -1791,7 +1957,7 @@ mod tests {
         tokio::spawn(take_heard(heard_rx, feed.listener()));
         let (tx, rx) = mpsc::channel::<Block>(64);
         let (_flush, flush_rx) = mpsc::channel(1);
-        tokio::spawn(pipeline(rx, flush_rx, true, -45.0, feed));
+        tokio::spawn(pipeline(rx, flush_rx, true, loud(), feed));
         let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
         let pause = vec![0.0; 16_000];
         for block in [speech.clone(), pause.clone()] {

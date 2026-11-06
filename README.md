@@ -84,7 +84,18 @@ cd ~/.local/share/lma/models   # mkdir -p first
 curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj
 curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
 curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx
 ```
+
+Phrases are cut by Silero VAD (`stt.vad`), which on our nine recordings gave Whisper
+13.5% WER against 14.6% when cutting by loudness, and takes no tone or noise for speech. The
+call's side may hold several people: each phrase gets a voice print (`stt.voices`, NeMo
+TitaNet small, ~50 ms on the CPU) and a voice number, shown as «Собеседник 2» once a second
+voice has spoken. On labelled test voices it kept 28 of 28 phrases with their speaker; one
+person speaking two languages may still get two numbers. Without headphones the microphone
+also hears the call; a "Me" phrase that repeats a "Them" phrase at the same time is dropped as
+that echo.
 
 `lma bench-stt DIR` measures error rates and latency on recordings with known text (see
 `apps/lma/bench/texts/README.md`); `--dicts it,med`, `--prompt TEXT` and `--no-vocab` change

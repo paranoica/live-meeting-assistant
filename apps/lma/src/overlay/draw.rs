@@ -559,10 +559,13 @@ fn subtitles(ui: &mut egui::Ui, v: &View) {
 fn subtitle_job(v: &View, line: &crate::hub::Subtitle) -> LayoutJob {
     let t = v.lang.text();
     let mut job = LayoutJob::default();
-    let who = match line.who {
-        Some(crate::transcript::Speaker::Me) => Some(t.me),
-        Some(crate::transcript::Speaker::Them) => Some(t.they),
-        None => None,
+    let who = match (line.who, line.voice) {
+        (Some(crate::transcript::Speaker::Me), _) => Some(t.me.to_owned()),
+        (Some(crate::transcript::Speaker::Them), Some(n)) if v.state.voices > 1 => {
+            Some(format!("{} {n}", t.they))
+        }
+        (Some(crate::transcript::Speaker::Them), _) => Some(t.they.to_owned()),
+        (None, _) => None,
     };
     if let Some(who) = who {
         job.append(&format!("{who}: "), 0.0, plain(v, 0.9, FAINT));
@@ -1073,6 +1076,7 @@ mod tests {
             who: Some(crate::transcript::Speaker::Them),
             text: "Redis".into(),
             draft,
+            voice: None,
         };
         let text_format = |job: LayoutJob| job.sections.last().unwrap().format.clone();
         let draft = text_format(subtitle_job(&view, &line(true)));
@@ -1080,6 +1084,12 @@ mod tests {
         let done = text_format(subtitle_job(&view, &line(false)));
         assert_eq!((done.color, done.italics), (DIM, false));
         assert_eq!(subtitle_job(&view, &line(true)).text, "Собеседник: Redis");
+        let second = crate::hub::Subtitle { voice: Some(2), ..line(false) };
+        assert_eq!(subtitle_job(&view, &second).text, "Собеседник: Redis", "one voice so far");
+        let mut two = ViewState::default();
+        two.voices = 2;
+        let view = View { state: &two, ..view };
+        assert_eq!(subtitle_job(&view, &second).text, "Собеседник 2: Redis");
     }
 
     #[test]

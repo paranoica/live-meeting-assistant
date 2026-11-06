@@ -385,6 +385,7 @@ mod tests {
             who: None,
             text: "earlier".into(),
             draft: false,
+            voice: None,
         });
         let resp = reqwest::get(format!("http://{addr}/events?t={token}")).await.unwrap();
         assert_eq!(resp.status(), 200);
