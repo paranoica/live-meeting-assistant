@@ -7,8 +7,8 @@ Gemini, DeepSeek, a local Ollama — whichever has a key), and the answer stream
 
 The answer and the subtitles show up in two places:
 
-- an **overlay** at the bottom of the screen: always on top, never takes focus, clicks pass
-  through it;
+- an **overlay** at the top centre of the screen, next to the webcam: always on top, never
+  takes focus, clicks pass through it;
 - a **page on your phone or tablet** on the same network, which can never appear in a screen
   share because it is not on your screen.
 

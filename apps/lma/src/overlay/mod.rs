@@ -70,11 +70,12 @@ struct Geometry {
 }
 
 impl Geometry {
-    /// Bottom centre of the monitor, `margin` above its edge, for a panel of `size`.
+    /// Top centre of the monitor, `margin` below its edge: under the GNOME top bar, next to
+    /// the webcam, and away from the call controls at the bottom.
     fn home(&self, size: (u32, u32)) -> (i32, i32) {
         let (mx, my, mw, mh) = self.monitor;
         let x = mx + (i64::from(mw) - i64::from(size.0)).max(0) as i32 / 2;
-        let y = (my + mh as i32 - size.1 as i32 - self.margin).max(my);
+        let y = (my + self.margin).min(my + mh as i32 - size.1 as i32).max(my);
         (x, y)
     }
 }
@@ -158,7 +159,7 @@ impl Overlay {
         let (mpos, msize) = (monitor.position(), monitor.size());
         let width = (f64::from(msize.width) * f64::from(self.cfg.width)).round() as u32;
         let height = ((f64::from(self.cfg.height) * scale).round() as u32).min(msize.height);
-        let margin = (f64::from(self.cfg.bottom_margin) * scale).round() as i32;
+        let margin = (f64::from(self.cfg.top_margin) * scale).round() as i32;
         let screen =
             el.available_monitors().fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |b, m| {
                 let (p, s) = (m.position(), m.size());
@@ -269,17 +270,14 @@ impl Overlay {
         }
     }
 
-    /// Applies the zoom to the window size, keeping the bottom centre where it was so the panel
-    /// does not grow off the bottom of the screen.
+    /// Applies the zoom to the window size; see `regrow`.
     fn apply_zoom(&mut self, old: (u32, u32)) {
         let (Some(geo), Some(window), Some(x)) = (self.geo, self.window.as_ref(), self.x.as_ref())
         else {
             return;
         };
         let new = self.size(&geo);
-        let dx = (old.0 as i32 - new.0 as i32) / 2;
-        let dy = old.1 as i32 - new.1 as i32;
-        self.pos = on_screen((self.pos.0 + dx, self.pos.1 + dy), new, geo.screen);
+        self.pos = on_screen(regrow(self.pos, old, new, geo.screen), new, geo.screen);
         self.egui_ctx.set_zoom_factor(self.zoom());
         let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(new.0, new.1));
         if let Err(e) = x.move_to(self.pos.0, self.pos.1) {
@@ -456,6 +454,18 @@ fn present(
     }
 }
 
+/// Zoom keeps the top centre in place, so the panel grows down and to both sides; one that
+/// would grow past the bottom of the screen moves up instead.
+fn regrow(
+    pos: (i32, i32),
+    old: (u32, u32),
+    new: (u32, u32),
+    screen: (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let y = pos.1.min(screen.3 - new.1 as i32).max(screen.1);
+    (pos.0 + (old.0 as i32 - new.0 as i32) / 2, y)
+}
+
 /// Keeps the top edge and at least a corner of the panel on some screen, so a saved position from a monitor
 /// that is gone cannot lose it.
 fn on_screen(pos: (i32, i32), size: (u32, u32), screen: (i32, i32, i32, i32)) -> (i32, i32) {
@@ -622,14 +632,29 @@ mod tests {
     }
 
     #[test]
-    fn home_keeps_the_bottom_margin_for_any_size() {
+    fn home_is_top_centre_below_the_margin_for_any_size() {
         let geo =
-            Geometry { monitor: (0, 0, 1920, 1080), margin: 80, base: (960, 380), screen: SCREEN };
-        assert_eq!(geo.home((960, 380)), (480, 620));
-        assert_eq!(geo.home((1440, 570)), (240, 430), "zoom 1.5 grows upwards");
+            Geometry { monitor: (0, 0, 1920, 1080), margin: 48, base: (960, 380), screen: SCREEN };
+        assert_eq!(geo.home((960, 380)), (480, 48));
+        assert_eq!(geo.home((1440, 570)), (240, 48), "zoom 1.5 grows downwards");
+        assert_eq!(geo.home((960, 1050)), (480, 30), "pushed up to stay on the monitor");
         assert_eq!(geo.home((1920, 2000)), (0, 0), "never above the monitor");
         let right = Geometry { monitor: (1920, 0, 1920, 1080), ..geo };
-        assert_eq!(right.home((960, 380)), (2400, 620));
+        assert_eq!(right.home((960, 380)), (2400, 48));
+    }
+
+    #[test]
+    fn zoom_keeps_the_top_centre() {
+        assert_eq!(regrow((480, 48), (960, 380), (1440, 570), SCREEN), (240, 48));
+        assert_eq!(regrow((240, 48), (1440, 570), (960, 380), SCREEN), (480, 48));
+        assert_eq!(regrow((100, 200), (960, 380), (960, 380), SCREEN), (100, 200));
+    }
+
+    #[test]
+    fn zoom_near_the_bottom_lifts_the_panel_to_stay_on_screen() {
+        assert_eq!(regrow((480, 700), (960, 380), (1440, 570), SCREEN), (240, 1080 - 570));
+        assert_eq!(regrow((480, 510), (960, 380), (1440, 570), SCREEN), (240, 510), "just fits");
+        assert_eq!(regrow((0, 700), (960, 380), (960, 2000), SCREEN), (0, 0), "never above");
     }
 
     #[test]

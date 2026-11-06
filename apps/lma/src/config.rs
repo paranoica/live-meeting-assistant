@@ -111,7 +111,7 @@ pub struct OverlayConfig {
     /// Fraction of the monitor width.
     pub width: f32,
     pub height: u32,
-    pub bottom_margin: u32,
+    pub top_margin: u32,
     pub opacity: f32,
     pub font_size: f32,
     pub subtitle_lines: usize,
@@ -127,7 +127,7 @@ impl Default for OverlayConfig {
             enabled: true,
             width: 0.5,
             height: 380,
-            bottom_margin: 80,
+            top_margin: 48,
             opacity: 0.97,
             font_size: 16.0,
             subtitle_lines: 2,
