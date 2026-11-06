@@ -53,11 +53,23 @@ impl Default for AudioConfig {
 pub struct SttConfig {
     pub engine: String,
     pub silence_dbfs: f32,
+    /// `auto` picks Russian or English per utterance.
+    pub language: String,
+    /// Built-in term lists that help spell domain words: `it`, `med`.
+    pub dictionaries: Vec<String>,
+    /// The participant's own words: project names, surnames, abbreviations.
+    pub words: String,
 }
 
 impl Default for SttConfig {
     fn default() -> Self {
-        Self { engine: "placeholder".into(), silence_dbfs: -45.0 }
+        Self {
+            engine: "placeholder".into(),
+            silence_dbfs: -45.0,
+            language: "auto".into(),
+            dictionaries: vec!["it".into()],
+            words: String::new(),
+        }
     }
 }
 
@@ -70,6 +82,14 @@ pub struct LlmConfig {
     pub task: String,
     pub solve_task: String,
     pub max_transcript_chars: usize,
+    /// Only the last this many seconds of the meeting go into an ask; 0 sends all of it.
+    pub context_secs: u32,
+    pub answer_language: AnswerLanguage,
+    pub answer_format: AnswerFormat,
+    /// "Python", "Go"...; empty lets the model pick from the task.
+    pub code_language: String,
+    /// Who the participant is and how they want answers, added to the system prompt.
+    pub about: String,
     /// Earlier questions and answers of the conversation go into each ask until Clear.
     pub remember: bool,
     pub screenshot: bool,
@@ -79,8 +99,66 @@ pub struct LlmConfig {
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
 participant. You get the meeting transcript so far and, when available, a screenshot of their \
-screen. Answer in the language the meeting is held in. Be brief and concrete: at most 8 short \
-lines, no preamble. The transcript comes from speech recognition and may contain errors.";
+screen. The transcript comes from speech recognition and may contain errors.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerLanguage {
+    /// The language the meeting is held in.
+    #[default]
+    Auto,
+    Ru,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerFormat {
+    #[default]
+    Brief,
+    /// A few sentences to say out loud.
+    Natural,
+    /// No format rule: the system prompt and "about" decide.
+    Prompt,
+}
+
+impl LlmConfig {
+    /// The system prompt with the answer language, format, code language and the
+    /// participant's own words appended.
+    pub fn system(&self) -> String {
+        let mut lines = vec![self.system_prompt.trim_end().to_owned()];
+        lines.push(
+            match self.answer_language {
+                AnswerLanguage::Auto => "Answer in the language the meeting is held in.",
+                AnswerLanguage::Ru => {
+                    "Answer in Russian; keep technical terms the way Russian speakers write them."
+                }
+                AnswerLanguage::En => "Answer in English.",
+            }
+            .to_owned(),
+        );
+        match self.answer_format {
+            AnswerFormat::Brief => lines.push(
+                "Be brief and concrete: short points, at most 8 lines, no preamble.".to_owned(),
+            ),
+            AnswerFormat::Natural => lines.push(
+                "Answer in a few natural sentences the participant can say out loud; no lists \
+                 unless asked."
+                    .to_owned(),
+            ),
+            AnswerFormat::Prompt => {}
+        }
+        let code = self.code_language.trim();
+        if !code.is_empty() {
+            lines.push(format!("When the answer needs code, write it in {code}."));
+        }
+        let about = self.about.trim();
+        if !about.is_empty() {
+            lines.push(format!("About the participant and how they want answers:\n{about}"));
+        }
+        lines.join("\n\n")
+    }
+}
 
 pub const DEFAULT_TASK: &str = "If someone just asked the participant a question, give a short \
 answer they can say right now. Otherwise summarise the last few minutes and list open action \
@@ -99,6 +177,11 @@ impl Default for LlmConfig {
             task: DEFAULT_TASK.into(),
             solve_task: DEFAULT_SOLVE_TASK.into(),
             max_transcript_chars: 60_000,
+            context_secs: 0,
+            answer_language: AnswerLanguage::Auto,
+            answer_format: AnswerFormat::Brief,
+            code_language: String::new(),
+            about: String::new(),
             remember: true,
             screenshot: true,
             max_image_edge: 1568,
@@ -393,6 +476,31 @@ mod tests {
             cfg.ordered_providers().unwrap().into_iter().map(|p| p.name).collect();
         assert_eq!(order.first().map(String::as_str), Some("claude"));
         assert!(order.contains(&"deepseek".to_owned()));
+    }
+
+    #[test]
+    fn the_system_prompt_carries_the_answer_settings() {
+        let mut llm = LlmConfig::default();
+        let s = llm.system();
+        assert!(s.starts_with(DEFAULT_SYSTEM_PROMPT));
+        assert!(s.contains("language the meeting is held in"), "{s}");
+        assert!(s.contains("at most 8"), "{s}");
+        assert!(!s.contains("About the participant") && !s.contains("write it in"));
+        llm.answer_language = AnswerLanguage::Ru;
+        llm.answer_format = AnswerFormat::Natural;
+        llm.code_language = "Go".into();
+        llm.about = "backend, 5 years".into();
+        let s = llm.system();
+        assert!(s.contains("in Russian") && !s.contains("meeting is held in"), "{s}");
+        assert!(s.contains("say out loud") && !s.contains("at most 8"), "{s}");
+        assert!(s.contains("write it in Go"), "{s}");
+        assert!(s.contains("backend, 5 years"), "{s}");
+        llm.answer_format = AnswerFormat::Prompt;
+        llm.code_language = "  ".into();
+        let s = llm.system();
+        assert!(
+            !s.contains("at most 8") && !s.contains("say out loud") && !s.contains("write it in")
+        );
     }
 
     #[test]

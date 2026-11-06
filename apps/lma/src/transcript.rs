@@ -41,11 +41,17 @@ impl Transcript {
 
     /// Timestamped text for the model, newest last. When the whole meeting does not fit in
     /// `max_chars`, the oldest segments are left out and the text says so.
+    #[cfg(test)]
     pub fn render(&self, max_chars: usize) -> String {
+        self.render_since(max_chars, Duration::ZERO)
+    }
+
+    /// Like `render`, only for segments at or after `from` on the meeting clock.
+    pub fn render_since(&self, max_chars: usize, from: Duration) -> String {
         let mut lines: Vec<String> = Vec::new();
         let mut used = 0;
         let mut omitted = false;
-        for seg in self.segments.iter().rev() {
+        for seg in self.segments.iter().rev().take_while(|s| s.at >= from) {
             let secs = seg.at.as_secs();
             let line =
                 format!("[{:02}:{:02}:{:02}] {}", secs / 3600, secs / 60 % 60, secs % 60, seg.text);
@@ -120,6 +126,20 @@ mod tests {
 
     fn t(secs: u64) -> Duration {
         Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn only_the_recent_window_is_sent() {
+        let mut tr = Transcript::default();
+        for (at, text) in [(10, "old"), (59, "edge before"), (60, "edge"), (100, "new")] {
+            tr.push(t(at), text);
+        }
+        let out = tr.render_since(10_000, t(60));
+        assert!(out.contains("edge") && out.contains("new"), "{out}");
+        assert!(!out.contains("old") && !out.contains("edge before"), "{out}");
+        assert!(!out.contains("omitted"), "a chosen window is not an omission: {out}");
+        assert_eq!(tr.render_since(10_000, t(0)), tr.render(10_000));
+        assert_eq!(tr.render_since(10_000, t(500)), "", "nothing said in the window");
     }
 
     #[test]

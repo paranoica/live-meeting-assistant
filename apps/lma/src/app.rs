@@ -511,6 +511,7 @@ impl Core {
         let ui = self.ui.clone();
         let portal = self.portal.clone();
         let llm = self.cfg.llm.clone();
+        let started = self.feed.started;
         let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let live = self.ask_gen.clone();
         let current = move || live.load(Ordering::SeqCst) == mine;
@@ -521,7 +522,16 @@ impl Core {
             }
             hub.ask_begin(kind, question.as_deref(), llm.remember);
             hub.status("asking");
-            let text = transcript.lock().expect("transcript lock").render(llm.max_transcript_chars);
+            let window = Duration::from_secs(u64::from(llm.context_secs));
+            let from = if window.is_zero() {
+                Duration::ZERO
+            } else {
+                started.elapsed().saturating_sub(window)
+            };
+            let text = transcript
+                .lock()
+                .expect("transcript lock")
+                .render_since(llm.max_transcript_chars, from);
             let image = if llm.screenshot && router.wants_image() {
                 match portal.as_ref() {
                     Some(conn) => grab_screen(conn, ui.as_ref(), llm.max_image_edge).await,
@@ -535,7 +545,7 @@ impl Core {
                 AskKind::Solve => &llm.solve_task,
             };
             let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
-            let prompt = build_prompt(&llm.system_prompt, task, &text, &history, image);
+            let prompt = build_prompt(&llm.system(), task, &text, &history, image);
             let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
             // Consumed in this same task: aborting a superseded ask must also drop its queued
             // deltas, or they would land in the next answer.

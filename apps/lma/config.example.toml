@@ -15,6 +15,9 @@ loopback_latency_ms = 20
 [stt]
 engine = "placeholder"
 silence_dbfs = -45.0
+language = "auto"     # auto (Russian or English per utterance) | ru | en
+dictionaries = ["it"] # term lists that help spell domain words: it, med
+words = ""            # your own words: project names, surnames, abbreviations
 
 [llm]
 # Tried in this order; a provider whose key variable is unset is skipped, and a provider that
@@ -24,6 +27,11 @@ screenshot = true
 max_image_edge = 1568
 max_transcript_chars = 60000
 remember = true      # earlier questions and answers go into each ask until "New conversation"
+context_secs = 0      # only the last N seconds of the meeting go into an ask; 0 = all of it
+answer_language = "auto"   # auto (the meeting's language) | ru | en
+answer_format = "brief"    # brief | natural (to say out loud) | prompt (no format rule)
+code_language = ""         # e.g. "Go"; empty lets the model pick from the task
+about = ""                 # who you are and how you want answers; added to the system prompt
 # system_prompt = "..."
 # task = "..."         # what "Hint" asks for
 # solve_task = "..."   # what "Solve" asks for: the task on the screenshot
