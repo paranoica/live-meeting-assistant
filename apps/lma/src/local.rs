@@ -55,12 +55,16 @@ pub struct Status {
     pub sees: Vec<String>,
 }
 
-/// Talks to Ollama on a thread of its own, so the window never waits for the network.
+/// Talks to Ollama on a thread of its own, so the window never waits for the network. One per
+/// server for the whole run: a reopened settings window finds a download still going.
 #[derive(Clone)]
 pub struct Ollama {
     pub status: Arc<Mutex<Status>>,
     tx: std::sync::mpsc::Sender<Op>,
+    changed: Arc<Mutex<Option<Changed>>>,
 }
+
+type Changed = Box<dyn Fn() + Send>;
 
 enum Op {
     Refresh,
@@ -68,68 +72,92 @@ enum Op {
 }
 
 impl Ollama {
-    /// `changed` is called after every change of `status`, to redraw the window.
-    pub fn start(root: String, changed: impl Fn() + Send + 'static) -> Self {
+    /// The helper for the server at `root`, started on first use; asks it what is installed.
+    pub fn shared(root: &str) -> Self {
+        static ALL: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Ollama>>> =
+            std::sync::OnceLock::new();
+        let mut all = ALL.get_or_init(Mutex::default).lock().expect("ollama registry lock");
+        let me = all.entry(root.to_owned()).or_insert_with(|| Self::start(root.to_owned())).clone();
+        me.refresh();
+        me
+    }
+
+    /// Called after every change of `status`, in place of the one before.
+    pub fn on_change(&self, f: impl Fn() + Send + 'static) {
+        *self.changed.lock().expect("ollama callback lock") = Some(Box::new(f));
+    }
+
+    fn start(root: String) -> Self {
         let status = Arc::new(Mutex::new(Status::default()));
+        let changed: Arc<Mutex<Option<Changed>>> = Arc::default();
         let (tx, rx) = std::sync::mpsc::channel::<Op>();
-        let shared = status.clone();
+        let (shared, notify) = (status.clone(), changed.clone());
         let _ = std::thread::Builder::new().name("lma-ollama".into()).spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                 return;
             };
-            let client = reqwest::Client::new();
+            let client = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .build()
+                .unwrap_or_default();
             let set = |f: &dyn Fn(&mut Status)| {
                 f(&mut shared.lock().expect("ollama status lock"));
-                changed();
+                if let Some(changed) = notify.lock().expect("ollama callback lock").as_ref() {
+                    changed();
+                }
+            };
+            let list = || {
+                let names = rt.block_on(installed(&client, &root))?;
+                let sees = rt.block_on(seeing(&client, &root, &names));
+                anyhow::Ok((names, sees))
             };
             while let Ok(op) = rx.recv() {
                 match op {
                     Op::Refresh => {
-                        let got = rt.block_on(installed(&client, &root));
-                        let sees = match &got {
-                            Ok(names) => rt.block_on(seeing(&client, &root, names)),
-                            Err(_) => Vec::new(),
-                        };
+                        let got = list();
                         set(&|s| match &got {
-                            Ok(names) => {
+                            Ok((names, sees)) => {
                                 s.up = Some(true);
                                 s.installed.clone_from(names);
-                                s.sees.clone_from(&sees);
+                                s.sees.clone_from(sees);
                             }
                             Err(_) => s.up = Some(false),
                         });
                     }
                     Op::Pull(name) => {
+                        if shared.lock().expect("ollama status lock").pulling.is_some() {
+                            continue;
+                        }
                         set(&|s| {
                             s.pulling = Some((name.clone(), 0.0));
                             s.error = None;
                         });
                         let progress = |done: f32| set(&|s| s.pulling = Some((name.clone(), done)));
                         let result = rt.block_on(pull(&client, &root, &name, progress));
+                        // The list is new before the pull shows as over, so the window sees
+                        // the model installed, and whether it takes images, in one change.
+                        let got = list();
                         set(&|s| {
                             s.pulling = None;
                             s.error = result.as_ref().err().map(|e| format!("{name}: {e:#}"));
-                        });
-                        let _ = rt.block_on(installed(&client, &root)).map(|names| {
-                            let sees = rt.block_on(seeing(&client, &root, &names));
-                            set(&|s| {
-                                s.installed.clone_from(&names);
-                                s.sees.clone_from(&sees);
-                            });
+                            if let Ok((names, sees)) = &got {
+                                s.up = Some(true);
+                                s.installed.clone_from(names);
+                                s.sees.clone_from(sees);
+                            }
                         });
                     }
                 }
             }
         });
-        let me = Self { status, tx };
-        me.refresh();
-        me
+        Self { status, tx, changed }
     }
 
     pub fn refresh(&self) {
         let _ = self.tx.send(Op::Refresh);
     }
 
+    /// Ignored while another pull is going.
     pub fn pull(&self, name: &str) {
         let _ = self.tx.send(Op::Pull(name.to_owned()));
     }
@@ -180,31 +208,48 @@ async fn pull(
     progress: impl Fn(f32),
 ) -> anyhow::Result<()> {
     use futures_util::StreamExt;
+    // A pull that stops moving for this long is taken as stuck.
+    const STALL: Duration = Duration::from_secs(60);
     let resp = client
         .post(format!("{root}/api/pull"))
         .json(&serde_json::json!({ "model": name, "stream": true }))
         .send()
         .await?;
-    anyhow::ensure!(resp.status().is_success(), "HTTP {}", resp.status());
+    let status = resp.status();
+    if !status.is_success() {
+        let body = tokio::time::timeout(STALL, resp.text()).await.ok().and_then(Result::ok);
+        anyhow::bail!("HTTP {status}: {}", crate::llm::error_message(&body.unwrap_or_default()));
+    }
     let mut body = resp.bytes_stream();
     let mut line = Vec::new();
-    while let Some(chunk) = body.next().await {
+    let check = |line: &[u8]| -> anyhow::Result<()> {
+        let v: serde_json::Value = serde_json::from_slice(line).unwrap_or_default();
+        if let Some(e) = v["error"].as_str() {
+            anyhow::bail!("{e}");
+        }
+        if let (Some(done), Some(total)) = (v["completed"].as_f64(), v["total"].as_f64())
+            && total > 0.0
+        {
+            progress((done / total) as f32);
+        }
+        Ok(())
+    };
+    loop {
+        let chunk = tokio::time::timeout(STALL, body.next())
+            .await
+            .map_err(|_| anyhow::anyhow!("no progress for {} s", STALL.as_secs()))?;
+        let Some(chunk) = chunk else { break };
         for b in chunk? {
-            if b != b'\n' {
+            if b == b'\n' {
+                check(&line)?;
+                line.clear();
+            } else {
                 line.push(b);
-                continue;
-            }
-            let v: serde_json::Value = serde_json::from_slice(&line).unwrap_or_default();
-            line.clear();
-            if let Some(e) = v["error"].as_str() {
-                anyhow::bail!("{e}");
-            }
-            if let (Some(done), Some(total)) = (v["completed"].as_f64(), v["total"].as_f64())
-                && total > 0.0
-            {
-                progress((done / total) as f32);
             }
         }
+    }
+    if !line.is_empty() {
+        check(&line)?;
     }
     Ok(())
 }
@@ -221,6 +266,20 @@ pub async fn warm(root: &str, model: &str, keep: Duration) -> anyhow::Result<()>
         .send()
         .await?;
     anyhow::ensure!(resp.status().is_success(), "HTTP {}", resp.status());
+    Ok(())
+}
+
+/// Takes `model` out of memory now.
+///
+/// # Errors
+/// When the server does not answer.
+pub async fn unload(root: &str, model: &str) -> anyhow::Result<()> {
+    reqwest::Client::new()
+        .post(format!("{root}/api/generate"))
+        .json(&serde_json::json!({ "model": model, "keep_alive": 0 }))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await?;
     Ok(())
 }
 
@@ -273,10 +332,24 @@ mod tests {
         let app = axum::Router::new()
             .route(
                 "/api/pull",
-                post(|| async {
-                    "{\"status\":\"pulling\",\"completed\":50,\"total\":100}\n\
-                     {\"status\":\"pulling\",\"completed\":100,\"total\":100}\n\
-                     {\"status\":\"success\"}\n"
+                post(|body: String| async move {
+                    use axum::http::StatusCode;
+                    if body.contains("missing") {
+                        let e = r#"{"error":"pull model manifest: file does not exist"}"#;
+                        return (StatusCode::NOT_FOUND, e);
+                    }
+                    if body.contains("tail") {
+                        return (
+                            StatusCode::OK,
+                            "{\"status\":\"pulling\"}\n{\"error\":\"disk full\"}",
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        "{\"status\":\"pulling\",\"completed\":50,\"total\":100}\n\
+                         {\"status\":\"pulling\",\"completed\":100,\"total\":100}\n\
+                         {\"status\":\"success\"}\n",
+                    )
                 }),
             )
             .route("/api/tags", get(|| async { r#"{"models":[{"name":"gemma3:4b"}]}"# }))
@@ -296,7 +369,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(*seen.lock().unwrap(), [0.5, 1.0]);
-        let ollama = Ollama::start(root, || {});
+        let ollama = Ollama::start(root.clone());
         ollama.pull("gemma3:4b");
         for _ in 0..200 {
             let st = ollama.status.lock().unwrap().clone();
@@ -312,8 +385,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_pull_says_why() {
+        let root = fake_ollama().await;
+        let c = reqwest::Client::new();
+        let e = pull(&c, &root, "missing:1b", |_| {}).await.unwrap_err().to_string();
+        assert!(e.contains("404") && e.contains("file does not exist"), "{e}");
+        let e = pull(&c, &root, "tail:1b", |_| {}).await.unwrap_err().to_string();
+        assert_eq!(e, "disk full", "an error on the last line, with no newline after it");
+    }
+
+    #[tokio::test]
     async fn a_server_that_is_down_shows_as_down() {
-        let ollama = Ollama::start("http://127.0.0.1:9".into(), || {});
+        let ollama = Ollama::start("http://127.0.0.1:9".into());
+        ollama.refresh();
         for _ in 0..400 {
             if ollama.status.lock().unwrap().up.is_some() {
                 break;

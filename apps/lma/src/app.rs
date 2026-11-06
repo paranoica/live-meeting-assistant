@@ -113,6 +113,8 @@ struct Core {
     stt_threads: Vec<std::thread::JoinHandle<()>>,
     /// Keeps the local model loaded while it is the one that would answer.
     warming: Option<JoinHandle<()>>,
+    /// The local server and model `warming` keeps loaded.
+    warmed: Option<(String, String)>,
 }
 
 /// What a (re)started capture feeds into.
@@ -658,6 +660,7 @@ async fn core(
         feed,
         stt_threads,
         warming: None,
+        warmed: None,
     };
     core.warm_local();
     core.hub.status("listening");
@@ -997,13 +1000,18 @@ impl Core {
         let new_stt = stt(&cfg) != stt(&self.cfg);
         let new_source = cfg.audio.source != self.cfg.audio.source;
         self.cfg = cfg;
-        if new_route || new_stt {
-            self.warm_local();
-        }
         if new_stt {
+            // The local model goes first, or the new Whisper may find no room on the GPU.
+            self.unload_local();
             self.restart_recogniser();
-        } else if new_source && self.audio.is_some() {
-            self.restart_capture();
+            self.warm_local();
+        } else {
+            if new_route {
+                self.warm_local();
+            }
+            if new_source && self.audio.is_some() {
+                self.restart_capture();
+            }
         }
     }
 
@@ -1034,29 +1042,50 @@ impl Core {
     /// Whisper no room on the GPU.
     fn warm_local(&mut self) {
         const KEEP: Duration = Duration::from_secs(600);
-        if let Some(h) = self.warming.take() {
-            h.abort();
-        }
+        // Each answer through the OpenAI API resets Ollama's timer to its own five minutes.
+        const AGAIN: Duration = Duration::from_secs(240);
         let usable = self
             .cfg
             .ordered_providers()
             .ok()
             .and_then(|p| p.into_iter().find(|p| crate::llm::resolve_key(p).is_ok()));
-        let Some(p) = usable.filter(crate::local::is_ollama) else { return };
-        let Some(root) = crate::local::api_root(&p) else { return };
+        let next = usable
+            .filter(crate::local::is_ollama)
+            .and_then(|p| Some((crate::local::api_root(&p)?, p.model)));
+        if next != self.warmed {
+            self.unload_local();
+        } else if let Some(h) = self.warming.take() {
+            h.abort();
+        }
+        let Some((root, model)) = next else { return };
+        self.warmed = Some((root.clone(), model.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
         self.warming = Some(tokio::spawn(async move {
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             loop {
-                match crate::local::warm(&root, &p.model, KEEP).await {
-                    Ok(()) => tracing::info!(model = %p.model, "local model loaded"),
-                    Err(e) => tracing::warn!(model = %p.model, "local model not loaded: {e:#}"),
+                match crate::local::warm(&root, &model, KEEP).await {
+                    Ok(()) => tracing::info!(%model, "local model loaded"),
+                    Err(e) => tracing::warn!(%model, "local model not loaded: {e:#}"),
                 }
-                tokio::time::sleep(KEEP - Duration::from_secs(60)).await;
+                tokio::time::sleep(AGAIN).await;
             }
         }));
+    }
+
+    /// Stops keeping the local model loaded and takes it out of memory, waiting for that.
+    fn unload_local(&mut self) {
+        if let Some(h) = self.warming.take() {
+            h.abort();
+        }
+        let Some((root, model)) = self.warmed.take() else { return };
+        let gone = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(crate::local::unload(&root, &model))
+        });
+        if let Err(e) = gone {
+            tracing::warn!(%model, "local model not unloaded: {e:#}");
+        }
     }
 
     fn restart_capture(&mut self) {
@@ -1994,6 +2023,7 @@ mod tests {
             feed,
             stt_threads,
             warming: None,
+            warmed: None,
         }
     }
 

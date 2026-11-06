@@ -47,6 +47,8 @@ pub struct SettingsWindow {
     ollama: Option<crate::local::Ollama>,
     /// A model name typed in to pull.
     custom_model: String,
+    /// A model to switch to once its download has succeeded.
+    pending_model: Option<String>,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -82,6 +84,7 @@ impl SettingsWindow {
             tx,
             ollama: None,
             custom_model: String::new(),
+            pending_model: None,
         }
     }
 
@@ -481,9 +484,15 @@ impl SettingsWindow {
     /// Starts asking the local server once, with the window redrawn on every answer.
     fn ollama(&mut self, p: &crate::llm::ProviderConfig) -> Option<crate::local::Ollama> {
         if self.ollama.is_none() {
-            let root = crate::local::api_root(p)?;
-            let window = self.window.clone();
-            self.ollama = Some(crate::local::Ollama::start(root, move || window.request_redraw()));
+            let ollama = crate::local::Ollama::shared(&crate::local::api_root(p)?);
+            // Weak: a download going on must not keep a closed window alive.
+            let window = Arc::downgrade(&self.window);
+            ollama.on_change(move || {
+                if let Some(w) = window.upgrade() {
+                    w.request_redraw();
+                }
+            });
+            self.ollama = Some(ollama);
         }
         self.ollama.clone()
     }
@@ -532,6 +541,15 @@ impl SettingsWindow {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         let Some(ollama) = self.ollama(p) else { return };
         let st = ollama.status.lock().expect("ollama lock").clone();
+        if st.pulling.is_none()
+            && let Some(name) = self.pending_model.take()
+        {
+            if st.installed.iter().any(|n| n == &name) {
+                self.choose_local(&p.name, &name);
+            } else if st.error.is_none() {
+                self.pending_model = Some(name);
+            }
+        }
         ui.label(RichText::new(t("Локальная модель (Ollama)", "Local model (Ollama)")).strong());
         ui.label(
             RichText::new(t(
@@ -590,7 +608,7 @@ impl SettingsWindow {
                 .clicked()
             {
                 ollama.pull(&name);
-                self.choose_local(&p.name, &name);
+                self.pending_model = Some(name);
                 self.custom_model.clear();
             }
         });
