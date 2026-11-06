@@ -334,9 +334,13 @@ impl Overlay {
                 }
                 self.save_prefs();
             }
-            Action::DragStart => {
+            Action::DragStart(moved) => {
                 if let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) {
-                    self.drag = Some((p, self.pos));
+                    // Anchored where the button went down, so the panel does not lag the
+                    // pointer by the distance egui needed to tell a drag from a click.
+                    let px = moved * self.egui_ctx.pixels_per_point();
+                    let pressed = (p.0 - px.x.round() as i32, p.1 - px.y.round() as i32);
+                    self.drag = Some((pressed, self.pos));
                 }
             }
             Action::Drag => {

@@ -36,7 +36,8 @@ pub enum Action {
     Opacity(f32),
     Lang,
     Reset,
-    DragStart,
+    /// How far the pointer had moved since the press when the drag was recognised, in points.
+    DragStart(Vec2),
     Drag,
     DragEnd,
 }
@@ -61,10 +62,16 @@ pub fn draw(ui: &mut egui::Ui, v: &View) -> Vec<Action> {
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         // Registered first so every widget drawn later sits above it and keeps its clicks.
+        // egui still offers a press on a button to the drag widget below; one that also senses
+        // clicks only starts dragging once the pointer has really moved.
         if v.focus {
-            let handle = ui.interact(ui.max_rect(), ui.id().with("drag"), Sense::drag());
+            let handle = ui.interact(ui.max_rect(), ui.id().with("drag"), Sense::click_and_drag());
             if handle.drag_started() {
-                out.push(Action::DragStart);
+                let moved = ui.input(|i| {
+                    let p = &i.pointer;
+                    p.latest_pos().zip(p.press_origin()).map_or(Vec2::ZERO, |(now, at)| now - at)
+                });
+                out.push(Action::DragStart(moved));
             } else if handle.drag_stopped() {
                 out.push(Action::DragEnd);
             } else if handle.dragged() {
@@ -460,5 +467,71 @@ mod tests {
         assert_eq!(status_label(ru, "paused"), "Пауза");
         assert_eq!(status_label(Lang::En.text(), "asking"), "thinking");
         assert_eq!(status_label(ru, "claude failed: 529"), "claude failed: 529");
+    }
+
+    /// Runs one frame per step through `draw` in focus mode; a step is the pointer position
+    /// and, if any, the button change at it.
+    fn press_and_release(steps: &[((f32, f32), Option<bool>)]) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        let state = ViewState::default();
+        let view = View {
+            state: &state,
+            blocks: &[],
+            lang: Lang::En,
+            focus: true,
+            font: 16.0,
+            recorded: Duration::ZERO,
+        };
+        let mut out = Vec::new();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(960.0, 380.0));
+        for (i, &((x, y), button)) in std::iter::once(&((0.0, 0.0), None)).chain(steps).enumerate()
+        {
+            let pos = egui::pos2(x, y);
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = button {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                });
+            }
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(i as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| out.extend(draw(ui, &view)));
+        }
+        out
+    }
+
+    #[test]
+    fn a_click_on_a_button_with_a_shaky_hand_does_not_move_the_panel() {
+        let out = press_and_release(&[
+            ((60.0, 50.0), None),
+            ((60.0, 50.0), Some(true)),
+            ((61.0, 51.0), None),
+            ((62.0, 51.0), Some(false)),
+            ((62.0, 51.0), None),
+        ]);
+        assert_eq!(out, vec![Action::Core(Command::Record)]);
+    }
+
+    #[test]
+    fn dragging_the_background_moves_the_panel() {
+        let out = press_and_release(&[
+            ((480.0, 300.0), None),
+            ((480.0, 300.0), Some(true)),
+            ((530.0, 320.0), None),
+            ((580.0, 340.0), None),
+            ((580.0, 340.0), Some(false)),
+            ((580.0, 340.0), None),
+        ]);
+        assert_eq!(out.first(), Some(&Action::DragStart(Vec2::new(50.0, 20.0))), "{out:?}");
+        assert!(out.contains(&Action::Drag), "{out:?}");
+        assert_eq!(out.last(), Some(&Action::DragEnd), "{out:?}");
+        assert!(!out.iter().any(|a| matches!(a, Action::Core(_))), "{out:?}");
     }
 }
