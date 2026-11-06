@@ -1,0 +1,8 @@
+Tell me a bit about yourself and your last project.
+What's the difference between a process and a thread?
+How would you design a URL shortener?
+What is a database index, and when does it hurt performance?
+How would you track down a memory leak in production?
+Can you explain how garbage collection works in Java?
+Why are you looking to leave your current job?
+Do you have any questions for us?
