@@ -59,12 +59,17 @@ The default build recognises speech with Whisper large-v3-turbo on the GPU throu
 | `stt.engine` | Build | Model | Runs on |
 |---|---|---|---|
 | `whisper` (default) | default | `ggml-large-v3-turbo-q5_0.bin` | GPU (Vulkan); ~2.6 s per utterance on a GTX 1060 |
-| `parakeet` | `--no-default-features --features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
-| `gigaam` | `--no-default-features --features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
+| `parakeet` | `--features sherpa` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
+| `gigaam` | `--features sherpa` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
 
 On our recordings (Russian and English IT and medical text) Whisper made the fewest
-mistakes by far, and the only readable Russian-with-English-terms transcript. The two engine
-families cannot be built into one binary: their native libraries crash each other.
+mistakes by far, and the only readable Russian-with-English-terms transcript. With
+`--features sherpa` both families are in one binary; sherpa-onnx then comes as shared
+libraries, which the binary looks for beside itself or in `../lib/lma`:
+
+```sh
+install -Dm644 -t ~/.local/lib/lma target/release/libsherpa-onnx-c-api.so target/release/libonnxruntime.so
+```
 
 ```sh
 cd ~/.local/share/lma/models   # mkdir -p first

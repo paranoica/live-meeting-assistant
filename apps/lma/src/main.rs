@@ -22,13 +22,6 @@ mod wer;
 mod x11;
 
 use std::path::PathBuf;
-
-#[cfg(all(feature = "whisper", feature = "sherpa"))]
-compile_error!(
-    "build either `whisper` (the default) or `sherpa` (with --no-default-features): their \
-     native libraries crash each other in one binary"
-);
-
 use std::process::ExitCode;
 
 use config::Config;

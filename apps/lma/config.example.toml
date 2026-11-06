@@ -16,7 +16,7 @@ loopback_latency_ms = 20
 #          on Russian with English terms; about 2.6 s per utterance on a GTX 1060.
 # parakeet: NVIDIA Parakeet v3, Russian and English, on the CPU, ~0.5 s per utterance but
 #          more mistakes; gigaam: Sber GigaAM v3, Russian only. Both need a build with
-#          --no-default-features --features sherpa.
+#          --features sherpa.
 # placeholder: no recognition, only "[speech 2.0s]" markers.
 engine = "whisper"
 # model = "/path/to/model"   # default: the usual name in ~/.local/share/lma/models
