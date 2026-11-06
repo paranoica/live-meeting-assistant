@@ -125,7 +125,9 @@ struct Feed {
     started: Instant,
     auto: Arc<AtomicBool>,
     show_drafts: Arc<AtomicBool>,
-    /// The id of the newest utterance; ids stay unique across recogniser restarts.
+    /// Ids handed out; they stay unique across recogniser restarts.
+    next_id: Arc<AtomicU64>,
+    /// The newest utterance already waited for by the backlogs, which is what an ask reads.
     last_id: Arc<AtomicU64>,
     lanes: Lanes,
 }
@@ -300,6 +302,12 @@ fn spawn_recogniser(
         for old in after.lock().expect("recogniser handover lock").drain(..) {
             let _ = old.join();
         }
+        // Replaced again while it waited: not worth loading a model for.
+        let mut first = match jobs.try_recv() {
+            Ok(job) => Some(job),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        };
         let began = Instant::now();
         let mut engine = match load() {
             Ok(e) => {
@@ -326,7 +334,7 @@ fn spawn_recogniser(
             Pass::Final => &left.finals,
             Pass::Draft => &left.drafts,
         };
-        while let Ok(job) = jobs.recv() {
+        while let Some(job) = first.take().or_else(|| jobs.recv().ok()) {
             let t = Instant::now();
             let text = engine.as_mut().and_then(|e| match e.hear(&job.audio) {
                 Ok(h) => {
@@ -341,7 +349,16 @@ fn spawn_recogniser(
             // Only a final pass with a draft behind it has something to say about silence.
             let keeps_draft = pass == Pass::Final && left.draft_up.load(Ordering::SeqCst);
             if text.is_none() && !keeps_draft {
-                backlog.done(job.id);
+                match pass {
+                    // The words are still owed: the final text settles them, unless this
+                    // draft was meant to be the final text.
+                    Pass::Draft if !job.promote => {}
+                    Pass::Draft => backlog.done(job.id),
+                    Pass::Final => {
+                        left.finals.done(job.id);
+                        left.drafts.done(job.id);
+                    }
+                }
                 continue;
             }
             let h = Heard { pass, id: job.id, who: job.who, at: job.at, text, promote: job.promote };
@@ -391,10 +408,11 @@ async fn take_heard(mut heard: mpsc::Receiver<Heard>, feed: Listener) {
                 tr.confirm(h.id, h.at, h.who, h.text.as_deref())
             }
         };
-        match h.pass {
-            Pass::Final => feed.left.finals.done(h.id),
-            Pass::Draft => feed.left.drafts.done(h.id),
+        // A final text also settles a draft that never came.
+        if h.pass == Pass::Final {
+            feed.left.finals.done(h.id);
         }
+        feed.left.drafts.done(h.id);
         let Some(seg) = seg else { continue };
         if seg.draft && !feed.show_drafts.load(Ordering::Relaxed) {
             continue;
@@ -513,6 +531,7 @@ async fn core(
         started: Instant::now(),
         auto: Arc::new(AtomicBool::new(false)),
         show_drafts: Arc::new(AtomicBool::new(cfg.stt.show_drafts)),
+        next_id: Arc::new(AtomicU64::new(0)),
         last_id: Arc::new(AtomicU64::new(0)),
         lanes,
     };
@@ -719,9 +738,14 @@ async fn pipeline(
 /// Gives an utterance to the final pass and, in hybrid, to the draft pass. When the final
 /// pass is behind, the draft becomes the final text rather than the words being lost.
 fn hand_over(feed: &Feed, who: Option<Speaker>, at: Duration, audio: Vec<f32>) {
-    let id = feed.last_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let audio: Arc<[f32]> = audio.into();
-    let (lanes, left) = (&feed.lanes, &feed.lanes.left);
+    let id = feed.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    give(&feed.lanes, id, who, at, audio.into());
+    // Published only now that the backlogs hold it: an ask reading it must find it there.
+    feed.last_id.fetch_max(id, Ordering::SeqCst);
+}
+
+fn give(lanes: &Lanes, id: u64, who: Option<Speaker>, at: Duration, audio: Arc<[f32]>) {
+    let left = &lanes.left;
     left.finals.add(id);
     let job = Job { id, who, at, audio: audio.clone(), promote: false };
     let promote = match lanes.finals.try_send(job) {
@@ -740,9 +764,12 @@ fn hand_over(feed: &Feed, who: Option<Speaker>, at: Duration, audio: Vec<f32>) {
         }
         return;
     };
+    // Owed until the draft or the final text is in, so an ask on drafts still gets the words.
     left.drafts.add(id);
     if let Err(e) = drafts.try_send(Job { id, who, at, audio, promote }) {
-        left.drafts.done(id);
+        if promote {
+            left.drafts.done(id);
+        }
         if matches!(e, std::sync::mpsc::TrySendError::Full(_)) {
             tracing::warn!("quick drafts are behind; utterance {id} has none");
         }
@@ -1071,9 +1098,11 @@ async fn answer(
             return false;
         }
         let tr = transcript.lock().expect("transcript lock");
-        said.drafts.iter().any(|(id, draft)| {
-            tr.text_of(*id).is_some_and(|now| crate::transcript::changes_meaning(draft, now))
-        })
+        // Together, so a one-word filler does not count as a fifth of what was said.
+        let draft: Vec<&str> = said.drafts.iter().map(|(_, d)| d.as_str()).collect();
+        let now: Vec<&str> =
+            said.drafts.iter().map(|(id, d)| tr.text_of(*id).unwrap_or(d)).collect();
+        crate::transcript::changes_meaning(&draft.join(" "), &now.join(" "))
     };
     let first = prompt(&said.text, image.clone());
     match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
@@ -1380,6 +1409,7 @@ mod tests {
             started: Instant::now(),
             auto: Arc::new(AtomicBool::new(false)),
             show_drafts: Arc::new(AtomicBool::new(true)),
+            next_id: Arc::new(AtomicU64::new(0)),
             last_id: Arc::new(AtomicU64::new(0)),
             lanes,
         };
@@ -1515,6 +1545,48 @@ mod tests {
         let left = alone.feed.lanes.left.clone();
         settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
         assert_eq!(alone.transcript.lock().unwrap().render(100), "[00:00:01] only");
+    }
+
+    #[tokio::test]
+    async fn an_ask_on_drafts_still_gets_words_the_draft_missed() {
+        for draft in [fake("  ", 0), broken()] {
+            let r = rig(fake("Kubernetes или Nomad?", 200), Some(draft));
+            r.say(Some(Speaker::Them));
+            let left = r.feed.lanes.left.clone();
+            let upto = r.feed.last_id.load(Ordering::SeqCst);
+            assert_eq!(upto, 1);
+            settle(&left, upto, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+            let text = r.transcript.lock().unwrap().render(100);
+            assert_eq!(text, "[00:00:01] Them: Kubernetes или Nomad?");
+            r.until("settled", Rig::settled).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_setting_replaced_before_it_loaded_never_loads() {
+        let r = rig(fake("a", 0), None);
+        let Rig { feed, threads, .. } = r;
+        let loads = Arc::new(AtomicU64::new(0));
+        let probe = |n: Arc<AtomicU64>| -> Engine {
+            (
+                "probe".into(),
+                Box::new(move || {
+                    n.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(Fake { text: "c", delay: Duration::ZERO }) as Box<dyn Hear>)
+                }),
+            )
+        };
+        let hub = Hub::new(8);
+        let (middle, _rx, middle_threads) =
+            start_lanes(probe(loads.clone()), None, &hub, threads).unwrap();
+        drop(middle);
+        drop(feed);
+        for t in middle_threads {
+            while !t.is_finished() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        assert_eq!(loads.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

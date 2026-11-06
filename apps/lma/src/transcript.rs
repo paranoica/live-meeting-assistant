@@ -51,7 +51,7 @@ impl Transcript {
         // Drafts come in utterance order, so a kept mark below this one has lost its draft.
         self.kept.retain(|k| *k > id);
         let seg = Segment { id, at, who, text: text.to_owned(), draft };
-        self.segments.push(seg.clone());
+        self.insert(seg.clone());
         Some(seg)
     }
 
@@ -78,7 +78,7 @@ impl Transcript {
             }
             (None, Some(t)) => {
                 let seg = Segment { id, at, who, text: t.to_owned(), draft: false };
-                self.segments.push(seg.clone());
+                self.insert(seg.clone());
                 Some(seg)
             }
             (None, None) => {
@@ -102,6 +102,12 @@ impl Transcript {
 
     pub fn text_of(&self, id: u64) -> Option<&str> {
         self.find(id).map(|i| self.segments[i].text.as_str())
+    }
+
+    /// In utterance order: an utterance with no draft gets its text after later ones did.
+    fn insert(&mut self, seg: Segment) {
+        let at = self.segments.iter().rposition(|s| s.id < seg.id).map_or(0, |i| i + 1);
+        self.segments.insert(at, seg);
     }
 
     /// Recent utterances are the ones being corrected, so the search starts at the end.
@@ -191,14 +197,14 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
         out
     }
     fn norm(w: &str) -> String {
-        w.to_lowercase().replace('ё', "е")
+        match w.to_lowercase().replace('ё', "е") {
+            w if w == "okay" => "ok".to_owned(),
+            w => w,
+        }
     }
-    let latin = |t: &str| {
-        let l = t.chars().filter(char::is_ascii_alphabetic).count();
-        l > t.chars().filter(|c| c.is_alphabetic()).count() - l
-    };
     // In Russian speech a Latin word is a term; in English, a name or an abbreviation is.
-    let english = latin(accurate);
+    let cyrillic = |t: &str| t.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'));
+    let english = !cyrillic(draft) && !cyrillic(accurate);
     let term = |(w, opens): (&str, bool)| {
         w.chars().any(|c| c.is_ascii_digit())
             || (w.chars().count() >= 2 && w.chars().all(char::is_uppercase))
@@ -241,7 +247,7 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
         return true;
     }
     let changed = changed_a.count().max(changed_b.count());
-    changed * 5 > nb.len().max(1)
+    changed >= 2 && changed * 5 > nb.len()
 }
 
 /// Whether a transcribed line reads as a question to answer. Speech recognition usually adds
@@ -356,8 +362,24 @@ mod tests {
         ] {
             assert!(!changes_meaning(draft, accurate), "{draft} -> {accurate}");
         }
-        assert!(changes_meaning("", "Redis"), "a word only the accurate pass heard");
-        assert!(changes_meaning("ок", "ок да"), "one word of two is more than a fifth");
+        assert!(changes_meaning("упал", "Redis упал"), "a term only the accurate pass heard");
+        assert!(!changes_meaning("Redis", "redis"));
+        assert!(!changes_meaning("ок", "ок да"), "a single plain word is not worth a request");
+        assert!(!changes_meaning("Угу", "Ага."));
+        assert!(!changes_meaning("Okay, sure", "OK, sure"));
+    }
+
+    #[test]
+    fn text_with_no_draft_lands_in_utterance_order() {
+        let mut tr = Transcript::default();
+        tr.draft(2, t(5), Some(Speaker::Me), "ну");
+        tr.draft(3, t(6), Some(Speaker::Me), "да");
+        tr.confirm(1, t(3), Some(Speaker::Them), Some("Kubernetes или Nomad?"));
+        let ids: Vec<u64> = tr.segments.iter().map(|s| s.id).collect();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(tr.last_question(3), Some("Kubernetes или Nomad?"));
+        tr.confirm(4, t(8), None, Some("последнее"));
+        assert_eq!(tr.segments.last().unwrap().id, 4);
     }
 
     #[test]
