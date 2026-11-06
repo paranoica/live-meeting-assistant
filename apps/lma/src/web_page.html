@@ -69,11 +69,11 @@
   const T = {
     ru: { live:"на связи", reconnecting:"переподключение…", connecting:"подключение…", recording:"Запись", paused:"Пауза",
           hint:"Подсказка", solve:"Решение", task:"Задача на экране", empty:"Подсказка или решение появятся здесь",
-          conv:"Подсказка по разговору", they:"Собеседник",
+          conv:"Подсказка по разговору", they:"Собеседник", me:"Я",
           listening:"слушаю", asking:"думаю" },
     en: { live:"live", reconnecting:"reconnecting…", connecting:"connecting…", recording:"Recording", paused:"Paused",
           hint:"Hint", solve:"Solution", task:"Task on screen", empty:"A hint or a solution will show up here",
-          conv:"Hint on the conversation", they:"They",
+          conv:"Hint on the conversation", they:"They", me:"Me",
           listening:"listening", asking:"thinking" },
   };
   const $ = (id) => document.getElementById(id);
@@ -156,7 +156,8 @@
     $("who").textContent = s.provider ? s.provider + lat : (t[s.status] || s.status || "");
     $("rec").classList.toggle("on", s.recording);
     $("recl").textContent = s.recording ? t.recording : t.paused;
-    $("subs").textContent = s.subtitles.slice(-keep).join("\n");
+    $("subs").textContent = s.subtitles.slice(-keep)
+      .map((x) => (x.who ? `${x.who === "me" ? t.me : t.they}: ` : "") + x.text).join("\n");
     $("notice").textContent = s.notice || "";
     if (turnsStale) { turnsStale = false; renderTurns(t); }
     const q = s.show_question ? (s.question || (s.kind === "solve" ? t.task : "")) : "";
@@ -218,7 +219,7 @@
     const u = JSON.parse(m.data);
     switch (u.type) {
       case "snapshot": s = u.state; recBase = s.recorded_ms; recAt = Date.now(); turnsStale = true; break;
-      case "subtitle": if (s) s.subtitles = s.subtitles.concat([u.text]).slice(-keep); break;
+      case "subtitle": if (s) s.subtitles = s.subtitles.concat([{ who: u.who, text: u.text }]).slice(-keep); break;
       case "answer_start": if (s) { s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; } break;
       case "answer_delta": if (s) s.answer += u.text; break;
       case "answer_end": if (s) s.answering = false; break;

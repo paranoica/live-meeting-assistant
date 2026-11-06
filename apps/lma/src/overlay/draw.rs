@@ -549,9 +549,20 @@ fn subtitles(ui: &mut egui::Ui, v: &View) {
     if v.subtitle_lines == 0 {
         return;
     }
-    let lines: Vec<&String> = v.state.subtitles.iter().rev().take(v.subtitle_lines).collect();
+    let t = v.lang.text();
+    let lines: Vec<_> = v.state.subtitles.iter().rev().take(v.subtitle_lines).collect();
     for line in lines.into_iter().rev() {
-        ui.add(egui::Label::new(RichText::new(line).font(font(v, 0.9)).color(DIM)).truncate());
+        let mut job = LayoutJob::default();
+        let who = match line.who {
+            Some(crate::transcript::Speaker::Me) => Some(t.me),
+            Some(crate::transcript::Speaker::Them) => Some(t.they),
+            None => None,
+        };
+        if let Some(who) = who {
+            job.append(&format!("{who}: "), 0.0, plain(v, 0.9, FAINT));
+        }
+        job.append(&line.text, 0.0, plain(v, 0.9, DIM));
+        ui.add(egui::Label::new(job).truncate());
     }
 }
 

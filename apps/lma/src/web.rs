@@ -380,7 +380,7 @@ mod tests {
     #[tokio::test]
     async fn events_start_with_a_snapshot_then_stream_updates() {
         let (addr, hub, token) = start().await;
-        hub.subtitle("earlier");
+        hub.subtitle(None, "earlier");
         let resp = reqwest::get(format!("http://{addr}/events?t={token}")).await.unwrap();
         assert_eq!(resp.status(), 200);
         let mut body = resp.bytes_stream();
@@ -402,7 +402,7 @@ mod tests {
         }
         let first: serde_json::Value = serde_json::from_str(&events[0].data).unwrap();
         assert_eq!(first["type"], "snapshot");
-        assert_eq!(first["state"]["subtitles"][0], "earlier");
+        assert_eq!(first["state"]["subtitles"][0]["text"], "earlier");
         let third: serde_json::Value = serde_json::from_str(&events[2].data).unwrap();
         assert_eq!(third["type"], "answer_delta");
         assert_eq!(third["text"], "Hi");

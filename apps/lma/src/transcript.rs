@@ -2,9 +2,19 @@
 
 use std::time::Duration;
 
+/// Who said it: the microphone is the participant, the call's sound is everyone else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Speaker {
+    Me,
+    Them,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     pub at: Duration,
+    /// `None` when one mixed stream is captured and the voices cannot be told apart.
+    pub who: Option<Speaker>,
     pub text: String,
 }
 
@@ -15,12 +25,12 @@ pub struct Transcript {
 
 impl Transcript {
     /// Appends a segment; blank text is dropped.
-    pub fn push(&mut self, at: Duration, text: &str) -> bool {
+    pub fn push(&mut self, at: Duration, who: Option<Speaker>, text: &str) -> bool {
         let text = text.trim();
         if text.is_empty() {
             return false;
         }
-        self.segments.push(Segment { at, text: text.to_owned() });
+        self.segments.push(Segment { at, who, text: text.to_owned() });
         true
     }
 
@@ -29,12 +39,13 @@ impl Transcript {
         self.segments.len()
     }
 
-    /// The newest of the last `n` segments that reads as a question.
+    /// The newest of the last `n` segments that reads as a question someone else asked.
     pub fn last_question(&self, n: usize) -> Option<&str> {
         let start = self.segments.len().saturating_sub(n);
         self.segments[start..]
             .iter()
             .rev()
+            .filter(|s| s.who != Some(Speaker::Me))
             .map(|s| s.text.as_str())
             .find(|t| looks_like_question(t))
     }
@@ -53,8 +64,13 @@ impl Transcript {
         let mut omitted = false;
         for seg in self.segments.iter().rev().take_while(|s| s.at >= from) {
             let secs = seg.at.as_secs();
-            let line =
-                format!("[{:02}:{:02}:{:02}] {}", secs / 3600, secs / 60 % 60, secs % 60, seg.text);
+            let who = match seg.who {
+                Some(Speaker::Me) => "Me: ",
+                Some(Speaker::Them) => "Them: ",
+                None => "",
+            };
+            let (h, m, sec) = (secs / 3600, secs / 60 % 60, secs % 60);
+            let line = format!("[{h:02}:{m:02}:{sec:02}] {who}{}", seg.text);
             let cost = line.chars().count() + 1;
             if used + cost > max_chars {
                 omitted = true;
@@ -129,10 +145,35 @@ mod tests {
     }
 
     #[test]
+    fn the_model_sees_who_spoke() {
+        let mut tr = Transcript::default();
+        tr.push(t(1), Some(Speaker::Them), "how do you deploy?");
+        tr.push(t(2), Some(Speaker::Me), "with argo");
+        tr.push(t(3), None, "mixed stream");
+        let out = tr.render(1000);
+        assert!(out.contains("[00:00:01] Them: how do you deploy?"), "{out}");
+        assert!(out.contains("[00:00:02] Me: with argo"), "{out}");
+        assert!(out.contains("[00:00:03] mixed stream"), "{out}");
+    }
+
+    #[test]
+    fn my_own_questions_are_not_the_question_to_answer() {
+        let mut tr = Transcript::default();
+        tr.push(t(1), Some(Speaker::Them), "What is a mutex?");
+        tr.push(t(2), Some(Speaker::Me), "Can you repeat that?");
+        assert_eq!(tr.last_question(3), Some("What is a mutex?"));
+        tr.push(t(3), None, "Who owns the release?");
+        assert_eq!(tr.last_question(3), Some("Who owns the release?"), "unknown speaker counts");
+        let mut mine = Transcript::default();
+        mine.push(t(1), Some(Speaker::Me), "Is this the right link?");
+        assert_eq!(mine.last_question(3), None);
+    }
+
+    #[test]
     fn only_the_recent_window_is_sent() {
         let mut tr = Transcript::default();
         for (at, text) in [(10, "old"), (59, "edge before"), (60, "edge"), (100, "new")] {
-            tr.push(t(at), text);
+            tr.push(t(at), None, text);
         }
         let out = tr.render_since(10_000, t(60));
         assert!(out.contains("edge") && out.contains("new"), "{out}");
@@ -145,24 +186,24 @@ mod tests {
     #[test]
     fn blank_segments_are_dropped() {
         let mut tr = Transcript::default();
-        assert!(!tr.push(t(0), "   "));
-        assert!(!tr.push(t(0), ""));
+        assert!(!tr.push(t(0), None, "   "));
+        assert!(!tr.push(t(0), None, ""));
         assert_eq!(tr.len(), 0);
     }
 
     #[test]
     fn render_is_chronological_with_timestamps() {
         let mut tr = Transcript::default();
-        tr.push(t(5), "first");
-        tr.push(t(3725), "second");
+        tr.push(t(5), None, "first");
+        tr.push(t(3725), None, "second");
         assert_eq!(tr.render(1000), "[00:00:05] first\n[01:02:05] second");
     }
 
     #[test]
     fn render_keeps_the_newest_and_marks_the_cut() {
         let mut tr = Transcript::default();
-        tr.push(t(1), "old old old");
-        tr.push(t(2), "new");
+        tr.push(t(1), None, "old old old");
+        tr.push(t(2), None, "new");
         let out = tr.render(20);
         assert_eq!(out, "[earlier part of the meeting omitted for length]\n[00:00:02] new");
     }
@@ -175,7 +216,7 @@ mod tests {
     #[test]
     fn render_exact_fit_is_not_marked() {
         let mut tr = Transcript::default();
-        tr.push(t(0), "ab");
+        tr.push(t(0), None, "ab");
         let line_len = "[00:00:00] ab".len() + 1;
         assert!(!tr.render(line_len).contains("omitted"));
         assert!(tr.render(line_len - 1).contains("omitted"));
@@ -209,15 +250,15 @@ mod tests {
     fn last_question_takes_the_newest_question_among_the_last_few() {
         let mut tr = Transcript::default();
         assert_eq!(tr.last_question(3), None);
-        tr.push(t(1), "How old is the code?");
-        tr.push(t(2), "Why Rust?");
-        tr.push(t(3), "fine.");
+        tr.push(t(1), None, "How old is the code?");
+        tr.push(t(2), None, "Why Rust?");
+        tr.push(t(3), None, "fine.");
         assert_eq!(tr.last_question(3), Some("Why Rust?"));
         assert_eq!(tr.last_question(1), None, "only the last segment is looked at");
-        tr.push(t(4), "ok.");
-        tr.push(t(5), "sure.");
+        tr.push(t(4), None, "ok.");
+        tr.push(t(5), None, "sure.");
         assert_eq!(tr.last_question(3), None, "an old question is not shown");
-        tr.push(t(6), "[speech 2.0s, -21 dBFS]");
+        tr.push(t(6), None, "[speech 2.0s, -21 dBFS]");
         assert_eq!(tr.last_question(3), None);
     }
 }

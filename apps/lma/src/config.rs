@@ -99,7 +99,8 @@ pub struct LlmConfig {
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
 participant. You get the meeting transcript so far and, when available, a screenshot of their \
-screen. The transcript comes from speech recognition and may contain errors.";
+screen. Transcript lines marked Me are the participant, lines marked Them are the other \
+people in the call. The transcript comes from speech recognition and may contain errors.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

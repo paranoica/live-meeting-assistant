@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+use crate::transcript::Speaker;
 use tokio::sync::broadcast;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -14,6 +16,13 @@ pub enum AskKind {
     Hint,
     /// Solve the task on the screen.
     Solve,
+}
+
+/// One recognised utterance, newest last in `ViewState::subtitles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Subtitle {
+    pub who: Option<Speaker>,
+    pub text: String,
 }
 
 /// A finished ask, kept in the conversation feed until a new conversation starts.
@@ -39,7 +48,7 @@ pub const MAX_TURNS: usize = 40;
 /// What every view renders.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ViewState {
-    pub subtitles: VecDeque<String>,
+    pub subtitles: VecDeque<Subtitle>,
     /// Earlier asks of this conversation, oldest first; the current one is `kind`/`answer`.
     /// Shared, so publishing a streamed piece of the answer does not copy the whole feed.
     pub turns: Arc<Vec<Turn>>,
@@ -89,7 +98,7 @@ impl ViewState {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Update {
     Snapshot { state: Box<ViewState> },
-    Subtitle { text: String },
+    Subtitle { who: Option<Speaker>, text: String },
     AnswerStart { provider: Option<String> },
     AnswerDelta { text: String },
     AnswerEnd,
@@ -140,10 +149,10 @@ impl Hub {
         self.inner.state.lock().expect("hub state lock").stamped()
     }
 
-    pub fn subtitle(&self, text: &str) {
+    pub fn subtitle(&self, who: Option<Speaker>, text: &str) {
         let keep = self.inner.keep_subtitles;
-        self.apply(Update::Subtitle { text: text.to_owned() }, |s| {
-            s.subtitles.push_back(text.to_owned());
+        self.apply(Update::Subtitle { who, text: text.to_owned() }, |s| {
+            s.subtitles.push_back(Subtitle { who, text: text.to_owned() });
             while s.subtitles.len() > keep {
                 s.subtitles.pop_front();
             }
@@ -309,9 +318,10 @@ mod tests {
     fn subtitles_keep_only_the_newest() {
         let hub = Hub::new(2);
         for t in ["a", "b", "c"] {
-            hub.subtitle(t);
+            hub.subtitle(None, t);
         }
-        assert_eq!(hub.snapshot().subtitles, VecDeque::from(vec!["b".into(), "c".into()]));
+        let texts: Vec<String> = hub.snapshot().subtitles.into_iter().map(|s| s.text).collect();
+        assert_eq!(texts, ["b", "c"]);
     }
 
     #[test]
@@ -335,7 +345,7 @@ mod tests {
     #[test]
     fn subscribers_get_updates_in_order_and_late_ones_get_state() {
         let hub = Hub::new(3);
-        hub.subtitle("before");
+        hub.subtitle(None, "before");
         let (state, mut rx) = hub.subscribe();
         assert_eq!(state.subtitles.len(), 1);
         hub.answer_start(None);
@@ -352,7 +362,7 @@ mod tests {
         hub.set_notify(move |_| {
             c.fetch_add(1, Ordering::SeqCst);
         });
-        hub.subtitle("a");
+        hub.subtitle(None, "a");
         hub.status("ok");
         hub.new_conversation();
         assert_eq!(n.load(Ordering::SeqCst), 3);
@@ -577,6 +587,16 @@ mod tests {
         hub.answer_start(Some("claude"));
         hub.answer_delta("x");
         assert!(Arc::ptr_eq(&before.turns, &hub.snapshot().turns));
+    }
+
+    #[test]
+    fn subtitles_say_who_spoke_to_the_page() {
+        let hub = Hub::new(2);
+        let (_, mut rx) = hub.subscribe();
+        hub.subtitle(Some(Speaker::Them), "how do you deploy?");
+        let json = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
+        assert_eq!(json, serde_json::json!({"type": "subtitle", "who": "them", "text": "how do you deploy?"}));
+        assert_eq!(hub.snapshot().subtitles[0].who, Some(Speaker::Them));
     }
 
     #[test]

@@ -371,8 +371,8 @@ async fn pipeline(
             match text {
                 Ok(Ok(text)) if !text.trim().is_empty() => {
                     let at = feed.started.elapsed();
-                    if feed.transcript.lock().expect("transcript lock").push(at, &text) {
-                        feed.hub.subtitle(text.trim());
+                    if feed.transcript.lock().expect("transcript lock").push(at, None, &text) {
+                        feed.hub.subtitle(None, text.trim());
                     }
                     if feed.auto.load(Ordering::Relaxed)
                         && looks_like_question(&text)
