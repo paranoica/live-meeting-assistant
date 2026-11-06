@@ -71,6 +71,18 @@ impl Settings {
         Ok(())
     }
 
+    /// The config with these settings laid over, if the result is valid.
+    ///
+    /// # Errors
+    /// When a setting no longer fits the config, e.g. an order naming a removed provider.
+    pub fn merged(&self, base: &Config) -> anyhow::Result<Config> {
+        let mut cfg = base.clone();
+        self.apply(&mut cfg);
+        cfg.validate()?;
+        cfg.ordered_providers()?;
+        Ok(cfg)
+    }
+
     pub fn apply(&self, cfg: &mut Config) {
         fn set<T: Clone>(to: &mut T, from: Option<&T>) {
             if let Some(v) = from {
@@ -179,6 +191,22 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.trim(), "remember = false", "nothing but what was changed");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn settings_that_no_longer_fit_the_config_are_refused() {
+        let mut base = Config::default();
+        base.llm.providers = vec![provider("claude", "opus")];
+        let gone = Settings { order: Some(vec!["ollama".into()]), ..Settings::default() };
+        assert!(gone.merged(&base).is_err(), "a provider removed from the config");
+        let fine = Settings {
+            order: Some(vec!["claude".into()]),
+            remember: Some(false),
+            ..Settings::default()
+        };
+        let cfg = fine.merged(&base).unwrap();
+        assert!(!cfg.llm.remember);
+        assert!(Settings::default().merged(&base).is_ok());
     }
 
     #[test]

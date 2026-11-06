@@ -100,7 +100,9 @@ impl Utterer {
         }
         if cur.quiet_run >= END_FRAMES {
             let mut done = self.current.take().expect("an utterance is open");
-            let keep = done.frames.len() - (done.quiet_run - TAIL);
+            // After a 15 s cut the pause may have begun before the cut.
+            let quiet_here = (done.quiet_run - TAIL).min(done.frames.len());
+            let keep = done.frames.len() - quiet_here;
             let dropped = done.frames.split_off(keep);
             // The pause after it is what comes before the next one.
             self.before = dropped.into_iter().rev().take(PRE_ROLL).rev().collect();
@@ -114,8 +116,9 @@ impl Utterer {
             let start = cur.start_frame;
             let frames = std::mem::take(&mut cur.frames);
             cur.start_frame = start + frames.len() as u64;
-            // What follows the cut is the same speech, however short.
-            cur.speech = MIN_SPEECH;
+            // What follows a cut in mid-speech is the same speech, however short; a cut in a
+            // pause starts over, and the pause may well end the utterance with nothing in it.
+            cur.speech = if cur.quiet_run == 0 { MIN_SPEECH } else { 0 };
             out.push(Utterance { start: start * FRAME as u64, audio: frames.concat() });
         }
     }
@@ -196,6 +199,15 @@ mod tests {
         let mut u = Utterer::new(-45.0);
         let out = feed(&mut u, &[tone(15.2), quiet(1.0)]);
         assert_eq!(out.len(), 2, "the last 0.2 s is the end of a word, not a click");
+    }
+
+    #[test]
+    fn a_cut_inside_a_pause_between_words_does_not_break() {
+        let mut u = Utterer::new(-45.0);
+        // Speech up to just before the 15 s cut, then a pause that runs over it.
+        let out = feed(&mut u, &[tone(14.6), quiet(2.0), tone(1.0), quiet(1.0)]);
+        assert!(out.len() >= 2, "{}", out.len());
+        assert!((secs(out.last().unwrap()) - 1.51).abs() < 0.05, "the next phrase comes whole");
     }
 
     #[test]

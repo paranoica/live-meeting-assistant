@@ -62,7 +62,8 @@ impl Transcript {
         let mut lines: Vec<String> = Vec::new();
         let mut used = 0;
         let mut omitted = false;
-        for seg in self.segments.iter().rev().take_while(|s| s.at >= from) {
+        // Lines arrive as they are recognised, so a long one can come after a newer short one.
+        for seg in self.segments.iter().rev().filter(|s| s.at >= from) {
             let secs = seg.at.as_secs();
             let who = match seg.who {
                 Some(Speaker::Me) => "Me: ",
@@ -142,6 +143,19 @@ mod tests {
 
     fn t(secs: u64) -> Duration {
         Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn the_window_keeps_newer_lines_behind_an_older_one() {
+        let mut tr = Transcript::default();
+        // A long line from them finishes after a short one from me, so it is pushed second
+        // with an earlier time.
+        tr.push(t(70), Some(Speaker::Me), "short");
+        tr.push(t(50), Some(Speaker::Them), "long one");
+        tr.push(t(80), Some(Speaker::Me), "newest");
+        let out = tr.render_since(10_000, t(60));
+        assert!(out.contains("short") && out.contains("newest"), "{out}");
+        assert!(!out.contains("long one"), "{out}");
     }
 
     #[test]

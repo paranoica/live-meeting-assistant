@@ -23,7 +23,6 @@ mod x11;
 
 use std::path::PathBuf;
 
-use anyhow::Context as _;
 use std::process::ExitCode;
 
 use config::Config;
@@ -89,9 +88,14 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             let flags = Flags::parse(rest, &["--no-overlay", "--no-web"])?;
             let config_path = flags.config_path();
             let base = Config::load(&config_path)?;
-            let mut config = base.clone();
-            settings::Settings::load(&settings::Settings::path(&config_path)).apply(&mut config);
-            config.validate().context("settings.toml beside the config")?;
+            let settings_path = settings::Settings::path(&config_path);
+            let config = match settings::Settings::load(&settings_path).merged(&base) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("lma: {} ignored: {e:#}", settings_path.display());
+                    base.clone()
+                }
+            };
             app::run(app::Options {
                 config,
                 base,
