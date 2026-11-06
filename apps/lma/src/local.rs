@@ -30,10 +30,13 @@ pub fn known(name: &str) -> Option<&'static Known> {
     CATALOG.iter().find(|k| k.name == name)
 }
 
-/// Whether a provider is an Ollama server: an OpenAI-style base URL on Ollama's port.
+/// Whether a provider is an Ollama server: an OpenAI-style `.../v1` base URL on Ollama's port,
+/// or on any port for a provider named "ollama".
 pub fn is_ollama(p: &crate::llm::ProviderConfig) -> bool {
+    let Some(url) = p.base_url.as_deref().map(|u| u.trim_end_matches('/')) else { return false };
     p.kind == crate::llm::Kind::Openai
-        && p.base_url.as_deref().is_some_and(|u| u.trim_end_matches('/').ends_with(":11434/v1"))
+        && url.ends_with("/v1")
+        && (url.ends_with(":11434/v1") || p.name == "ollama")
 }
 
 /// Ollama's own API root for a provider's `.../v1` base URL.
@@ -303,6 +306,13 @@ mod tests {
         assert!(is_ollama(&provider(Some("http://localhost:11434/v1/"))));
         assert!(!is_ollama(&provider(Some("https://api.deepseek.com"))));
         assert!(!is_ollama(&provider(None)));
+        let named = |base: &str| {
+            let mut p = provider(Some(base));
+            p.name = "ollama".into();
+            p
+        };
+        assert!(is_ollama(&named("http://127.0.0.1:8080/v1")), "OLLAMA_HOST on another port");
+        assert!(!is_ollama(&named("https://api.example.com")));
     }
 
     #[test]

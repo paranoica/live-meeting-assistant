@@ -2027,6 +2027,59 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_local_model_leaves_the_gpu_before_whisper_reloads_and_comes_back_after() {
+        use axum::routing::post;
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = calls.clone();
+        let app = axum::Router::new().route(
+            "/api/generate",
+            post(move |body: String| {
+                let seen = seen.clone();
+                async move {
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    let what = if v["keep_alive"] == 0 { "unload" } else { "warm" };
+                    seen.lock().unwrap().push(format!("{what} {}", v["model"].as_str().unwrap()));
+                    "{}"
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let mut base = Config::load(std::path::Path::new("/nonexistent/lma/config.toml")).unwrap();
+        base.stt.engine = "placeholder".into();
+        base.llm.order = vec!["ollama".into()];
+        let ollama = base.llm.providers.iter_mut().find(|p| p.name == "ollama").unwrap();
+        ollama.base_url = Some(format!("http://127.0.0.1:{port}/v1"));
+        let mut core = core(base);
+        let wait = |n: usize| {
+            let calls = calls.clone();
+            async move {
+                for _ in 0..300 {
+                    if calls.lock().unwrap().len() >= n {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        };
+        core.warm_local();
+        wait(1).await;
+        assert_eq!(*calls.lock().unwrap(), ["warm gemma3:4b"]);
+        core.apply_settings(&Settings { words: Some("Kafka".into()), ..Settings::default() });
+        assert_eq!(calls.lock().unwrap()[1], "unload gemma3:4b", "out before the new recogniser");
+        wait(3).await;
+        assert_eq!(calls.lock().unwrap()[2], "warm gemma3:4b", "and back once it loaded");
+        let qwen = Settings {
+            models: [("ollama".to_owned(), "qwen2.5:3b".to_owned())].into(),
+            ..Settings::default()
+        };
+        core.apply_settings(&qwen);
+        wait(5).await;
+        assert_eq!(calls.lock().unwrap()[3..], ["unload gemma3:4b", "warm qwen2.5:3b"]);
+    }
+
     #[tokio::test]
     async fn settings_from_the_window_take_effect_without_a_restart() {
         let mut base = Config::default();
