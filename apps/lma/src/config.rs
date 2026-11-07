@@ -15,6 +15,23 @@ pub struct Config {
     pub overlay: OverlayConfig,
     pub web: WebConfig,
     pub hotkeys: HotkeyConfig,
+    pub session: SessionConfig,
+}
+
+/// What is kept of each meeting, in `~/.local/share/lma/sessions`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionConfig {
+    /// What was said and the hints, as Markdown.
+    pub save: bool,
+    /// The sound of both channels too, as WAV (~115 MB an hour each).
+    pub sound: bool,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self { save: true, sound: false }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]

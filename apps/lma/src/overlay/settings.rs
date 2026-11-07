@@ -27,6 +27,7 @@ enum Section {
     Models,
     Speech,
     Keys,
+    History,
 }
 
 pub struct SettingsWindow {
@@ -65,6 +66,10 @@ pub struct SettingsWindow {
     doc_status: Option<Vec<Option<(String, usize)>>>,
     /// The name being typed for a new profile.
     new_profile: Option<String>,
+    /// The meetings on record, read when History is opened.
+    past: Option<Vec<crate::session::Past>>,
+    /// The meeting whose delete button was pressed once.
+    confirm_delete: Option<String>,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -110,6 +115,8 @@ impl SettingsWindow {
             doc_path: String::new(),
             doc_status: None,
             new_profile: None,
+            past: None,
+            confirm_delete: None,
         }
     }
 
@@ -189,6 +196,7 @@ impl SettingsWindow {
                 (Section::Models, t("Модели", "Models")),
                 (Section::Speech, t("Распознавание", "Speech recognition")),
                 (Section::Keys, t("Горячие клавиши", "Shortcuts")),
+                (Section::History, t("История", "History")),
             ] {
                 if ui.selectable_label(self.section == s, label).clicked() {
                     self.section = s;
@@ -230,6 +238,7 @@ impl SettingsWindow {
                     Section::Models => self.models(ui, ru),
                     Section::Speech => self.speech(ui, ru),
                     Section::Keys => keys(ui, ru, hotkeys, &mut asks),
+                    Section::History => self.history(ui, ru),
                 }
             });
         });
@@ -323,6 +332,40 @@ impl SettingsWindow {
         {
             self.settings.screenshot = Some(shot);
             self.touch();
+        }
+        let mut save = cfg.session.save;
+        if ui
+            .checkbox(
+                &mut save,
+                t(
+                    "Сохранять историю созвонов (раздел «История»)",
+                    "Keep a record of each meeting (History)",
+                ),
+            )
+            .changed()
+        {
+            self.settings.save_sessions = Some(save);
+            self.touch();
+        }
+        let mut sound = cfg.session.sound;
+        if ui
+            .add_enabled(
+                save,
+                egui::Checkbox::new(&mut sound, t("…и записывать звук", "…and record the sound")),
+            )
+            .changed()
+        {
+            self.settings.record_sound = Some(sound);
+            self.touch();
+        }
+        if save && sound {
+            ui.label(
+                RichText::new(t(
+                    "~115 МБ в час на канал. Запись звонка во многих странах требует согласия собеседника.",
+                    "~115 MB an hour a channel. Recording a call needs the other side's consent in many countries.",
+                ))
+                .weak(),
+            );
         }
         ui.add_space(8.0);
         let lines_label = t("Строк субтитров на панели", "Subtitle lines on the panel");
@@ -686,6 +729,75 @@ impl SettingsWindow {
                 ))
                 .weak(),
             );
+        }
+    }
+
+    fn history(&mut self, ui: &mut egui::Ui, ru: bool) {
+        let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+        ui.heading(t("История", "History"));
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(t(
+                "Каждый созвон — папка: transcript.md, hints.md, summary.md после `lma summary`. Новый созвон начинается с «Нового разговора».",
+                "Each meeting is a folder: transcript.md, hints.md, summary.md after `lma summary`. New conversation starts the next one.",
+            ))
+            .weak(),
+        );
+        ui.horizontal(|ui| {
+            if ui.button(t("Обновить", "Refresh")).clicked() {
+                self.past = None;
+            }
+            if ui.button(t("Открыть папку историй", "Open the folder")).clicked()
+            {
+                open_dir(&crate::session::root());
+            }
+        });
+        ui.add_space(8.0);
+        let past =
+            self.past.get_or_insert_with(|| crate::session::list(&crate::session::root())).clone();
+        if past.is_empty() {
+            ui.label(RichText::new(t("Пока ни одного созвона.", "No meetings yet.")).weak());
+            return;
+        }
+        let mut gone = false;
+        for p in &past {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&p.name).strong());
+                let size = if p.bytes >= 1 << 20 {
+                    format!("{:.0} {}", p.bytes as f64 / f64::from(1 << 20), t("МБ", "MB"))
+                } else {
+                    format!("{} {}", p.bytes.div_ceil(1024), t("КБ", "KB"))
+                };
+                ui.label(RichText::new(size).weak());
+                if p.summary {
+                    ui.label(RichText::new(t("итог", "summary")).weak());
+                }
+                if p.sound {
+                    ui.label(RichText::new(t("звук", "sound")).weak());
+                }
+                if ui.small_button(t("открыть", "open")).clicked() {
+                    open_dir(&p.dir);
+                }
+                if self.confirm_delete.as_deref() == Some(p.name.as_str()) {
+                    if ui.small_button(t("точно удалить", "really delete")).clicked() {
+                        if let Err(e) = std::fs::remove_dir_all(&p.dir) {
+                            self.error = Some(format!("{e}"));
+                        }
+                        self.confirm_delete = None;
+                        gone = true;
+                    }
+                } else if ui.small_button(t("удалить", "delete")).clicked() {
+                    self.confirm_delete = Some(p.name.clone());
+                }
+            });
+            if !p.first.is_empty() {
+                let first: String = p.first.chars().take(120).collect();
+                ui.label(RichText::new(first.replace("**", "")).weak());
+            }
+        }
+        if gone {
+            self.past = None;
         }
     }
 
@@ -1173,6 +1285,20 @@ fn local_label(name: &str, installed: bool, ru: bool) -> String {
 
 /// A multi-line field with a character count and a "default" link; returns the new override
 /// (`None` back to the config) when something changed.
+/// Opens a folder in the desktop's file manager.
+fn open_dir(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let opened = std::process::Command::new("xdg-open")
+        .arg(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Err(e) = opened {
+        tracing::warn!("xdg-open {}: {e}", dir.display());
+    }
+}
+
 fn text_area(
     ui: &mut egui::Ui,
     ru: bool,

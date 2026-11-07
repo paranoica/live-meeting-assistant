@@ -162,6 +162,15 @@ Modelfile) gives more room and takes more video memory; LMA reads each model's w
 Ollama. When a cloud model is first in line and a local one may take over, LMA builds the
 prompt for both, and the local model gets the one that fits it.
 
+### Meeting history
+
+Each meeting is kept in `~/.local/share/lma/sessions/<date_time>/` (`[session] save = true`):
+`transcript.md` is written line by line as the words become final, so a crash loses nothing
+said before it; `hints.md` holds every hint and solution; `lma summary` writes `summary.md`. New
+conversation starts the next folder. With `sound = true` both channels are kept as
+`mic.wav` and `system.wav` (~115 MB an hour each); recording a call needs the other side's
+consent in many countries. The settings window lists the meetings under History.
+
 ### Kinds of call and profiles
 
 The settings window (Answers and prompts) picks the kind of call, which sets what a Hint and
@@ -190,6 +199,7 @@ your experience is answered from the CV. A cloud model gets up to 20 000 charact
 lma run                  # start; prints the phone page URL
 lma ask                  # Hint: answer the question just asked, or sum up
 lma solve                # Solve the task on the screen (code, a test question, an error)
+lma summary              # sum up the meeting so far, also into the session's summary.md
 lma question [TEXT]      # ask the model TEXT, or open a window to type it (Ctrl+Alt+Enter);
                          # the phone page has the same field. The meeting goes along as context
 lma toggle               # hide/show the overlay

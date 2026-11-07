@@ -20,6 +20,8 @@ pub(super) struct Feed {
     /// The call's voices heard so far; kept across recogniser restarts so numbers hold.
     pub(super) prints: Arc<Mutex<crate::voices::Prints>>,
     pub(super) lanes: Lanes,
+    /// The record of the meeting, when one is kept.
+    pub(super) journal: Arc<Mutex<Option<crate::session::Journal>>>,
 }
 
 /// The recognisers of the current engine setting: the final pass always, the draft pass in
@@ -383,6 +385,7 @@ pub(super) struct Listener {
     pub(super) auto: Arc<AtomicBool>,
     pub(super) show_drafts: Arc<AtomicBool>,
     pub(super) left: Left,
+    pub(super) journal: Arc<Mutex<Option<crate::session::Journal>>>,
 }
 
 impl Feed {
@@ -394,6 +397,7 @@ impl Feed {
             auto: self.auto.clone(),
             show_drafts: self.show_drafts.clone(),
             left: self.lanes.left.clone(),
+            journal: self.journal.clone(),
         }
     }
 }
@@ -440,6 +444,11 @@ pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
             continue;
         }
         feed.hub.subtitle(subtitle(&seg));
+        if !seg.draft
+            && let Some(j) = feed.journal.lock().expect("journal lock").as_mut()
+        {
+            j.line(seg.id, seg.at, seg.who, seg.voice, &seg.text);
+        }
         if !seg.draft
             && seg.who != Some(Speaker::Me)
             && feed.auto.load(Ordering::Relaxed)
@@ -488,6 +497,9 @@ pub(super) async fn pipeline(
         tokio::select! {
             block = rx.recv() => {
                 let Some((channel, samples)) = block else { break };
+                if let Some(j) = feed.journal.lock().expect("journal lock").as_mut() {
+                    j.sound(channel, &samples);
+                }
                 let (cut, who) = match channel {
                     Channel::Mic => (&mut mic, me),
                     Channel::System => (&mut system, them),

@@ -21,6 +21,8 @@ pub enum Command {
     PageQuestion(String),
     /// Opens the window to type a question in.
     OpenQuestion,
+    /// Sums up the meeting so far, into the session's summary.md too.
+    Summary,
     Solve,
     Focus,
     Record,
@@ -49,6 +51,7 @@ impl Command {
         Some(match s.trim() {
             "ask" | "trigger" => Self::Ask,
             "question" => Self::OpenQuestion,
+            "summary" => Self::Summary,
             "solve" => Self::Solve,
             "focus" => Self::Focus,
             "record" => Self::Record,
@@ -98,6 +101,7 @@ impl Command {
             Self::Ask => "ask",
             Self::Question(_) | Self::PageQuestion(_) => "question",
             Self::OpenQuestion => "question",
+            Self::Summary => "summary",
             Self::Solve => "solve",
             Self::Focus => "focus",
             Self::Record => "record",

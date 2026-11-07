@@ -130,6 +130,7 @@ fn rig(fin: Engine, draft: Option<Engine>) -> Rig {
         last_id: Arc::new(AtomicU64::new(0)),
         prints: prints(),
         lanes,
+        journal: Arc::default(),
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     Rig { hub, transcript, feed, asks, threads }
@@ -910,6 +911,7 @@ fn core(cfg: Config) -> Core {
         last_id: Arc::default(),
         prints: prints(),
         lanes,
+        journal: Arc::default(),
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     Core {
@@ -1093,6 +1095,7 @@ async fn a_replaced_recogniser_and_its_listener_end() {
         auto: Arc::new(AtomicBool::new(false)),
         show_drafts: Arc::new(AtomicBool::new(true)),
         left: lanes.left.clone(),
+        journal: Arc::default(),
     };
     let listening = tokio::spawn(take_heard(heard_rx, listener));
     drop(lanes);
@@ -1139,6 +1142,42 @@ async fn speech_on_each_stream_reaches_the_transcript_with_who_said_it() {
     assert!(subs[0].text.starts_with("[speech 1.") && !subs[0].draft, "{subs:?}");
     let text = r.transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
     assert!(text.contains("Me: [speech") && text.contains("Them: [speech"), "{text}");
+}
+
+/// What reaches the subtitles in final words reaches the session's transcript too, and the
+/// sound its WAV files when that is on.
+#[tokio::test]
+async fn the_meeting_is_written_to_the_session_as_it_is_said() {
+    let root = std::env::temp_dir().join(format!("lma-journal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let journal = crate::session::Journal::start(&root, true).unwrap();
+    let dir = journal.dir().to_path_buf();
+    let r = rig(fake("x", 0), None);
+    let (lanes, heard_rx, _t) =
+        start_recognisers(&placeholder(), &r.hub, &prints(), Vec::new()).unwrap();
+    let feed = Feed { lanes, journal: Arc::new(Mutex::new(Some(journal))), ..r.feed.clone() };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    let (tx, rx) = mpsc::channel::<Block>(64);
+    let (_flush, flush_rx) = mpsc::channel(1);
+    tokio::spawn(pipeline(rx, flush_rx, true, loud(), feed.clone()));
+    let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
+    for block in [speech.clone(), vec![0.0; 16_000]] {
+        tx.send((Channel::System, block)).await.unwrap();
+    }
+    let mut text = String::new();
+    for _ in 0..200 {
+        text = std::fs::read_to_string(dir.join("transcript.md")).unwrap_or_default();
+        if !text.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(text.starts_with("[00:00:0") && text.contains("**Them:** [speech 1."), "{text}");
+    assert_eq!(text.matches("**Them:**").count(), 1, "one line for one utterance: {text}");
+    feed.journal.lock().unwrap().take().unwrap().finish();
+    let sound = std::fs::read(dir.join("system.wav")).unwrap();
+    assert_eq!(sound.len(), 44 + 32_000 * 2, "both blocks of the call's sound");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn png(w: u32, h: u32) -> Vec<u8> {

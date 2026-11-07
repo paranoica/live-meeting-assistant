@@ -41,6 +41,10 @@ pub struct Settings {
     pub dictionaries: Option<Vec<String>>,
     pub words: Option<String>,
     pub show_drafts: Option<bool>,
+    /// `session.save`.
+    pub save_sessions: Option<bool>,
+    /// `session.sound`.
+    pub record_sound: Option<bool>,
     pub wait_for: Option<WaitFor>,
 }
 
@@ -186,6 +190,8 @@ impl Settings {
         set(&mut cfg.stt.dictionaries, self.dictionaries.as_ref());
         set(&mut cfg.stt.words, self.words.as_ref());
         set(&mut cfg.stt.show_drafts, self.show_drafts.as_ref());
+        set(&mut cfg.session.save, self.save_sessions.as_ref());
+        set(&mut cfg.session.sound, self.record_sound.as_ref());
         set(&mut cfg.llm.wait_for, self.wait_for.as_ref());
     }
 }

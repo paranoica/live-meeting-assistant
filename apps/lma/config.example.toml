@@ -116,6 +116,12 @@ bind = "auto"   # "auto" (LAN address; VPN, Docker and CGNAT skipped), "127.0.0.
 port = 47615
 tls = true
 
+[session]
+# Each meeting in ~/.local/share/lma/sessions/<date_time>/: transcript.md as it is said,
+# hints.md, summary.md after `lma summary`. A new session starts with New conversation.
+save = true
+sound = false         # mic.wav and system.wav too, ~115 MB an hour each; mind the law on recording calls
+
 [hotkeys]
 # GlobalShortcuts portal; GNOME asks once to confirm, and again when this list changes.
 portal = true

@@ -17,6 +17,7 @@ mod md;
 mod overlay;
 mod portal;
 mod presets;
+mod session;
 mod settings;
 mod stt;
 mod transcript;
@@ -39,6 +40,7 @@ USAGE:
     lma run [--config PATH] [--no-overlay] [--no-web]
     lma ask | solve | toggle | focus | record | auto | clear | url | status | quit
     lma question [TEXT]   ask the model TEXT, or open the window to type it in
+    lma summary           sum up the meeting so far, into the session's summary.md too
     lma zoom-in | zoom-out | opacity-up | opacity-down | settings | reset-view
     lma init-config [--force]
     lma check-config [--config PATH]

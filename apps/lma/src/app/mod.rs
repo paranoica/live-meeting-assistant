@@ -239,6 +239,7 @@ async fn core(
         last_id: Arc::new(AtomicU64::new(0)),
         prints,
         lanes,
+        journal: Arc::new(Mutex::new(start_journal(&cfg.session))),
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
@@ -302,10 +303,39 @@ async fn core(
     }
     // Before the runtime's own short shutdown: Ollama gets its time to stop its runners.
     tokio::task::block_in_place(|| core.ollama.stop());
+    if let Some(j) = core.feed.journal.lock().expect("journal lock").take() {
+        j.finish();
+    }
     drop(core.audio.take());
     let _ = std::fs::remove_file(&sock);
     tracing::info!("shutting down");
     Ok(())
+}
+
+/// What `lma summary` asks, in the meeting's language.
+const SUMMARY_RU: &str = "Подведи итог всего созвона только по его транскрипту, ничего не \
+добавляя: о чём говорили, что решили, что осталось открытым, кто что делает дальше. Если это было \
+собеседование: какие вопросы задали, как я ответил и что можно было ответить лучше.";
+const SUMMARY_EN: &str = "Sum up the whole meeting from its transcript alone, adding nothing: \
+what it was about, what was decided, what is still open, who does what next. If it was an \
+interview: the questions asked, how I answered and what I could have answered better.";
+
+/// A new record of the meeting when the settings keep one; a folder that cannot be made only
+/// costs the record.
+fn start_journal(cfg: &crate::config::SessionConfig) -> Option<crate::session::Journal> {
+    if !cfg.save {
+        return None;
+    }
+    match crate::session::Journal::start(&crate::session::root(), cfg.sound) {
+        Ok(j) => {
+            tracing::info!(dir = %j.dir().display(), "session record");
+            Some(j)
+        }
+        Err(e) => {
+            tracing::warn!("no session record: {e}");
+            None
+        }
+    }
 }
 
 /// Keeps the capture alive; dropping it stops it.
@@ -436,7 +466,21 @@ impl Core {
                 self.ask_gen.fetch_add(1, Ordering::SeqCst);
                 self.hub.new_conversation();
                 self.hub.status(self.idle_status());
+                self.restart_journal();
                 "ok".into()
+            }
+            Command::Summary => {
+                // With nothing said, a model makes a meeting up.
+                if self.transcript.lock().expect("transcript lock").len() == 0 {
+                    let note = "nothing was said yet: no summary";
+                    self.hub.notice(Some(note));
+                    return format!("err {note}");
+                }
+                let words = self.transcript.lock().expect("transcript lock").last_words(30);
+                let ask =
+                    if language_of(&words) == Some("English") { SUMMARY_EN } else { SUMMARY_RU };
+                self.ask_typed(AskKind::Hint, Some(ask.into()), false);
+                "ok summing up".into()
             }
             Command::ZoomIn => self.to_overlay(UiEvent::Zoom(ZOOM_STEP)),
             Command::ZoomOut => self.to_overlay(UiEvent::Zoom(-ZOOM_STEP)),
@@ -521,7 +565,13 @@ impl Core {
         };
         let new_stt = stt(&cfg) != stt(&self.cfg);
         let new_source = cfg.audio.source != self.cfg.audio.source;
+        let session = |c: &Config| (c.session.save, c.session.sound);
+        let new_session = session(&cfg) != session(&self.cfg);
         self.cfg = cfg;
+        // Turned off, the record stops at once; turned on or with sound, a new one begins.
+        if new_session {
+            self.restart_journal();
+        }
         if new_stt {
             // The local model goes first, or the new Whisper may find no room on the GPU.
             self.unload_local();
@@ -703,6 +753,15 @@ impl Core {
     }
 
     /// Starts a new answer, cancelling one still streaming.
+    /// Ends the meeting's record and starts the next one, as settings say.
+    fn restart_journal(&self) {
+        let mut journal = self.feed.journal.lock().expect("journal lock");
+        if let Some(j) = journal.take() {
+            j.finish();
+        }
+        *journal = start_journal(&self.cfg.session);
+    }
+
     fn ask(&mut self, kind: AskKind) {
         self.ask_typed(kind, None, true);
     }
@@ -726,6 +785,8 @@ impl Core {
         let llm = self.cfg.llm.clone();
         let (budget, fallback) = budgets(&self.cfg, &self.windows.lock().expect("windows lock"));
         let started = self.feed.started;
+        let journal = self.feed.journal.clone();
+        let summary = matches!(&typed, Some(q) if q == SUMMARY_RU || q == SUMMARY_EN);
         let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let live = self.ask_gen.clone();
         let current = move || live.load(Ordering::SeqCst) == mine;
@@ -774,7 +835,22 @@ impl Core {
                 return;
             }
             match result {
-                Ok(()) => hub.answer_end(),
+                Ok(()) => {
+                    hub.answer_end();
+                    let s = hub.snapshot();
+                    if let Some(j) = journal.lock().expect("journal lock").as_ref() {
+                        let title = match (kind, summary) {
+                            (_, true) => "Summary",
+                            (AskKind::Hint, _) => "Hint",
+                            (AskKind::Solve, _) => "Solve",
+                        };
+                        let question = if summary { None } else { s.question.as_deref() };
+                        j.hint(started.elapsed(), title, question, &s.answer);
+                        if summary {
+                            j.summary(&s.answer);
+                        }
+                    }
+                }
                 Err(e) => hub.error(&e.to_string()),
             }
             hub.status(if hub.snapshot().recording { "listening" } else { "paused" });
