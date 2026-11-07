@@ -3,7 +3,6 @@
 pub mod utter;
 #[cfg(feature = "sherpa")]
 pub mod vad;
-pub mod virtual_sink;
 
 use std::thread::JoinHandle;
 
@@ -25,8 +24,6 @@ pub const SAMPLE_RATE: u32 = 16_000;
 pub enum Plan {
     /// The default source (mic) and/or the monitor of the default sink (system output).
     Streams { mic: bool, system: bool },
-    /// The monitor of one named sink (the virtual mix).
-    SinkMonitor(String),
 }
 
 /// A block of samples from one stream.
@@ -94,14 +91,11 @@ fn run(
     match plan {
         Plan::Streams { mic, system } => {
             if *mic {
-                streams.push(open(&core, Channel::Mic, None, tx)?);
+                streams.push(open(&core, Channel::Mic, false, tx)?);
             }
             if *system {
-                streams.push(open(&core, Channel::System, Some(None), tx)?);
+                streams.push(open(&core, Channel::System, true, tx)?);
             }
-        }
-        Plan::SinkMonitor(sink) => {
-            streams.push(open(&core, Channel::Mic, Some(Some(sink.as_str())), tx)?);
         }
     }
     tracing::info!(?plan, "audio capture running");
@@ -110,12 +104,11 @@ fn run(
     Ok(())
 }
 
-/// `monitor`: `None` captures a source; `Some(None)` the default sink's monitor;
-/// `Some(Some(name))` the monitor of that sink.
+/// `monitor`: the default sink's monitor rather than the default source.
 fn open(
     core: &pw::core::CoreRc,
     channel: Channel,
-    monitor: Option<Option<&str>>,
+    monitor: bool,
     tx: &mpsc::Sender<Block>,
 ) -> anyhow::Result<(pw::stream::StreamRc, pw::stream::StreamListener<StreamData>)> {
     let mut props = pw::properties::properties! {
@@ -125,11 +118,8 @@ fn open(
         *pw::keys::APP_NAME => "LMA",
         *pw::keys::NODE_NAME => match channel { Channel::Mic => "lma-mic", Channel::System => "lma-system" },
     };
-    if let Some(target) = monitor {
+    if monitor {
         props.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
-        if let Some(name) = target {
-            props.insert(*pw::keys::TARGET_OBJECT, name);
-        }
     }
     let stream = pw::stream::StreamRc::new(core.clone(), "lma-capture", props)?;
     let listener = stream

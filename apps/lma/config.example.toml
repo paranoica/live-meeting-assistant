@@ -2,14 +2,9 @@
 # Every key is optional; missing keys take the defaults shown here.
 
 [audio]
-# "pipewire": mic and system output captured as two PipeWire streams; the mic is "me", the
-#             call's sound is "them". Nothing in the system audio graph changes.
-# "virtual-sink": a null sink named `sink_name` with the mic and the default sink's monitor
-#             looped into it (pactl); one mixed stream, so voices are not told apart.
-mode = "pipewire"
+# The mic and the system output are captured as two PipeWire streams: the mic is "me", the
+# call's sound is "them". Nothing in the system audio graph changes.
 source = "both"       # both | system (the mic is never opened) | mic
-sink_name = "lma_mix"
-loopback_latency_ms = 20
 
 [stt]
 # hybrid:  every phrase goes to Parakeet (CPU, ~0.4 s) and Whisper (GPU, ~1.6 s). Subtitles
@@ -20,10 +15,10 @@ loopback_latency_ms = 20
 #          with auto and ggml-small-q5_1.bin in the models directory (it picks the language),
 #          2.6 s with auto and no small model.
 # parakeet: NVIDIA Parakeet v3 alone, Russian and English, on the CPU, ~0.5 s per utterance
-#          but more mistakes; gigaam: Sber GigaAM v3, Russian only.
+#          but more mistakes.
 # placeholder: no recognition, only "[speech 2.0s]" markers.
 engine = "hybrid"
-# model = "/path/to/model"         # Whisper's file (or Parakeet's/GigaAM's directory when alone)
+# model = "/path/to/model"         # Whisper's file (or Parakeet's directory when alone)
 # draft_model = "/path/to/parakeet"  # Parakeet's directory in hybrid
 # default for both: the usual name in ~/.local/share/lma/models
 show_drafts = true    # hybrid: show the draft until Whisper's text replaces it
@@ -31,7 +26,7 @@ vad = "silero"        # how speech is cut into phrases: silero (a voice detector
                       # | loudness (no model; also takes music or noise for speech)
 voices = true         # number the call's voices ("Собеседник 2") with nemo_en_titanet_small.onnx
 gpu = true            # whisper only
-threads = 2           # parakeet and gigaam
+threads = 2           # parakeet
 silence_dbfs = -45.0  # quieter than this is not speech
 language = "auto"     # auto (Russian or English per utterance) | ru | en
 dictionaries = ["it"] # term lists that help spell domain words: it, med

@@ -268,15 +268,6 @@ impl SettingsWindow {
             self.settings.source = Some(source);
             self.touch();
         }
-        if cfg.audio.mode == crate::config::AudioMode::VirtualSink {
-            ui.label(
-                RichText::new(t(
-                    "В режиме virtual-sink слышно всё вместе; источник не выбирается.",
-                    "In virtual-sink mode everything is one stream; the source cannot be chosen.",
-                ))
-                .weak(),
-            );
-        }
         ui.add_space(8.0);
         let mut secs = cfg.llm.context_secs;
         let secs_label = |s: u32| match s {
@@ -855,10 +846,6 @@ impl SettingsWindow {
                     "Parakeet v3 — русский и английский, процессор",
                     "Parakeet v3: Russian and English, CPU",
                 ),
-            ));
-            engines.push((
-                "gigaam",
-                t("GigaAM v3 — только русский, процессор", "GigaAM v3: Russian only, CPU"),
             ));
         }
         if cfg!(feature = "whisper") {

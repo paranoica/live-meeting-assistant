@@ -10,9 +10,8 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::audio::virtual_sink::{SystemPactl, VirtualSink};
 use crate::audio::{Block, Capture, Channel, Cutter, Plan, SAMPLE_RATE};
-use crate::config::{AudioMode, AudioSource, Config, SttConfig, WaitFor};
+use crate::config::{AudioSource, Config, SttConfig, WaitFor};
 use crate::control::{self, Command};
 use crate::hub::{AskKind, Hub, Subtitle, Turn};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
@@ -732,7 +731,7 @@ async fn core(
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
-    // Handlers first: a Ctrl+C while the virtual sink is loading must still run cleanup.
+    // Handlers first: a Ctrl+C while capture is starting must still run cleanup.
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let audio = Some(start_audio(&cfg, feed.clone())?);
@@ -797,11 +796,9 @@ async fn core(
     Ok(())
 }
 
-/// Keeps the capture and, in virtual-sink mode, the null sink alive; dropping it undoes both,
-/// capture first.
+/// Keeps the capture alive; dropping it stops it.
 struct AudioGuard {
     _capture: Capture,
-    _sink: Option<VirtualSink<SystemPactl>>,
     /// Asks the pipeline to end the utterances in progress now.
     flush: mpsc::Sender<oneshot::Sender<()>>,
 }
@@ -869,30 +866,16 @@ fn auto_available(cfg: &Config) -> bool {
 }
 
 fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
-    let (sink, plan) = match cfg.audio.mode {
-        AudioMode::Pipewire => {
-            let src = cfg.audio.source;
-            (
-                None,
-                Plan::Streams { mic: src != AudioSource::System, system: src != AudioSource::Mic },
-            )
-        }
-        AudioMode::VirtualSink => {
-            let mut vs =
-                VirtualSink::new(SystemPactl, &cfg.audio.sink_name, cfg.audio.loopback_latency_ms);
-            let sink = vs.start().map_err(|e| anyhow::anyhow!(e))?;
-            (Some(vs), Plan::SinkMonitor(sink))
-        }
-    };
-    let labelled = matches!(plan, Plan::Streams { .. });
+    let src = cfg.audio.source;
+    let plan = Plan::Streams { mic: src != AudioSource::System, system: src != AudioSource::Mic };
     let (tx, rx) = mpsc::channel::<Block>(256);
     let capture = Capture::start(plan, tx, feed.errors.clone())?;
     let (flush, flush_rx) = mpsc::channel(2);
     let cut = || Cutter::new(cfg.stt.silence_dbfs, crate::stt::vad_path(&cfg.stt).as_deref());
     let cutters = (cut(), cut());
     tracing::info!(silero = cutters.0.is_silero(), "speech cutting");
-    tokio::spawn(pipeline(rx, flush_rx, labelled, cutters, feed));
-    Ok(AudioGuard { _capture: capture, _sink: sink, flush })
+    tokio::spawn(pipeline(rx, flush_rx, true, cutters, feed));
+    Ok(AudioGuard { _capture: capture, flush })
 }
 
 /// Cuts each stream into utterances and hands them to the recogniser. With separate streams
@@ -1260,8 +1243,7 @@ impl Core {
         }
     }
 
-    /// Pausing really stops the capture (and removes the virtual sink), so the microphone is
-    /// released, not just ignored.
+    /// Pausing really stops the capture, so the microphone is released, not just ignored.
     fn toggle_recording(&mut self) -> String {
         let answering = self.hub.snapshot().answering;
         if self.audio.take().is_some() {

@@ -77,7 +77,6 @@ video memory did not stop it.
 | `hybrid` (default) | both below | Parakeet ~1.2 GB RAM and ~3% CPU on top of Whisper |
 | `whisper` | `ggml-large-v3-turbo-q5_0.bin`, optionally `ggml-small-q5_1.bin` | GPU (Vulkan); ~1.7 s per utterance on a GTX 1060 |
 | `parakeet` | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | CPU; ru, en and more; ~0.5 s, more mistakes |
-| `gigaam` | `sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16` | CPU; Russian only |
 
 With `stt.language = "auto"` the language of each utterance has to be detected first. Whisper
 small (`ggml-small-q5_1.bin`, 190 MB) does that in ~0.3 s when it is in the models directory;
@@ -227,15 +226,12 @@ system output ────┘  (monitor of the default sink)
   hotkey / `lma ask` ──► screenshot (portal) + transcript ──► LLM router ──► overlay + phone page
 ```
 
-- **Audio.** Default `mode = "pipewire"`: two capture streams, the microphone ("me") and the
-  system output ("them"), kept apart; nothing in the system audio graph changes.
-  `audio.source = "system"` never opens the microphone. `mode = "virtual-sink"`: a `module-null-sink` named `lma_mix` with
-  the mic and the default sink's monitor looped into it via `pactl`, visible in pavucontrol and
-  unloaded on exit (loopbacks first, so nothing ever plays the mic aloud). After a crash
-  (`kill -9`) the next start removes the leftovers.
+- **Audio.** Two PipeWire capture streams, the microphone ("me") and the system output
+  ("them"), kept apart; nothing in the system audio graph changes. `audio.source = "system"`
+  never opens the microphone.
 - **Speech to text.** Each stream is cut into utterances by loudness (`audio/utter.rs`: 600 ms
   of quiet ends one, 15 s at most) and recognised one at a time on a thread of its own
-  (`stt.rs`: Whisper, Parakeet, GigaAM or the placeholder). The transcript the model gets marks
+  (`stt.rs`: Whisper, Parakeet or the placeholder). The transcript the model gets marks
   each line `Me:` or `Them:`.
 - **LLM.** `llm/` speaks three wire dialects — Anthropic Messages, OpenAI Chat Completions (also
   DeepSeek, OpenRouter, Ollama, LM Studio, vLLM) and Gemini — with streaming. Providers are

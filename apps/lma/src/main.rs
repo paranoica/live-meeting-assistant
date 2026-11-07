@@ -126,7 +126,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             let flags = Flags::parse(rest, &[])?;
             let path = flags.config_path();
             let cfg = Config::load(&path)?;
-            println!("{}: ok (audio: {:?})", path.display(), cfg.audio.mode);
+            println!("{}: ok (audio: {:?})", path.display(), cfg.audio.source);
             #[cfg(feature = "whisper")]
             for g in stt::whisper::gpus() {
                 let kind = if g.integrated { ", built in" } else { "" };

@@ -29,7 +29,6 @@ pub fn model_path(cfg: &SttConfig) -> PathBuf {
     let name = match cfg.engine.as_str() {
         "whisper" => "ggml-large-v3-turbo-q5_0.bin",
         "parakeet" => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-        "gigaam" => "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
         _ => "",
     };
     crate::config::Config::data_dir().join("models").join(name)
@@ -225,7 +224,7 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
             Box::new(whisper)
         }
         #[cfg(feature = "sherpa")]
-        "parakeet" | "gigaam" => {
+        "parakeet" => {
             let path = need(&model_path(cfg))?;
             Box::new(sherpa::Sherpa::new(&path, cfg.threads)?)
         }
@@ -923,11 +922,9 @@ pub mod sherpa {
 
     use super::{Hear, Heard};
 
-    /// A NeMo transducer (Parakeet, GigaAM) through sherpa-onnx, on the CPU.
+    /// A NeMo transducer (Parakeet) through sherpa-onnx, on the CPU.
     pub struct Sherpa {
         recognizer: OfflineRecognizer,
-        /// What the model can only be: GigaAM knows Russian alone.
-        lang: Option<&'static str>,
     }
 
     impl Sherpa {
@@ -962,9 +959,7 @@ pub mod sherpa {
             config.model_config.num_threads = threads;
             let recognizer = OfflineRecognizer::create(&config)
                 .with_context(|| format!("sherpa-onnx could not load {}", dir.display()))?;
-            let name = dir.to_string_lossy().to_lowercase();
-            let lang = (name.contains("giga-am") || name.contains("russian")).then_some("ru");
-            Ok(Self { recognizer, lang })
+            Ok(Self { recognizer })
         }
     }
 
@@ -974,7 +969,7 @@ pub mod sherpa {
             stream.accept_waveform(crate::audio::SAMPLE_RATE as i32, audio);
             self.recognizer.decode(&stream);
             let text = stream.get_result().map(|r| r.text).unwrap_or_default();
-            Ok(Heard { text: text.trim().to_owned(), lang: self.lang })
+            Ok(Heard { text: text.trim().to_owned(), lang: None })
         }
     }
 }

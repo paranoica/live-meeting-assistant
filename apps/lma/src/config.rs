@@ -17,15 +17,6 @@ pub struct Config {
     pub hotkeys: HotkeyConfig,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AudioMode {
-    /// Two PipeWire capture streams mixed in-process; touches nothing in the audio graph.
-    Pipewire,
-    /// A `module-null-sink` plus two loopbacks via pactl, captured as one source.
-    VirtualSink,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioSource {
@@ -39,32 +30,26 @@ pub enum AudioSource {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AudioConfig {
-    pub mode: AudioMode,
+    /// Only "pipewire" is left: two capture streams, nothing in the audio graph changed. Kept
+    /// so configs written before still load.
+    pub mode: Option<String>,
     /// Which sounds to listen to; with `system` alone the microphone is never opened.
     pub source: AudioSource,
-    pub sink_name: String,
-    pub loopback_latency_ms: u32,
 }
 
 impl Default for AudioConfig {
     fn default() -> Self {
-        Self {
-            mode: AudioMode::Pipewire,
-            source: AudioSource::Both,
-            sink_name: "lma_mix".into(),
-            loopback_latency_ms: 20,
-        }
+        Self { mode: None, source: AudioSource::Both }
     }
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SttConfig {
-    /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU), `gigaam`
-    /// (Russian, CPU) or `hybrid` (Parakeet's quick draft, then Whisper's text in its place);
+    /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU) or `hybrid` (Parakeet's quick draft, then Whisper's text in its place);
     /// all but the placeholder need the matching build features.
     pub engine: String,
-    /// The model file (whisper, and Whisper in hybrid) or directory (parakeet, gigaam); unset
+    /// The model file (whisper, and Whisper in hybrid) or directory (parakeet); unset
     /// uses the default name in `~/.local/share/lma/models`.
     pub model: Option<PathBuf>,
     /// Parakeet's directory in hybrid; unset uses the default name.
@@ -79,7 +64,7 @@ pub struct SttConfig {
     pub vad: String,
     /// Whisper on the GPU.
     pub gpu: bool,
-    /// CPU threads for parakeet and gigaam.
+    /// CPU threads for parakeet.
     pub threads: i32,
     pub silence_dbfs: f32,
     /// `auto` picks Russian or English per utterance.
@@ -484,15 +469,16 @@ impl Config {
         for name in &self.llm.order {
             anyhow::ensure!(named.insert(name), "llm.order names {name:?} twice");
         }
+        if let Some(mode) = self.audio.mode.as_deref() {
+            anyhow::ensure!(
+                mode == "pipewire",
+                "audio.mode {mode:?} is gone: LMA always captures through PipeWire now; remove \
+                 the line"
+            );
+        }
         anyhow::ensure!(
-            self.audio.sink_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-                && !self.audio.sink_name.is_empty(),
-            "audio.sink_name may hold only letters, digits, '_' and '-'"
-        );
-        anyhow::ensure!(
-            ["placeholder", "whisper", "parakeet", "gigaam", "hybrid"]
-                .contains(&self.stt.engine.as_str()),
-            "stt.engine must be placeholder, whisper, parakeet, gigaam or hybrid"
+            ["placeholder", "whisper", "parakeet", "hybrid"].contains(&self.stt.engine.as_str()),
+            "stt.engine must be placeholder, whisper, parakeet or hybrid"
         );
         anyhow::ensure!(
             ["silero", "loudness"].contains(&self.stt.vad.as_str()),
@@ -611,7 +597,7 @@ mod tests {
     #[test]
     fn missing_file_gives_defaults_with_claude_then_a_local_model() {
         let cfg = Config::load(Path::new("/nonexistent/lma/config.toml")).unwrap();
-        assert_eq!(cfg.audio.mode, AudioMode::Pipewire);
+        assert_eq!(cfg.audio.mode, None);
         let p = &cfg.llm.providers;
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].model, "claude-opus-5-5");
@@ -671,12 +657,20 @@ mod tests {
     }
 
     #[test]
+    fn a_config_written_for_the_pipewire_mode_still_loads_and_virtual_sink_says_why_not() {
+        assert!(parse("[audio]\nmode = \"pipewire\"\nsource = \"mic\"\n").is_ok());
+        let e = parse("[audio]\nmode = \"virtual-sink\"\n").unwrap_err().to_string();
+        assert!(e.contains("always captures through PipeWire"), "{e}");
+    }
+
+    #[test]
     fn unknown_keys_and_bad_values_are_rejected() {
         assert!(parse("[audio]\nmod = \"pipewire\"\n").is_err());
         assert!(parse("[audio]\nsource = \"speakers\"\n").is_err());
         assert!(parse("[stt]\nengine = \"vosk\"\n").is_err());
         assert!(parse("[stt]\nlanguage = \"de\"\n").is_err());
-        assert!(parse("[audio]\nsink_name = \"x y\"\n").is_err());
+        assert!(parse("[audio]\nsink_name = \"lma_mix\"\n").is_err(), "the null sink is gone");
+        assert!(parse("[stt]\nengine = \"gigaam\"\n").is_err());
         assert!(parse("[llm]\norder = [\"ghost\"]\n").is_err());
         let old = parse("[overlay]\nwidth = 0.5\n").unwrap_err().to_string();
         assert!(old.contains("pixels"), "an older config says what changed: {old}");

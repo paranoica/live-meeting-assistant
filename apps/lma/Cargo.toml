@@ -43,6 +43,6 @@ x11rb = { version = "0.14.0", features = ["shape", "xfixes"] }
 default = ["whisper", "sherpa"]
 # Whisper on the GPU through Vulkan; needs cmake, vulkan-headers and shaderc to build.
 whisper = ["dep:whisper-rs"]
-# Parakeet or GigaAM on the CPU. Linked as shared libraries (copied next to the binary): the
+# Parakeet on the CPU. Linked as shared libraries (copied next to the binary): the
 # prebuilt static archives use the old libstdc++ ABI and break whisper.cpp's std::regex.
 sherpa = ["dep:sherpa-onnx"]
