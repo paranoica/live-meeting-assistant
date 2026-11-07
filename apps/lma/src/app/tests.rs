@@ -525,6 +525,9 @@ async fn a_typed_question_is_asked_instead_of_the_one_heard() {
         fallback: None,
         image: false,
         typed: Some("Как коротко объяснить CAP-теорему?".into()),
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
     };
     answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
     let body = got.lock().unwrap()[0].clone();
@@ -547,6 +550,81 @@ fn reply_presets_give_way_to_notes_when_nothing_was_asked_and_meeting_notes_do_n
     let meeting = crate::presets::get("meeting").hint;
     let p = pointed(meeting, None, true, "Them: релиз в пятницу", true);
     assert_eq!(p, format!("{meeting}\nWrite it in Russian."), "notes already: kept as it is");
+}
+
+/// After New conversation an ask reads the new meeting only; a summary reads all of it,
+/// whatever `context_secs` says, and tells when it had to be cut.
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
+    let (router, got) = llm_server(0).await;
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    {
+        let mut tr = transcript.lock().unwrap();
+        tr.confirm(1, Duration::from_secs(1), Some(Speaker::Them), Some("прошлый созвон"));
+        tr.confirm(2, Duration::from_secs(100), Some(Speaker::Them), Some("начало нового"));
+        tr.confirm(3, Duration::from_secs(400), Some(Speaker::Them), Some("конец нового"));
+    }
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(false)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    let llm = crate::config::LlmConfig { context_secs: 60, ..Default::default() };
+    // The meeting clock began 410 s ago; the session at 50 s.
+    let started = Instant::now() - Duration::from_secs(410);
+    let ask = |whole: bool, cut: Arc<AtomicBool>| AskJob {
+        kind: AskKind::Hint,
+        find_question: false,
+        llm: &llm,
+        started,
+        upto: 3,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: None,
+        image: false,
+        typed: Some("Подведи итог".into()),
+        from: Duration::from_secs(50),
+        whole,
+        cut,
+    };
+    let cut = Arc::new(AtomicBool::new(false));
+    answer(ask(false, cut.clone()), &hub, &router, &transcript, &left, async { None }, &|| true)
+        .await
+        .unwrap();
+    answer(ask(true, cut.clone()), &hub, &router, &transcript, &left, async { None }, &|| true)
+        .await
+        .unwrap();
+    let bodies = got.lock().unwrap().clone();
+    assert!(
+        !bodies[0].contains("начало нового") && bodies[0].contains("конец нового"),
+        "the last minute"
+    );
+    assert!(
+        bodies[1].contains("начало нового") && bodies[1].contains("конец нового"),
+        "all of the session"
+    );
+    assert!(
+        !bodies.iter().any(|b| b.contains("прошлый созвон")),
+        "nothing from before the session"
+    );
+    assert!(!cut.load(Ordering::Relaxed));
+    let small = crate::config::LlmConfig { max_transcript_chars: 1000, ..Default::default() };
+    {
+        let mut tr = transcript.lock().unwrap();
+        for i in 0..60u64 {
+            tr.confirm(
+                10 + i,
+                Duration::from_secs(200 + i),
+                Some(Speaker::Them),
+                Some(&"слово ".repeat(5)),
+            );
+        }
+    }
+    let job = AskJob { llm: &small, ..ask(true, cut.clone()) };
+    answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+    assert!(cut.load(Ordering::Relaxed), "a meeting too long for the budget is marked cut");
 }
 
 #[test]
@@ -631,6 +709,9 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
             fallback: None,
             image: true,
             typed: None,
+            from: Duration::ZERO,
+            whole: false,
+            cut: Arc::default(),
         };
         answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
         let body: serde_json::Value = serde_json::from_str(&got.lock().unwrap()[0]).unwrap();
@@ -659,6 +740,9 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
         fallback: Some(local),
         image: false,
         typed: None,
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
     };
     let (prompt, _) = job.prompt(&transcript, None, &[], None);
     let size = |p: &Prompt| p.system.chars().count() + p.text.chars().count();
@@ -856,6 +940,9 @@ async fn speculate_on(
         fallback: None,
         image: false,
         typed: None,
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
     };
     let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
     assert!(result.is_ok(), "{result:?}");
@@ -929,6 +1016,7 @@ fn core(cfg: Config) -> Core {
         url: None,
         asking: None,
         ask_gen: Arc::default(),
+        session_from: Duration::ZERO,
         audio: None,
         feed,
         stt_threads,
@@ -1150,7 +1238,7 @@ async fn speech_on_each_stream_reaches_the_transcript_with_who_said_it() {
 async fn the_meeting_is_written_to_the_session_as_it_is_said() {
     let root = std::env::temp_dir().join(format!("lma-journal-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let journal = crate::session::Journal::start(&root, true).unwrap();
+    let journal = crate::session::Journal::start(&root, true, Duration::ZERO).unwrap();
     let dir = journal.dir().to_path_buf();
     let r = rig(fake("x", 0), None);
     let (lanes, heard_rx, _t) =

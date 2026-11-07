@@ -105,6 +105,8 @@ struct Core {
     /// Bumped by every ask and by Clear. Aborting a task only stops it at its next await, and
     /// pieces already queued for it would still be handed out; a stale ask writes nothing.
     ask_gen: Arc<AtomicU64>,
+    /// Where on the meeting clock the current session began: asks read the meeting from here.
+    session_from: Duration,
     audio: Option<AudioGuard>,
     feed: Feed,
     /// The recogniser threads of the current engine setting; a new setting's threads wait
@@ -239,7 +241,7 @@ async fn core(
         last_id: Arc::new(AtomicU64::new(0)),
         prints,
         lanes,
-        journal: Arc::new(Mutex::new(start_journal(&cfg.session))),
+        journal: Arc::new(Mutex::new(start_journal(&cfg.session, Duration::ZERO))),
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
@@ -262,6 +264,7 @@ async fn core(
         url,
         asking: None,
         ask_gen: Arc::new(AtomicU64::new(0)),
+        session_from: Duration::ZERO,
         audio,
         feed,
         stt_threads,
@@ -322,11 +325,14 @@ interview: the questions asked, how I answered and what I could have answered be
 
 /// A new record of the meeting when the settings keep one; a folder that cannot be made only
 /// costs the record.
-fn start_journal(cfg: &crate::config::SessionConfig) -> Option<crate::session::Journal> {
+fn start_journal(
+    cfg: &crate::config::SessionConfig,
+    from: Duration,
+) -> Option<crate::session::Journal> {
     if !cfg.save {
         return None;
     }
-    match crate::session::Journal::start(&crate::session::root(), cfg.sound) {
+    match crate::session::Journal::start(&crate::session::root(), cfg.sound, from) {
         Ok(j) => {
             tracing::info!(dir = %j.dir().display(), "session record");
             Some(j)
@@ -471,7 +477,12 @@ impl Core {
             }
             Command::Summary => {
                 // With nothing said, a model makes a meeting up.
-                if self.transcript.lock().expect("transcript lock").len() == 0 {
+                let said = self
+                    .transcript
+                    .lock()
+                    .expect("transcript lock")
+                    .render_since(64, self.session_from);
+                if said.trim().is_empty() {
                     let note = "nothing was said yet: no summary";
                     self.hub.notice(Some(note));
                     return format!("err {note}");
@@ -753,15 +764,19 @@ impl Core {
     }
 
     /// Starts a new answer, cancelling one still streaming.
-    /// Ends the meeting's record and starts the next one, as settings say.
-    fn restart_journal(&self) {
+    /// Ends the meeting's record and starts the next one, as settings say. An answer still
+    /// coming belongs to the meeting before and is dropped.
+    fn restart_journal(&mut self) {
+        self.ask_gen.fetch_add(1, Ordering::SeqCst);
+        self.session_from = self.feed.started.elapsed();
         let mut journal = self.feed.journal.lock().expect("journal lock");
         if let Some(j) = journal.take() {
             j.finish();
         }
-        *journal = start_journal(&self.cfg.session);
+        *journal = start_journal(&self.cfg.session, self.session_from);
     }
 
+    /// Starts a new answer, cancelling one still streaming.
     fn ask(&mut self, kind: AskKind) {
         self.ask_typed(kind, None, true);
     }
@@ -787,6 +802,10 @@ impl Core {
         let started = self.feed.started;
         let journal = self.feed.journal.clone();
         let summary = matches!(&typed, Some(q) if q == SUMMARY_RU || q == SUMMARY_EN);
+        let from = self.session_from;
+        // Set by the ask when the meeting did not fit the model's window.
+        let cut = Arc::new(AtomicBool::new(false));
+        let cut_seen = cut.clone();
         let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let live = self.ask_gen.clone();
         let current = move || live.load(Ordering::SeqCst) == mine;
@@ -829,8 +848,14 @@ impl Core {
                 fallback,
                 image,
                 typed,
+                from,
+                whole: summary,
+                cut: cut_seen,
             };
             let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
+            // The record first, then the check: a New conversation in between would otherwise
+            // put this answer into the next meeting's record.
+            let record = journal.lock().expect("journal lock");
             if !current() {
                 return;
             }
@@ -838,7 +863,7 @@ impl Core {
                 Ok(()) => {
                     hub.answer_end();
                     let s = hub.snapshot();
-                    if let Some(j) = journal.lock().expect("journal lock").as_ref() {
+                    if let Some(j) = record.as_ref() {
                         let title = match (kind, summary) {
                             (_, true) => "Summary",
                             (AskKind::Hint, _) => "Hint",
@@ -847,7 +872,7 @@ impl Core {
                         let question = if summary { None } else { s.question.as_deref() };
                         j.hint(started.elapsed(), title, question, &s.answer);
                         if summary {
-                            j.summary(&s.answer);
+                            j.summary(&s.answer, cut.load(Ordering::Relaxed));
                         }
                     }
                 }

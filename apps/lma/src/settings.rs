@@ -68,7 +68,8 @@ impl Answers {
                 *to = v.clone();
             }
         }
-        set(&mut llm.preset, self.preset.as_ref());
+        // A preset renamed or mistyped is left out rather than failing every setting.
+        set(&mut llm.preset, self.preset.as_ref().filter(|p| crate::presets::known(p)));
         set(&mut llm.answer_language, self.answer_language.as_ref());
         set(&mut llm.answer_format, self.answer_format.as_ref());
         set(&mut llm.code_language, self.code_language.as_ref());
@@ -121,10 +122,16 @@ impl Settings {
     /// keeps LMA from starting.
     pub fn load(path: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
-        toml::from_str(&text).unwrap_or_else(|e| {
+        let mut s: Self = toml::from_str(&text).unwrap_or_else(|e| {
             tracing::warn!("{}: {e}; using the config alone", path.display());
             Self::default()
-        })
+        });
+        // A blank name written by hand is the default profile, whose folder holds them all.
+        if s.profile.as_deref().is_some_and(|p| p.trim().is_empty()) {
+            s.profile = None;
+        }
+        s.profiles.retain(|name, _| !name.trim().is_empty());
+        s
     }
 
     /// Written to a temporary file and renamed; no changes at all removes the file.
@@ -359,6 +366,21 @@ mod tests {
         assert_eq!(s.answers.about.as_deref(), Some("Go"));
         assert_eq!(s.answers.answer_format, Some(AnswerFormat::Natural));
         assert_eq!(s.remember, Some(false));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_blank_profile_name_is_the_default_one_and_an_unknown_preset_is_left_out() {
+        let path = tmp("blank");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "profile = \" \"\nremember = false\n[profiles.\"\"]\nabout = \"x\"\n[profiles.a]\npreset = \"poker\"\n").unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.profile, None);
+        assert_eq!(s.profiles.keys().collect::<Vec<_>>(), ["a"]);
+        let s = Settings { profile: Some("a".into()), ..s };
+        let cfg = s.merged(&Config::default()).expect("an unknown preset does not refuse it all");
+        assert_eq!(cfg.llm.preset, "interview");
+        assert!(!cfg.llm.remember);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

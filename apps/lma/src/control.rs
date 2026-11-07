@@ -76,8 +76,15 @@ impl Command {
     /// A typed question, on one line, without control characters and cut to
     /// `QUESTION_CHARS`; `None` when nothing is left.
     pub fn question(text: &str) -> Option<Self> {
-        // Direction overrides and zero-width characters would make it show other than it reads.
-        let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        // Format characters (direction overrides, zero-width ones, soft hyphens, tags) would
+        // make it show other than it reads.
+        let hidden = |c: char| {
+            matches!(c,
+                '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}'
+                | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
+        };
         let text: String = text
             .chars()
             .filter(|&c| !hidden(c))
@@ -279,6 +286,11 @@ mod tests {
             q("ab\u{202e}cd\u{200b}e"),
             Some(Command::Question("abcde".into())),
             "hidden ones"
+        );
+        assert_eq!(
+            q("a\u{e0041}\u{e0042}b\u{ad}c\u{fe0f}"),
+            Some(Command::Question("abc".into())),
+            "tags, soft hyphen, variation selector"
         );
         assert_eq!(q(" \n\t "), None);
         assert_eq!(q(""), None);

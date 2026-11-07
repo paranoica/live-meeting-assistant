@@ -243,7 +243,8 @@ impl Transcript {
         lines.reverse();
         let mut out = String::new();
         if omitted {
-            out.push_str("[earlier part of the meeting omitted for length]\n");
+            out.push_str(OMITTED);
+            out.push('\n');
         }
         out.push_str(&lines.join("\n"));
         out
@@ -362,6 +363,9 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
 
 /// Whether a transcribed line reads as a question to answer. Speech recognition usually adds
 /// the question mark; the opening words catch the lines where it did not.
+/// The first line of a transcript too long for its budget.
+pub const OMITTED: &str = "[earlier part of the meeting omitted for length]";
+
 pub fn looks_like_question(text: &str) -> bool {
     const OPENERS: &[&str] = &[
         "что",

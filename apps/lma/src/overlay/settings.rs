@@ -537,7 +537,11 @@ impl SettingsWindow {
         });
         if delete && let Some(name) = &current {
             // Its documents are copies LMA made; the files they came from stay where they were.
-            let _ = std::fs::remove_dir_all(crate::context::dir_for(name));
+            // Never the store itself, which holds the default profile's and every other one's.
+            let dir = crate::context::dir_for(name);
+            if dir != crate::context::dir() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
             self.settings.remove_profile();
             self.doc_status = None;
             self.touch();
@@ -779,7 +783,9 @@ impl SettingsWindow {
                 if ui.small_button(t("открыть", "open")).clicked() {
                     open_dir(&p.dir);
                 }
-                if self.confirm_delete.as_deref() == Some(p.name.as_str()) {
+                if p.live {
+                    ui.label(RichText::new(t("идёт запись", "being recorded")).weak());
+                } else if self.confirm_delete.as_deref() == Some(p.name.as_str()) {
                     if ui.small_button(t("точно удалить", "really delete")).clicked() {
                         if let Err(e) = std::fs::remove_dir_all(&p.dir) {
                             self.error = Some(format!("{e}"));

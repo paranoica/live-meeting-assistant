@@ -96,14 +96,23 @@ pub struct Journal {
     dir: PathBuf,
     written: HashSet<u64>,
     sound: Option<(Wav, Wav)>,
+    /// Where on the meeting clock this session began; its times count from here.
+    from: Duration,
 }
+
+/// Marks the session being recorded, so the settings window does not offer to delete it.
+const LIVE: &str = ".live";
 
 impl Journal {
     /// A new session folder under `root`; with `sound`, both channels are recorded too.
     ///
     /// # Errors
     /// When the folder or its files cannot be created.
-    pub fn start(root: &Path, sound: bool) -> std::io::Result<Self> {
+    pub fn start(root: &Path, sound: bool, from: Duration) -> std::io::Result<Self> {
+        // One left by a crash is not live any more.
+        for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(e.path().join(LIVE));
+        }
         let mut dir = root.join(stamp());
         // Two sessions in one second, after a quick New conversation.
         for n in 2.. {
@@ -113,12 +122,13 @@ impl Journal {
             dir = root.join(format!("{}-{n}", stamp()));
         }
         std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(LIVE), "")?;
         let sound = if sound {
             Some((Wav::create(&dir.join("mic.wav"))?, Wav::create(&dir.join("system.wav"))?))
         } else {
             None
         };
-        Ok(Self { dir, written: HashSet::new(), sound })
+        Ok(Self { dir, written: HashSet::new(), sound, from })
     }
 
     pub fn dir(&self) -> &Path {
@@ -154,11 +164,13 @@ impl Journal {
             (Some(Speaker::Them), _) => "Them".to_owned(),
             (None, _) => "?".to_owned(),
         };
+        let at = at.saturating_sub(self.from);
         self.append("transcript.md", &format!("[{}] **{who}:** {}\n\n", clock(at), text.trim()));
     }
 
     /// A hint or solution as it ended.
     pub fn hint(&self, at: Duration, title: &str, question: Option<&str>, answer: &str) {
+        let at = at.saturating_sub(self.from);
         let asked = question.map(|q| format!(": {}", q.trim())).unwrap_or_default();
         self.append(
             "hints.md",
@@ -166,8 +178,14 @@ impl Journal {
         );
     }
 
-    pub fn summary(&self, text: &str) {
-        let wrote = std::fs::write(self.dir.join("summary.md"), format!("{}\n", text.trim()));
+    /// `cut`: the meeting was longer than the model could read, so this covers its last part.
+    pub fn summary(&self, text: &str, cut: bool) {
+        let note = if cut {
+            "_The meeting was longer than the model could read; this sums up its last part._\n\n"
+        } else {
+            ""
+        };
+        let wrote = std::fs::write(self.dir.join("summary.md"), format!("{note}{}\n", text.trim()));
         if let Err(e) = wrote {
             tracing::warn!("session summary not written: {e}");
         }
@@ -181,23 +199,32 @@ impl Journal {
         };
         if let Err(e) = wav.push(samples) {
             tracing::warn!("session sound not written, recording stops: {e}");
-            self.sound = None;
+            // The headers still get their sizes, so what was written plays.
+            if let Some((mic, system)) = self.sound.take() {
+                let _ = mic.finish();
+                let _ = system.finish();
+            }
         }
     }
 
     /// Closes the sound files; the text files are complete already. A session where nothing
     /// was written leaves no folder behind.
     pub fn finish(self) {
+        let mut heard = 0;
         if let Some((mic, system)) = self.sound {
             for wav in [mic, system] {
+                heard += wav.samples;
                 if let Err(e) = wav.finish() {
                     tracing::warn!("session sound not closed: {e}");
                 }
             }
         }
-        let empty = std::fs::read_dir(&self.dir).is_ok_and(|mut d| d.next().is_none());
-        if empty {
-            let _ = std::fs::remove_dir(&self.dir);
+        let _ = std::fs::remove_file(self.dir.join(LIVE));
+        let text =
+            ["transcript.md", "hints.md", "summary.md"].iter().any(|f| self.dir.join(f).exists());
+        // Under a second of sound and no words: nothing worth a place in History.
+        if !text && heard < SAMPLE_RATE {
+            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 }
@@ -212,6 +239,8 @@ pub struct Past {
     pub sound: bool,
     /// The first line said, to tell sessions apart.
     pub first: String,
+    /// Being recorded now.
+    pub live: bool,
 }
 
 /// The sessions under `root`, newest first.
@@ -230,6 +259,7 @@ pub fn list(root: &Path) -> Vec<Past> {
                 .and_then(|t| t.lines().find(|l| !l.trim().is_empty()).map(str::to_owned))
                 .unwrap_or_default();
             Past {
+                live: has(LIVE),
                 name: e.file_name().to_string_lossy().into_owned(),
                 summary: has("summary.md"),
                 sound: has("mic.wav") || has("system.wav"),
@@ -256,7 +286,7 @@ mod tests {
     #[test]
     fn a_session_keeps_each_final_line_once_with_its_time_and_speaker() {
         let root = scratch("lines");
-        let mut j = Journal::start(&root, false).unwrap();
+        let mut j = Journal::start(&root, false, Duration::ZERO).unwrap();
         j.line(1, Duration::from_secs(5), Some(Speaker::Them), None, " Сколько лет с Go? ");
         j.line(2, Duration::from_secs(3671), Some(Speaker::Me), None, "Пять.");
         j.line(1, Duration::from_secs(5), Some(Speaker::Them), Some(1), "Сколько лет с Go?");
@@ -268,7 +298,7 @@ mod tests {
             "[00:00:05] **Them:** Сколько лет с Go?\n\n[01:01:11] **Me:** Пять.\n\n[00:00:09] **Them 2:** А с Kafka?\n\n"
         );
         j.hint(Duration::from_secs(12), "Hint", Some("А с Kafka?"), "Три года.\n");
-        j.summary("Итог: Go пять лет.");
+        j.summary("Итог: Go пять лет.", false);
         let hints = std::fs::read_to_string(j.dir().join("hints.md")).unwrap();
         assert_eq!(hints, "## [00:00:12] Hint: А с Kafka?\n\nТри года.\n\n");
         let past = list(&root);
@@ -282,30 +312,30 @@ mod tests {
     #[test]
     fn recorded_sound_is_a_wav_with_the_right_sizes() {
         let root = scratch("wav");
-        let mut j = Journal::start(&root, true).unwrap();
-        j.sound(Channel::Mic, &[0.5; 1600]);
+        let mut j = Journal::start(&root, true, Duration::ZERO).unwrap();
+        j.sound(Channel::Mic, &[0.5; 16_000]);
         j.sound(Channel::Mic, &[2.0, -2.0]);
         let dir = j.dir().to_path_buf();
         j.finish();
         let mic = std::fs::read(dir.join("mic.wav")).unwrap();
-        assert_eq!(mic.len(), 44 + 1602 * 2);
+        assert_eq!(mic.len(), 44 + 16_002 * 2);
         assert_eq!(&mic[0..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(mic[40..44].try_into().unwrap()), 1602 * 2);
+        assert_eq!(u32::from_le_bytes(mic[40..44].try_into().unwrap()), 16_002 * 2);
         assert_eq!(u32::from_le_bytes(mic[24..28].try_into().unwrap()), 16_000);
-        assert_eq!(i16::from_le_bytes([mic[44 + 3200], mic[45 + 3200]]), i16::MAX, "clipped");
+        assert_eq!(i16::from_le_bytes([mic[44 + 32_000], mic[45 + 32_000]]), i16::MAX, "clipped");
         let back = crate::bench::read_wav(&mic).unwrap();
-        assert_eq!(back.len(), 1602, "reads back as 16 kHz mono");
+        assert_eq!(back.len(), 16_002, "reads back as 16 kHz mono");
         let system = std::fs::read(dir.join("system.wav")).unwrap();
         assert_eq!(system.len(), 44, "nothing from the call: an empty but valid file");
-        assert!(list(&root)[0].sound);
+        assert!(list(&root)[0].sound && !list(&root)[0].live);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn sessions_are_listed_newest_first_and_two_in_a_second_do_not_share_a_folder() {
         let root = scratch("list");
-        let a = Journal::start(&root, false).unwrap();
-        let b = Journal::start(&root, false).unwrap();
+        let a = Journal::start(&root, false, Duration::ZERO).unwrap();
+        let b = Journal::start(&root, false, Duration::ZERO).unwrap();
         assert_ne!(a.dir(), b.dir());
         std::fs::create_dir_all(root.join("2020-01-01_00-00-00")).unwrap();
         let names: Vec<_> = list(&root).into_iter().map(|p| p.name).collect();
@@ -318,15 +348,57 @@ mod tests {
     #[test]
     fn a_session_where_nothing_was_said_leaves_no_folder() {
         let root = scratch("empty");
-        let j = Journal::start(&root, false).unwrap();
+        let j = Journal::start(&root, false, Duration::ZERO).unwrap();
         let dir = j.dir().to_path_buf();
         j.finish();
         assert!(!dir.exists());
-        let j = Journal::start(&root, false).unwrap();
+        let j = Journal::start(&root, false, Duration::ZERO).unwrap();
         j.hint(Duration::ZERO, "Hint", None, "a");
         let dir = j.dir().to_path_buf();
         j.finish();
         assert!(dir.exists(), "a hint is worth keeping");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn times_count_from_the_session_start_and_the_live_one_is_marked() {
+        let root = scratch("offset");
+        let mut j = Journal::start(&root, false, Duration::from_secs(600)).unwrap();
+        j.line(1, Duration::from_secs(605), Some(Speaker::Me), None, "да");
+        j.hint(Duration::from_secs(700), "Hint", None, "ответ");
+        let dir = j.dir().to_path_buf();
+        assert!(list(&root)[0].live, "being recorded");
+        assert!(
+            std::fs::read_to_string(dir.join("transcript.md")).unwrap().starts_with("[00:00:05]")
+        );
+        assert!(
+            std::fs::read_to_string(dir.join("hints.md")).unwrap().starts_with("## [00:01:40]")
+        );
+        j.finish();
+        assert!(!list(&root)[0].live);
+        let mut stale = Journal::start(&root, false, Duration::ZERO).unwrap();
+        stale.line(1, Duration::ZERO, None, None, "x");
+        let stale_dir = stale.dir().to_path_buf();
+        std::mem::forget(stale);
+        let next = Journal::start(&root, false, Duration::ZERO).unwrap();
+        assert!(!stale_dir.join(LIVE).exists(), "a crash's marker is cleared by the next start");
+        next.finish();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_moment_of_sound_with_no_words_leaves_no_folder_but_a_recording_does() {
+        let root = scratch("blip");
+        let mut j = Journal::start(&root, true, Duration::ZERO).unwrap();
+        j.sound(Channel::Mic, &[0.1; 8000]);
+        let dir = j.dir().to_path_buf();
+        j.finish();
+        assert!(!dir.exists(), "half a second of sound");
+        let mut j = Journal::start(&root, true, Duration::ZERO).unwrap();
+        j.sound(Channel::System, &[0.1; 32_000]);
+        let dir = j.dir().to_path_buf();
+        j.finish();
+        assert!(dir.join("system.wav").exists(), "two seconds of the call are kept");
         let _ = std::fs::remove_dir_all(&root);
     }
 

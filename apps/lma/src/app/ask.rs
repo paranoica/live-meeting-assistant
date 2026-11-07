@@ -57,6 +57,12 @@ pub(super) struct AskJob<'a> {
     pub(super) image: bool,
     /// A question the participant typed, asked instead of the one heard last.
     pub(super) typed: Option<String>,
+    /// Where the current session began on the meeting clock; nothing before it is read.
+    pub(super) from: Duration,
+    /// The whole session, whatever `context_secs` says: a summary.
+    pub(super) whole: bool,
+    /// Set when the transcript had to be cut to fit.
+    pub(super) cut: Arc<AtomicBool>,
 }
 
 /// How much of each part one ask may send.
@@ -185,14 +191,18 @@ impl AskJob<'_> {
     pub(super) fn read(&self, transcript: &Mutex<Transcript>, chars: usize) -> Said {
         let tr = transcript.lock().expect("transcript lock");
         let window = Duration::from_secs(u64::from(self.llm.context_secs));
-        let from = if window.is_zero() {
+        let recent = if window.is_zero() || self.whole {
             Duration::ZERO
         } else {
             self.started.elapsed().saturating_sub(window)
         };
+        let text = tr.render_since(chars, recent.max(self.from));
+        if text.starts_with(crate::transcript::OMITTED) {
+            self.cut.store(true, Ordering::Relaxed);
+        }
         Said {
             question: self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten(),
-            text: tr.render_since(chars, from),
+            text,
             drafts: tr.drafts(self.upto),
         }
     }
