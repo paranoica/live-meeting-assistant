@@ -1,0 +1,14 @@
+[package]
+name = "lma-platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Platform-specific services for LMA (secrets/keyring, audio, portals), per-OS."
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1.0.104"
+oo7 = { version = "0.6.0", default-features = false, features = ["tokio", "native_crypto"] }
+tokio = { version = "1.54.1", features = ["rt", "time", "macros"] }
+tracing = "0.1.44"

@@ -112,7 +112,7 @@ fn has_onnx(dir: &Path, prefix: &str) -> bool {
 }
 
 /// The required models not in `dir`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 pub fn missing_required(dir: &Path) -> Vec<&'static Model> {
     MODELS.iter().filter(|m| m.need == Need::Required && !installed(dir, m)).collect()
 }

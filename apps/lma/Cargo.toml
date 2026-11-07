@@ -8,8 +8,9 @@ license = "MIT"
 publish = false
 
 [dependencies]
+lma-platform = { path = "../../crates/lma-platform" }
+lma-core = { path = "../../crates/lma-core", default-features = false }
 anyhow = "1.0.104"
-oo7 = { version = "0.6.0", default-features = false, features = ["tokio", "native_crypto"] }
 ashpd = { version = "0.13", features = ["tokio", "screenshot", "global_shortcuts", "file_chooser"] }
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
@@ -42,7 +43,10 @@ x11rb = { version = "0.14.0", features = ["shape", "xfixes"] }
 [features]
 default = ["whisper", "sherpa"]
 # Whisper on the GPU through Vulkan; needs cmake, vulkan-headers and shaderc to build.
-whisper = ["dep:whisper-rs"]
+whisper = ["dep:whisper-rs", "lma-core/whisper"]
 # Parakeet on the CPU. Linked as shared libraries (copied next to the binary): the
 # prebuilt static archives use the old libstdc++ ABI and break whisper.cpp's std::regex.
-sherpa = ["dep:sherpa-onnx"]
+sherpa = ["dep:sherpa-onnx", "lma-core/sherpa"]
+
+[dev-dependencies]
+lma-core = { path = "../../crates/lma-core", features = ["test-util"] }

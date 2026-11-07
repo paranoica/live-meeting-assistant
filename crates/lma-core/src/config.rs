@@ -199,7 +199,7 @@ pub enum AnswerFormat {
 impl LlmConfig {
     /// The system prompt with the answer language, format, code language, the participant's
     /// own words and their documents appended.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn system(&self) -> String {
         self.system_with(DOC_CHARS)
     }

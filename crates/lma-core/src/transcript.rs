@@ -209,7 +209,7 @@ impl Transcript {
 
     /// Timestamped text for the model, newest last. When the whole meeting does not fit in
     /// `max_chars`, the oldest segments are left out and the text says so.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn render(&self, max_chars: usize) -> String {
         self.render_since(max_chars, Duration::ZERO)
     }

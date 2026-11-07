@@ -9,3 +9,13 @@ __pycache__/
 /apps/mutter-patch/*.pkg.tar.*
 
 # Working notes for the assistant
+
+# Workspace build output (target moved to repo root)
+/target/
+# Mutter patch: makepkg git checkouts and logs (regenerable)
+/apps/mutter-patch/mutter/
+/apps/mutter-patch/gvdb/
+/apps/mutter-patch/*.log
+/apps/mutter-patch/mutter-lma-debug-*.pkg.tar.*
+# Spike crate build output
+/spikes/*/target/
