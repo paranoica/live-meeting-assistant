@@ -123,7 +123,10 @@ window never shows a saved key again, only that one is saved, with a button to r
 ### Answers without an API key
 
 When no provider has a key, answers come from a local model through
-[Ollama](https://ollama.com) (`ollama serve` on 127.0.0.1:11434). The settings window's Models
+[Ollama](https://ollama.com) on 127.0.0.1:11434. When a local model is the one that would answer,
+at start or after switching to it in the settings, LMA starts `ollama serve` itself if nothing
+answers there (log in `~/.local/state/lma/ollama.log`) and stops it when LMA ends; a server
+that was already running is left alone. The settings window's Models
 section lists the measured models, downloads one and takes any other name from the Ollama
 library. Measured beside Whisper on a GTX 1060 6 GB, warm, on the eight interview cases of
 `apps/lma/bench/hints.toml` (a CV and a client document, questions in Russian and English):

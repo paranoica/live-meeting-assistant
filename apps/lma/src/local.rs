@@ -1,6 +1,7 @@
 //! Local models through Ollama: the ones worth offering, what is installed, pulling a new one,
 //! and keeping the chosen one loaded so a Hint does not wait for it.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -332,6 +333,119 @@ fn num_ctx(parameters: &str) -> Option<usize> {
     })
 }
 
+/// `ollama serve` that LMA started itself; it is stopped when LMA ends.
+pub struct Served(std::process::Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        // TERM, not KILL: the server stops its model runners, which would keep video memory.
+        // SAFETY: kill(2) on our own child's pid.
+        unsafe {
+            libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM);
+        }
+        for _ in 0..50 {
+            if matches!(self.0.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Starts `ollama serve` for `root` when nothing answers there and it is on this computer.
+/// `None` when a server was up already.
+///
+/// # Errors
+/// When the server is elsewhere, Ollama is not installed, or it does not come up.
+pub async fn ensure_up(root: &str) -> anyhow::Result<Option<Served>> {
+    if answers(root).await {
+        return Ok(None);
+    }
+    let exe = find_ollama().ok_or_else(|| {
+        anyhow::anyhow!("Ollama does not answer at {root} and is not installed (no `ollama`)")
+    })?;
+    start_at(root, &exe, Duration::from_secs(15)).await.map(Some)
+}
+
+async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Served> {
+    let addr = local_addr(root).ok_or_else(|| {
+        anyhow::anyhow!("Ollama at {root} does not answer and is not on this computer")
+    })?;
+    let log = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
+        })
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lma")
+        .join("ollama.log");
+    if let Some(dir) = log.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let out = std::fs::File::create(&log)?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("serve")
+        .env("OLLAMA_HOST", &addr)
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: prctl is async-signal-safe and touches nothing of the parent's.
+        unsafe {
+            cmd.pre_exec(|| {
+                // Gone with LMA even when LMA is killed.
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    let served = Served(cmd.spawn()?);
+    let began = std::time::Instant::now();
+    while began.elapsed() < limit {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if answers(root).await {
+            return Ok(served);
+        }
+    }
+    anyhow::bail!("ollama serve did not answer in {} s; see {}", limit.as_secs(), log.display())
+}
+
+async fn answers(root: &str) -> bool {
+    let sent = reqwest::Client::new()
+        .get(format!("{root}/api/version"))
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await;
+    sent.is_ok_and(|r| r.status().is_success())
+}
+
+/// `host:port` of `root` when it is this computer.
+fn local_addr(root: &str) -> Option<String> {
+    let rest = root.strip_prefix("http://")?;
+    let addr = rest.split('/').next()?;
+    let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]").then(|| addr.to_owned())
+}
+
+/// The `ollama` binary: on `PATH`, or where a user install puts it, since a desktop launcher
+/// may not have `~/.local/bin` on its `PATH`.
+fn find_ollama() -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> =
+        std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/bin"));
+    }
+    dirs.extend(["/usr/local/bin", "/usr/bin"].map(std::path::PathBuf::from));
+    dirs.into_iter().map(|d| d.join("ollama")).find(|p| p.is_file())
+}
+
 /// Takes `model` out of memory now.
 ///
 /// # Errors
@@ -422,6 +536,7 @@ mod tests {
                     )
                 }),
             )
+            .route("/api/version", get(|| async { r#"{"version":"0.0.0"}"# }))
             .route("/api/tags", get(|| async { r#"{"models":[{"name":"gemma3:4b"}]}"# }))
             .route(
                 "/api/show",
@@ -444,6 +559,61 @@ mod tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    #[test]
+    fn a_server_is_started_only_on_this_computer() {
+        assert_eq!(local_addr("http://127.0.0.1:11434"), Some("127.0.0.1:11434".into()));
+        assert_eq!(local_addr("http://localhost:11500"), Some("localhost:11500".into()));
+        assert_eq!(local_addr("http://[::1]:11434"), Some("[::1]:11434".into()));
+        assert_eq!(local_addr("http://localhost"), Some("localhost".into()));
+        assert_eq!(local_addr("http://192.168.1.5:11434"), None, "another machine");
+        assert_eq!(local_addr("https://ollama.example.com"), None);
+        assert_eq!(local_addr("http://127.0.0.1.evil.com:11434"), None);
+    }
+
+    #[tokio::test]
+    async fn a_server_already_up_is_left_alone() {
+        let root = fake_ollama().await;
+        assert!(ensure_up(&root).await.unwrap().is_none());
+    }
+
+    /// A stand-in `ollama` that serves `/api/version` with Python, started and then stopped.
+    #[tokio::test]
+    async fn a_started_server_is_waited_for_and_stopped_with_lma() {
+        let dir = std::env::temp_dir().join(format!("lma-serve-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("api")).unwrap();
+        std::fs::write(dir.join("api/version"), "{}").unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let exe = dir.join("ollama");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\ncd {} && exec python3 -m http.server {port} --bind 127.0.0.1\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let root = format!("http://127.0.0.1:{port}");
+        let served = start_at(&root, &exe, Duration::from_secs(10)).await.unwrap();
+        assert!(answers(&root).await);
+        let pid = served.0.id();
+        drop(served);
+        assert!(!Path::new(&format!("/proc/{pid}")).exists(), "stopped and reaped");
+        assert!(!answers(&root).await);
+        let quiet = format!(
+            "http://127.0.0.1:{}",
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+        );
+        let none = dir.join("nothing");
+        std::fs::write(&none, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&none, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = start_at(&quiet, &none, Duration::from_millis(600)).await.err().unwrap();
+        assert!(format!("{e:#}").contains("did not answer"), "{e:#}");
+        assert!(start_at("http://10.0.0.1:11434", &exe, Duration::from_millis(100)).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

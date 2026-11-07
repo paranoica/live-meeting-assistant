@@ -117,6 +117,8 @@ struct Core {
     warmed: Option<(String, String)>,
     /// Local models' windows in tokens, by model.
     windows: Arc<Mutex<std::collections::HashMap<String, usize>>>,
+    /// The Ollama server LMA started itself, stopped when LMA ends.
+    served: Arc<Mutex<Option<crate::local::Served>>>,
 }
 
 /// What a (re)started capture feeds into.
@@ -755,6 +757,7 @@ async fn core(
         warming: None,
         warmed: None,
         windows: Arc::default(),
+        served: Arc::default(),
     };
     core.warm_local();
     core.hub.status("listening");
@@ -1154,7 +1157,24 @@ impl Core {
         self.warmed = Some((root.clone(), model.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
         let windows = self.windows.clone();
+        let served = self.served.clone();
+        let hub = self.hub.clone();
         self.warming = Some(tokio::spawn(async move {
+            // Started now: the server takes no video memory until a model is loaded.
+            if served.lock().expect("served lock").is_none() {
+                match crate::local::ensure_up(&root).await {
+                    Ok(Some(s)) => {
+                        tracing::info!(%root, "started ollama serve");
+                        *served.lock().expect("served lock") = Some(s);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!("local model unavailable: {e:#}");
+                        hub.notice(Some(&format!("local model unavailable: {e:#}")));
+                        return;
+                    }
+                }
+            }
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
@@ -2669,6 +2689,7 @@ mod tests {
             warming: None,
             warmed: None,
             windows: Arc::default(),
+            served: Arc::default(),
         }
     }
 
@@ -2679,18 +2700,23 @@ mod tests {
         let seen = calls.clone();
         let ps = r#"{"models":[{"name":"gemma3:4b","context_length":8192},
                                 {"name":"qwen2.5:3b","context_length":2048}]}"#;
-        let app = axum::Router::new().route("/api/ps", get(move || async move { ps })).route(
-            "/api/generate",
-            post(move |body: String| {
-                let seen = seen.clone();
-                async move {
-                    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-                    let what = if v["keep_alive"] == 0 { "unload" } else { "warm" };
-                    seen.lock().unwrap().push(format!("{what} {}", v["model"].as_str().unwrap()));
-                    "{}"
-                }
-            }),
-        );
+        let app = axum::Router::new()
+            .route("/api/version", get(|| async { "{}" }))
+            .route("/api/ps", get(move || async move { ps }))
+            .route(
+                "/api/generate",
+                post(move |body: String| {
+                    let seen = seen.clone();
+                    async move {
+                        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                        let what = if v["keep_alive"] == 0 { "unload" } else { "warm" };
+                        seen.lock()
+                            .unwrap()
+                            .push(format!("{what} {}", v["model"].as_str().unwrap()));
+                        "{}"
+                    }
+                }),
+            );
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
