@@ -138,9 +138,9 @@ impl AskJob<'_> {
         let task = match (&self.typed, self.kind) {
             (Some(q), _) => typed_task(q, auto),
             (None, AskKind::Hint) => {
-                pointed(&llm.task, asked, self.find_question, &self.recent(transcript), auto)
+                pointed(llm.hint_task(), asked, self.find_question, &self.recent(transcript), auto)
             }
-            (None, AskKind::Solve) => llm.solve_task.clone(),
+            (None, AskKind::Solve) => llm.solve_task().to_owned(),
         };
         let fixed = task.chars().count()
             + earlier.chars().count()
@@ -465,9 +465,11 @@ pub fn pointed(
             (format!("{task}\n\nThe question to answer now: \"{q}\""), language_of(q))
         }
         // Told after the default task, which is all about replying, models still replied.
-        None if searched && task == crate::config::DEFAULT_TASK => {
+        None if searched && crate::presets::replies(task) => {
             (NOTES_TASK.to_owned(), language_of(recent))
         }
+        // A built-in task that is notes already, the meeting one, stays as it is.
+        None if searched && crate::presets::builtin(task) => (task.to_owned(), language_of(recent)),
         None if searched => (format!("{task}\n\n{NOTES_TASK}"), language_of(recent)),
         None => return task.to_owned(),
     };

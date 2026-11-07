@@ -18,11 +18,14 @@ pub struct Settings {
     pub context_secs: Option<u32>,
     pub remember: Option<bool>,
     pub screenshot: Option<bool>,
-    pub answer_language: Option<AnswerLanguage>,
-    pub answer_format: Option<AnswerFormat>,
-    pub code_language: Option<String>,
-    pub about: Option<String>,
-    pub solve_task: Option<String>,
+    /// The default profile's answers, as top-level keys.
+    #[serde(flatten)]
+    pub answers: Answers,
+    /// The profile in use; none is the default one.
+    pub profile: Option<String>,
+    /// Profiles by name: what each sets is laid over the default one's answers.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, Answers>,
     /// `llm.order`.
     pub order: Option<Vec<String>>,
     /// Provider name to model.
@@ -41,7 +44,70 @@ pub struct Settings {
     pub wait_for: Option<WaitFor>,
 }
 
+/// How answers are asked for: the default profile's, or a named profile's on top of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Answers {
+    /// `llm.preset`.
+    pub preset: Option<String>,
+    pub answer_language: Option<AnswerLanguage>,
+    pub answer_format: Option<AnswerFormat>,
+    pub code_language: Option<String>,
+    pub about: Option<String>,
+    pub solve_task: Option<String>,
+}
+
+impl Answers {
+    fn apply(&self, llm: &mut crate::config::LlmConfig) {
+        fn set<T: Clone>(to: &mut T, from: Option<&T>) {
+            if let Some(v) = from {
+                *to = v.clone();
+            }
+        }
+        set(&mut llm.preset, self.preset.as_ref());
+        set(&mut llm.answer_language, self.answer_language.as_ref());
+        set(&mut llm.answer_format, self.answer_format.as_ref());
+        set(&mut llm.code_language, self.code_language.as_ref());
+        set(&mut llm.about, self.about.as_ref());
+        set(&mut llm.solve_task, self.solve_task.as_ref());
+    }
+}
+
+/// Longest profile name, in characters.
+pub const PROFILE_NAME_CHARS: usize = 40;
+
 impl Settings {
+    /// The answers the settings window edits: the profile in use, or the default ones.
+    pub fn answers_mut(&mut self) -> &mut Answers {
+        match self.profile.clone() {
+            Some(name) => self.profiles.entry(name).or_default(),
+            None => &mut self.answers,
+        }
+    }
+
+    pub fn answers(&self) -> &Answers {
+        self.profile.as_ref().and_then(|p| self.profiles.get(p)).unwrap_or(&self.answers)
+    }
+
+    /// A new profile, used from now on; `None` when the name is empty, too long or taken.
+    pub fn add_profile(&mut self, name: &str) -> Option<()> {
+        let name = name.trim();
+        let fits = !name.is_empty() && name.chars().count() <= PROFILE_NAME_CHARS;
+        if !fits || self.profiles.contains_key(name) {
+            return None;
+        }
+        self.profiles.insert(name.to_owned(), Answers::default());
+        self.profile = Some(name.to_owned());
+        Some(())
+    }
+
+    /// Removes the profile in use and goes back to the default one.
+    pub fn remove_profile(&mut self) {
+        if let Some(name) = self.profile.take() {
+            self.profiles.remove(&name);
+        }
+    }
+
     /// `settings.toml` beside the config file.
     pub fn path(config: &Path) -> PathBuf {
         config.with_file_name("settings.toml")
@@ -101,11 +167,15 @@ impl Settings {
         set(&mut llm.context_secs, self.context_secs.as_ref());
         set(&mut llm.remember, self.remember.as_ref());
         set(&mut llm.screenshot, self.screenshot.as_ref());
-        set(&mut llm.answer_language, self.answer_language.as_ref());
-        set(&mut llm.answer_format, self.answer_format.as_ref());
-        set(&mut llm.code_language, self.code_language.as_ref());
-        set(&mut llm.about, self.about.as_ref());
-        set(&mut llm.solve_task, self.solve_task.as_ref());
+        self.answers.apply(llm);
+        // A profile that has gone, removed in the window meanwhile, leaves the default one.
+        match self.profile.as_ref().and_then(|p| self.profiles.get(p).map(|a| (p, a))) {
+            Some((name, answers)) => {
+                answers.apply(llm);
+                llm.profile = name.clone();
+            }
+            None => llm.profile.clear(),
+        }
         set(&mut llm.order, self.order.as_ref());
         for p in &mut llm.providers {
             set(&mut p.model, self.models.get(&p.name));
@@ -149,8 +219,11 @@ mod tests {
             language: Some("en".into()),
             context_secs: Some(60),
             remember: Some(false),
-            answer_format: Some(AnswerFormat::Natural),
-            about: Some("backend on Go".into()),
+            answers: Answers {
+                answer_format: Some(AnswerFormat::Natural),
+                about: Some("backend on Go".into()),
+                ..Answers::default()
+            },
             order: Some(vec!["ollama".into(), "claude".into()]),
             models: [
                 ("ollama".to_owned(), "qwen3".to_owned()),
@@ -191,7 +264,7 @@ mod tests {
         let s = Settings {
             words: Some("Иванов, LMA".into()),
             dictionaries: Some(vec!["it".into(), "med".into()]),
-            answer_language: Some(AnswerLanguage::Ru),
+            answers: Answers { answer_language: Some(AnswerLanguage::Ru), ..Answers::default() },
             wait_for: Some(WaitFor::Draft),
             models: [("claude".to_owned(), "opus".to_owned())].into(),
             ..Settings::default()
@@ -221,6 +294,66 @@ mod tests {
         let cfg = fine.merged(&base).unwrap();
         assert!(!cfg.llm.remember);
         assert!(Settings::default().merged(&base).is_ok());
+    }
+
+    #[test]
+    fn a_profile_lays_its_own_answers_over_the_default_ones() {
+        let mut s = Settings {
+            answers: Answers {
+                about: Some("Go, 6 лет".into()),
+                answer_language: Some(AnswerLanguage::Ru),
+                ..Answers::default()
+            },
+            ..Settings::default()
+        };
+        assert_eq!(s.add_profile("  Яндекс, backend "), Some(()));
+        assert_eq!(s.profile.as_deref(), Some("Яндекс, backend"));
+        s.answers_mut().preset = Some("system-design".into());
+        s.answers_mut().answer_language = Some(AnswerLanguage::En);
+        let mut cfg = Config::default();
+        s.apply(&mut cfg);
+        assert_eq!(cfg.llm.preset, "system-design");
+        assert_eq!(cfg.llm.answer_language, AnswerLanguage::En, "the profile's own");
+        assert_eq!(cfg.llm.about, "Go, 6 лет", "unset in the profile: the default one's");
+        assert_eq!(cfg.llm.profile, "Яндекс, backend");
+        assert_eq!(s.answers().about, None, "the window edits the profile's own answers");
+        assert_eq!(s.add_profile("Яндекс, backend"), None, "taken");
+        assert_eq!(s.add_profile("  "), None);
+        assert_eq!(s.add_profile(&"x".repeat(PROFILE_NAME_CHARS + 1)), None);
+
+        let path = tmp("profiles");
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s, "profiles come back from the file");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("about = \"Go, 6 лет\""), "default answers stay top-level: {text}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+        s.remove_profile();
+        assert_eq!((s.profile.as_ref(), s.profiles.len()), (None, 0));
+        let mut cfg = Config::default();
+        s.apply(&mut cfg);
+        assert_eq!(
+            (cfg.llm.preset.as_str(), cfg.llm.answer_language),
+            ("interview", AnswerLanguage::Ru)
+        );
+
+        let gone = Settings { profile: Some("deleted".into()), ..s.clone() };
+        let mut cfg = Config::default();
+        gone.apply(&mut cfg);
+        assert_eq!(cfg.llm.profile, "", "a profile that is gone means the default one");
+    }
+
+    #[test]
+    fn a_settings_file_from_before_profiles_still_loads() {
+        let path = tmp("old");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "about = \"Go\"\nanswer_format = \"natural\"\nremember = false\n")
+            .unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.answers.about.as_deref(), Some("Go"));
+        assert_eq!(s.answers.answer_format, Some(AnswerFormat::Natural));
+        assert_eq!(s.remember, Some(false));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

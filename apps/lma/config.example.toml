@@ -52,8 +52,9 @@ answer_format = "brief"    # brief | natural (to say out loud) | prompt (no form
 code_language = ""         # e.g. "Go"; empty lets the model pick from the task
 about = ""                 # who you are and how you want answers; added to the system prompt
 # system_prompt = "..."
-# task = "..."         # what "Hint" asks for
-# solve_task = "..."   # what "Solve" asks for: the task on the screenshot
+preset = "interview"  # interview | behavioural | system-design | live-coding | english | meeting | sales
+# task = "..."         # what "Hint" asks for; unset takes the preset's
+# solve_task = "..."   # what "Solve" asks for: the task on the screenshot; unset takes the preset's
 
 [[llm.providers]]
 name = "claude"

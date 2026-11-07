@@ -128,7 +128,7 @@ async fn core(
     mut settings_rx: mpsc::Receiver<Settings>,
 ) -> anyhow::Result<()> {
     let mut cfg = opts.config;
-    cfg.llm.docs = crate::context::load(&crate::context::dir());
+    cfg.llm.docs = crate::context::load_for(&cfg.llm.profile);
     let base = opts.base;
     let config_path = opts.config_path;
     hub.set_hotkeys(configured_labels(&cfg.hotkeys));
@@ -476,13 +476,13 @@ impl Core {
         let cfg = match s.merged(&self.base) {
             Ok(mut cfg) => {
                 // The window imports documents straight into the store and then sends this.
-                cfg.llm.docs = crate::context::load(&crate::context::dir());
+                cfg.llm.docs = crate::context::load_for(&cfg.llm.profile);
                 cfg
             }
             Err(e) => {
                 tracing::warn!("settings not applied: {e:#}");
                 // A document imported while another edit is still wrong is used all the same.
-                self.cfg.llm.docs = crate::context::load(&crate::context::dir());
+                self.cfg.llm.docs = crate::context::load_for(&self.cfg.llm.profile);
                 return;
             }
         };

@@ -63,6 +63,8 @@ pub struct SettingsWindow {
     doc_path: String,
     /// Each document's file name and length, read again after an import or removal.
     doc_status: Option<Vec<Option<(String, usize)>>>,
+    /// The name being typed for a new profile.
+    new_profile: Option<String>,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -107,6 +109,7 @@ impl SettingsWindow {
             doc_note: None,
             doc_path: String::new(),
             doc_status: None,
+            new_profile: None,
         }
     }
 
@@ -359,6 +362,26 @@ impl SettingsWindow {
         let cfg = self.effective();
         ui.heading(t("Ответы и промпты", "Answers and prompts"));
         ui.add_space(8.0);
+        self.profiles(ui, ru);
+        ui.add_space(8.0);
+        let mut preset = cfg.llm.preset.clone();
+        let name = |p: &crate::presets::Preset| if ru { p.ru } else { p.en };
+        ui.label(t("Тип звонка", "Kind of call"));
+        egui::ComboBox::from_id_salt("preset")
+            .selected_text(name(crate::presets::get(&preset)))
+            .width(320.0)
+            .show_ui(ui, |ui| {
+                for p in crate::presets::PRESETS {
+                    ui.selectable_value(&mut preset, p.id.to_owned(), name(p));
+                }
+            });
+        if preset != cfg.llm.preset {
+            self.settings.answers_mut().preset = Some(preset.clone());
+            self.touch();
+        }
+        let chosen = crate::presets::get(&preset);
+        ui.label(RichText::new(if ru { chosen.about_ru } else { chosen.about_en }).weak());
+        ui.add_space(8.0);
         let mut al = cfg.llm.answer_language;
         let al_label = |a: AnswerLanguage| match a {
             AnswerLanguage::Auto => t("Как в разговоре", "As in the meeting"),
@@ -375,7 +398,7 @@ impl SettingsWindow {
                 }
             });
         if al != cfg.llm.answer_language {
-            self.settings.answer_language = Some(al);
+            self.settings.answers_mut().answer_language = Some(al);
             self.touch();
         }
         ui.add_space(8.0);
@@ -397,7 +420,7 @@ impl SettingsWindow {
                 }
             });
         if af != cfg.llm.answer_format {
-            self.settings.answer_format = Some(af);
+            self.settings.answers_mut().answer_format = Some(af);
             self.touch();
         }
         ui.add_space(8.0);
@@ -408,7 +431,7 @@ impl SettingsWindow {
             .add(egui::TextEdit::singleline(&mut code).hint_text(hint).desired_width(320.0))
             .changed()
         {
-            self.settings.code_language = Some(code);
+            self.settings.answers_mut().code_language = Some(code);
             self.touch();
         }
         ui.add_space(8.0);
@@ -422,9 +445,9 @@ impl SettingsWindow {
             t("О себе и как отвечать", "About me and how to answer"),
             &cfg.llm.about,
             about_hint,
-            self.settings.about.is_some(),
+            self.settings.answers().about.is_some(),
         ) {
-            self.settings.about = v;
+            self.settings.answers_mut().about = v;
             self.touch();
         }
         ui.add_space(12.0);
@@ -434,13 +457,92 @@ impl SettingsWindow {
             ui,
             ru,
             t("Что делает «Решить»", "What Solve asks for"),
-            &cfg.llm.solve_task,
+            cfg.llm.solve_task(),
             "",
-            self.settings.solve_task.is_some(),
+            self.settings.answers().solve_task.is_some(),
         ) {
-            self.settings.solve_task = v;
+            self.settings.answers_mut().solve_task = v;
             self.touch();
         }
+    }
+
+    /// The profile in use, a new one, or deleting the one in use.
+    fn profiles(&mut self, ui: &mut egui::Ui, ru: bool) {
+        let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+        let current = self.settings.profile.clone();
+        let names: Vec<String> = self.settings.profiles.keys().cloned().collect();
+        let shown = current.clone().unwrap_or_else(|| t("Основной", "Default").to_owned());
+        let mut chosen = current.clone();
+        let mut delete = false;
+        ui.label(t("Профиль", "Profile"));
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("profile").selected_text(shown).width(240.0).show_ui(
+                ui,
+                |ui| {
+                    ui.selectable_value(&mut chosen, None, t("Основной", "Default"));
+                    for n in &names {
+                        ui.selectable_value(&mut chosen, Some(n.clone()), n);
+                    }
+                },
+            );
+            if ui.button(t("Новый…", "New…")).clicked() {
+                self.new_profile = Some(String::new());
+            }
+            if current.is_some() && ui.small_button(t("удалить", "delete")).clicked() {
+                delete = true;
+            }
+        });
+        if delete && let Some(name) = &current {
+            // Its documents are copies LMA made; the files they came from stay where they were.
+            let _ = std::fs::remove_dir_all(crate::context::dir_for(name));
+            self.settings.remove_profile();
+            self.doc_status = None;
+            self.touch();
+        } else if chosen != current {
+            self.settings.profile = chosen;
+            self.doc_status = None;
+            self.touch();
+        }
+        if let Some(name) = self.new_profile.as_mut() {
+            let (mut create, mut cancel) = (false, false);
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(name)
+                        .hint_text(t("Например: Яндекс, backend", "For example: Acme, backend"))
+                        .char_limit(crate::settings::PROFILE_NAME_CHARS)
+                        .desired_width(240.0),
+                );
+                create = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                create |= ui.button(t("Создать", "Create")).clicked();
+                cancel = ui.small_button(t("отмена", "cancel")).clicked();
+            });
+            if create {
+                let name = name.clone();
+                if self.settings.add_profile(&name).is_some() {
+                    self.new_profile = None;
+                    self.doc_status = None;
+                    self.touch();
+                } else {
+                    self.error = Some(
+                        t(
+                            "Имя профиля пустое, длиннее 40 символов или уже занято",
+                            "The profile name is empty, longer than 40 characters or taken",
+                        )
+                        .to_owned(),
+                    );
+                }
+            }
+            if cancel {
+                self.new_profile = None;
+            }
+        }
+        ui.label(
+            RichText::new(t(
+                "У профиля свои тип звонка, «О себе», языки и документы; что в нём не задано, берётся из основного.",
+                "A profile has its own kind of call, About, languages and documents; what it leaves unset comes from the default one.",
+            ))
+            .weak(),
+        );
     }
 
     fn documents(&mut self, ui: &mut egui::Ui, ru: bool) {
@@ -454,7 +556,9 @@ impl SettingsWindow {
             ))
             .weak(),
         );
-        let dir = crate::context::dir();
+        let profile = self.settings.profile.clone().unwrap_or_default();
+        let dir = crate::context::dir_for(&profile);
+        let base = crate::context::dir();
         let busy = self.importer.busy.load(std::sync::atomic::Ordering::SeqCst);
         let redraw = {
             let window = Arc::downgrade(&self.window);
@@ -487,8 +591,24 @@ impl SettingsWindow {
                         ui.label(format!("{file} · {chars} {}", t("симв.", "chars")));
                         cut |= *chars > local;
                     }
+                    // A profile without its own document uses the default profile's.
                     None => {
-                        ui.label(RichText::new(t("нет", "none")).weak());
+                        match crate::context::status(&base, doc).filter(|_| !profile.is_empty()) {
+                            Some((file, chars)) => {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} {file} · {chars} {}",
+                                        t("из основного:", "from the default:"),
+                                        t("симв.", "chars")
+                                    ))
+                                    .weak(),
+                                );
+                                cut |= chars > local;
+                            }
+                            None => {
+                                ui.label(RichText::new(t("нет", "none")).weak());
+                            }
+                        }
                     }
                 }
                 ui.horizontal(|ui| {
@@ -508,7 +628,13 @@ impl SettingsWindow {
                         };
                         // Used once: the next button should not take it for its own document.
                         self.doc_path.clear();
-                        self.importer.import(doc, path, title.to_owned(), redraw.clone());
+                        self.importer.import(
+                            dir.clone(),
+                            doc,
+                            path,
+                            title.to_owned(),
+                            redraw.clone(),
+                        );
                     }
                     let remove = egui::Button::new(t("убрать", "remove")).small();
                     if status.is_some() && ui.add_enabled(!busy, remove).clicked() {

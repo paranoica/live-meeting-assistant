@@ -16,6 +16,7 @@ mod local;
 mod md;
 mod overlay;
 mod portal;
+mod presets;
 mod settings;
 mod stt;
 mod transcript;

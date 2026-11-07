@@ -109,7 +109,11 @@ pub struct LlmConfig {
     /// Provider names in the order they are tried; empty means file order.
     pub order: Vec<String>,
     pub system_prompt: String,
+    /// The kind of call, from `presets::PRESETS`; it gives the Hint and Solve tasks.
+    pub preset: String,
+    /// What a Hint asks for; empty takes the preset's.
     pub task: String,
+    /// What Solve asks for; empty takes the preset's.
     pub solve_task: String,
     pub max_transcript_chars: usize,
     /// Only the last this many seconds of the meeting go into an ask; 0 sends all of it.
@@ -130,6 +134,9 @@ pub struct LlmConfig {
     /// The CV and the client's documents, imported in the settings window.
     #[serde(skip)]
     pub docs: crate::context::Docs,
+    /// The profile in use, from the settings; empty is the default one.
+    #[serde(skip)]
+    pub profile: String,
 }
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
@@ -178,6 +185,24 @@ impl LlmConfig {
     #[cfg(test)]
     pub fn system(&self) -> String {
         self.system_with(DOC_CHARS)
+    }
+
+    /// What a Hint asks for: the task written in the config or the settings, else the preset's.
+    pub fn hint_task(&self) -> &str {
+        if self.task.trim().is_empty() {
+            crate::presets::get(&self.preset).hint
+        } else {
+            &self.task
+        }
+    }
+
+    /// What Solve asks for, chosen the same way.
+    pub fn solve_task(&self) -> &str {
+        if self.solve_task.trim().is_empty() {
+            crate::presets::get(&self.preset).solve
+        } else {
+            &self.solve_task
+        }
     }
 
     /// As `system`, each document cut to `doc_chars`.
@@ -257,8 +282,9 @@ impl Default for LlmConfig {
         Self {
             order: Vec::new(),
             system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
-            task: DEFAULT_TASK.into(),
-            solve_task: DEFAULT_SOLVE_TASK.into(),
+            preset: crate::presets::DEFAULT.into(),
+            task: String::new(),
+            solve_task: String::new(),
             max_transcript_chars: 60_000,
             context_secs: 0,
             answer_language: AnswerLanguage::Auto,
@@ -271,6 +297,7 @@ impl Default for LlmConfig {
             max_image_edge: 1568,
             providers: Vec::new(),
             docs: crate::context::Docs::default(),
+            profile: String::new(),
         }
     }
 }
@@ -454,6 +481,12 @@ impl Config {
     /// When a value is out of range or names something that does not exist.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
+            crate::presets::known(&self.llm.preset),
+            "llm.preset {:?} is not one of {}",
+            self.llm.preset,
+            crate::presets::PRESETS.iter().map(|p| p.id).collect::<Vec<_>>().join(", ")
+        );
+        anyhow::ensure!(
             self.stt.silence_dbfs.is_finite() && (-120.0..=0.0).contains(&self.stt.silence_dbfs),
             "stt.silence_dbfs must be a number in -120..=0"
         );
@@ -590,11 +623,31 @@ mod tests {
 
     #[test]
     fn a_hint_asks_for_the_answer_not_a_summary_of_the_meeting() {
-        let task = LlmConfig::default().task;
+        let task = LlmConfig::default().hint_task().to_owned();
         assert!(task.contains("no summary, no action items"), "{task}");
         assert!(!task.contains("list open action items"), "{task}");
         assert!(task.contains("only from the CV") && task.contains("say so honestly"), "{task}");
         assert!(task.contains("first person") && task.contains("no \"Me:\" label"), "{task}");
+    }
+
+    #[test]
+    fn the_tasks_come_from_the_preset_unless_written_out() {
+        let mut llm = LlmConfig::default();
+        assert_eq!(llm.hint_task(), DEFAULT_TASK);
+        assert_eq!(llm.solve_task(), DEFAULT_SOLVE_TASK);
+        llm.preset = "meeting".into();
+        assert_eq!(llm.hint_task(), crate::presets::get("meeting").hint);
+        llm.task = "  ".into();
+        assert_eq!(llm.hint_task(), crate::presets::get("meeting").hint, "blank is unset");
+        llm.task = "Answer like a pirate.".into();
+        llm.solve_task = "Explain the error.".into();
+        assert_eq!(
+            (llm.hint_task(), llm.solve_task()),
+            ("Answer like a pirate.", "Explain the error.")
+        );
+        assert!(parse("[llm]\npreset = \"sales\"\n").is_ok());
+        let e = parse("[llm]\npreset = \"poker\"\n").unwrap_err().to_string();
+        assert!(e.contains("interview") && e.contains("sales"), "lists the known ones: {e}");
     }
 
     #[test]

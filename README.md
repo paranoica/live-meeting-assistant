@@ -162,6 +162,21 @@ Modelfile) gives more room and takes more video memory; LMA reads each model's w
 Ollama. When a cloud model is first in line and a local one may take over, LMA builds the
 prompt for both, and the local model gets the one that fits it.
 
+### Kinds of call and profiles
+
+The settings window (Answers and prompts) picks the kind of call, which sets what a Hint and
+Solve ask for (`llm.preset`): technical interview (default), behavioural and HR, system design,
+live coding, interview in English, work meeting (decisions and next steps), client and sales. A
+task written in the config (`llm.task`, `llm.solve_task`) wins over the preset's. On the cases in
+`apps/lma/bench/hints.toml` the local models keep to the CV and documents for numbers (pay,
+prices) but still make up a story when asked about a conflict the CV does not describe; write
+your real stories into the CV or About.
+
+A profile is a named set on top of the default one: its own kind of call, About, languages and
+documents, for example one per company. What a profile leaves unset comes from the default
+profile, documents included (a CV usually serves every interview); its documents live in
+`~/.local/share/lma/context/profiles/`.
+
 ### Documents for hints
 
 The settings window (Answers and prompts) takes a CV and a document about the client and its

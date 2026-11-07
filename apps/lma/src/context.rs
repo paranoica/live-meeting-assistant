@@ -33,6 +33,48 @@ pub fn dir() -> PathBuf {
     crate::config::Config::data_dir().join("context")
 }
 
+/// Where `profile`'s documents live; the default profile's are `dir()` itself.
+pub fn dir_for(profile: &str) -> PathBuf {
+    dir_in(&dir(), profile)
+}
+
+fn dir_in(root: &Path, profile: &str) -> PathBuf {
+    if profile.is_empty() { root.to_path_buf() } else { root.join("profiles").join(slug(profile)) }
+}
+
+/// A directory name for any profile name: its plain letters and digits, and a hash so that
+/// names differing only in other characters (Cyrillic, spaces) never share one.
+fn slug(name: &str) -> String {
+    use sha2::Digest;
+    let plain: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let hash = sha2::Sha256::digest(name.as_bytes());
+    let short: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    if plain.is_empty() { short } else { format!("{plain}-{short}") }
+}
+
+/// `profile`'s documents; one it has not got of its own comes from the default profile, as a
+/// CV usually serves every interview.
+pub fn load_for(profile: &str) -> Docs {
+    load_in(&dir(), profile)
+}
+
+fn load_in(root: &Path, profile: &str) -> Docs {
+    let own = load(&dir_in(root, profile));
+    if profile.is_empty() {
+        return own;
+    }
+    let base = load(root);
+    let pick = |mine: String, theirs: String| if mine.is_empty() { theirs } else { mine };
+    Docs { cv: pick(own.cv, base.cv), client: pick(own.client, base.client) }
+}
+
 /// Reads what was imported into `dir`; a missing or unreadable file is no document.
 pub fn load(dir: &Path) -> Docs {
     let read = |d: Doc| std::fs::read_to_string(dir.join(format!("{}.txt", d.stem())));
@@ -202,6 +244,7 @@ impl Importer {
     /// to redraw the window.
     pub fn import(
         &self,
+        dir: PathBuf,
         doc: Doc,
         path: Option<PathBuf>,
         title: String,
@@ -222,7 +265,7 @@ impl Importer {
                     .and_then(|rt| rt.block_on(choose(&title))),
             };
             let outcome = match path {
-                Ok(Some(p)) => import(&dir(), doc, &p).map(Some).map_err(|e| format!("{e:#}")),
+                Ok(Some(p)) => import(&dir, doc, &p).map(Some).map_err(|e| format!("{e:#}")),
                 Ok(None) => Ok(None),
                 Err(e) => Err(format!("file chooser: {e:#}")),
             };
@@ -309,6 +352,34 @@ mod tests {
         }
         assert_eq!(load(&d.join("s")).cv, "Go");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn each_profile_has_a_folder_of_its_own_whatever_its_name() {
+        assert_eq!(dir_for(""), dir());
+        let a = dir_for("Яндекс, backend");
+        let b = dir_for("Яндекс, frontend");
+        let c = dir_for("Acme Corp");
+        assert!(a != b && b != c && a.starts_with(dir().join("profiles")));
+        assert!(c.file_name().unwrap().to_string_lossy().starts_with("acme-corp-"));
+        assert_eq!(dir_for("Acme Corp"), c, "the same name, the same folder");
+        assert!(!dir_for("../../etc").to_string_lossy().contains(".."), "no way out of the store");
+    }
+
+    #[test]
+    fn a_profile_without_its_own_document_takes_the_default_ones() {
+        let root = scratch("profiles");
+        std::fs::write(root.join("cv.txt"), "CV из основного").unwrap();
+        std::fs::write(root.join("client.txt"), "Клиент основной").unwrap();
+        let mine = dir_in(&root, "Яндекс");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("client.txt"), "Клиент профиля").unwrap();
+        let got = load_in(&root, "Яндекс");
+        assert_eq!(got.cv, "CV из основного", "none of its own: the default one's");
+        assert_eq!(got.client, "Клиент профиля", "its own wins");
+        assert_eq!(load_in(&root, "").client, "Клиент основной");
+        assert_eq!(load_in(&root, "Другой"), load(&root), "an empty profile is the default");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

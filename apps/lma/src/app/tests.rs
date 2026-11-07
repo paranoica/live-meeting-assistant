@@ -537,6 +537,18 @@ async fn a_typed_question_is_asked_instead_of_the_one_heard() {
 }
 
 #[test]
+fn reply_presets_give_way_to_notes_when_nothing_was_asked_and_meeting_notes_do_not() {
+    let sales = crate::presets::get("sales").hint;
+    assert_eq!(
+        pointed(sales, None, true, "Them: у нас три тарифа", true),
+        format!("{NOTES_TASK}\nWrite it in Russian.")
+    );
+    let meeting = crate::presets::get("meeting").hint;
+    let p = pointed(meeting, None, true, "Them: релиз в пятницу", true);
+    assert_eq!(p, format!("{meeting}\nWrite it in Russian."), "notes already: kept as it is");
+}
+
+#[test]
 fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
     // 4096 tokens less 512 for the answer, at 2.2 characters a token.
     let l = Budget::local(4096);
@@ -672,6 +684,9 @@ async fn bench_hints() {
         name: String,
         lines: Vec<String>,
         right: String,
+        /// The kind of call; unset is the default one.
+        #[serde(default)]
+        preset: Option<String>,
     }
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/hints.toml");
     let bench: Bench = toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
@@ -711,7 +726,13 @@ async fn bench_hints() {
                 tr.confirm(i, Duration::from_secs(i * 5), Some(who), Some(text));
             }
             let recent = tr.last_words(3);
-            let task = pointed(&llm.task, tr.last_question(3), true, &recent, true);
+            let mut case_llm = llm.clone();
+            case_llm.preset = case.preset.clone().unwrap_or_else(|| crate::presets::DEFAULT.into());
+            let only = std::env::var("LMA_HINT_PRESETS").ok();
+            if only.is_some_and(|o| !o.split(',').any(|p| p == case_llm.preset)) {
+                continue;
+            }
+            let task = pointed(case_llm.hint_task(), tr.last_question(3), true, &recent, true);
             let used = system.chars().count() + task.chars().count();
             let text =
                 tr.render_since(budget.transcript(used, llm.max_transcript_chars), Duration::ZERO);
