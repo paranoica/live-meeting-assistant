@@ -1,9 +1,9 @@
 # mutter-lma
 
-A patch for mutter 51.1, plus an Arch package for it. With the patch, an X11
+Two patches for mutter 51.1, plus an Arch package for them. With them, an X11
 (XWayland) window that has the CARDINAL property `_LMA_HIDE_FROM_SCREENCAST`
-set to a non-zero value does not appear in monitor or area screencasts. The
-window still shows on the physical screen. The LMA overlay uses this so that
+set to a non-zero value does not appear in monitor or area screencasts, nor in
+screenshots of the screen. The window still shows on the physical screen. The LMA overlay uses this so that
 it never ends up in a shared screen.
 
 ```sh
@@ -34,6 +34,12 @@ xprop -id <window> -f _LMA_HIDE_FROM_SCREENCAST 32c -set _LMA_HIDE_FROM_SCREENCA
   is the same as in stock mutter.
 - Window streams (sharing a single window) and virtual-monitor streams are not
   changed.
+- `clutter-stage.c` (second patch): `clutter_stage_paint_to_buffer()` and
+  `clutter_stage_paint_to_content()` add the same paint flag. GNOME Shell takes
+  every screenshot of the screen through these two (`org.gnome.Shell.Screenshot`,
+  so the Screenshot portal too, and the interactive screenshot UI), while
+  screencasts paint through `clutter_stage_paint_to_framebuffer_clipped()`, so
+  screenshots leave the hidden windows out and screencasts are unaffected.
 
 The soname and the exported symbols do not change. `nm -D` of the patched
 `libmutter-51.so.0` matches the stock one exactly. gnome-shell links against
@@ -44,10 +50,10 @@ libmutter, so it keeps working without a rebuild. One enum gains a value, and
 
 - Only X11 windows are covered. Native Wayland clients have no equivalent
   property.
-- Screenshots (`Shell.Screenshot`, PrtSc) do not go through the screencast
-  path, so hidden windows still appear in them. The same applies to window
-  clones painted outside the window groups, such as the GNOME Shell overview.
-  The override-redirect overlay is not shown in the overview anyway.
+- A screenshot of one window (`meta_window_actor_paint_to_bitmap`) is not
+  changed; it shows only that window anyway. Window clones painted outside the
+  window groups, such as the GNOME Shell overview, still show hidden windows;
+  the override-redirect overlay is not shown in the overview anyway.
 - While a hidden window is mapped, each stream frame is a full stage repaint
   of the monitor instead of a GPU blit. This costs more GPU time during
   screen sharing.
@@ -82,7 +88,7 @@ every open window is lost. Before installing:
 
 1. Keep the stock package: `ls /var/cache/pacman/pkg/mutter-51.1-1-x86_64.pkg.tar.zst`.
    If it is missing, run `sudo pacman -Sw mutter`.
-2. Close unsaved work. Then install with `sudo pacman -U mutter-lma-51.1-1-x86_64.pkg.tar.zst`
+2. Close unsaved work. Then install with `sudo pacman -U mutter-lma-51.1-2-x86_64.pkg.tar.zst`
    and log out and back in. GNOME Shell loads the new libmutter only when it
    starts.
 3. To roll back, for example from a text console (Ctrl+Alt+F3) if the
