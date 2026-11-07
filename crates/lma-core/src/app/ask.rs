@@ -319,12 +319,12 @@ pub(super) async fn stream(
 
 /// Shows the overlay again when dropped, so an ask cancelled mid-screenshot cannot leave it
 /// hidden.
-pub(super) struct ShowOnDrop<'a>(Option<&'a Proxy>);
+pub(super) struct ShowOnDrop<'a>(Option<&'a Shell>);
 
 impl Drop for ShowOnDrop<'_> {
     fn drop(&mut self) {
         if let Some(ui) = self.0 {
-            let _ = ui.send_event(UiEvent::ShotShow);
+            let _ = ui.send(ShellEvent::ShotShow);
         }
     }
 }
@@ -332,12 +332,12 @@ impl Drop for ShowOnDrop<'_> {
 /// Hides the overlay for the shot so the model sees the screen, not our own panel.
 pub(super) async fn grab_screen(
     conn: &ashpd::zbus::Connection,
-    ui: Option<&Proxy>,
+    ui: Option<&Shell>,
     max_edge: u32,
 ) -> Option<Vec<u8>> {
     let shown = ShowOnDrop(ui);
     if let Some(ui) = ui {
-        let _ = ui.send_event(UiEvent::ShotHide);
+        let _ = ui.send(ShellEvent::ShotHide);
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
     let shot = tokio::time::timeout(Duration::from_secs(10), portal::screenshot(conn)).await;

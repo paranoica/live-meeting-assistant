@@ -19,7 +19,7 @@ use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use tokio::sync::mpsc;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::platform::x11::{WindowAttributesExtX11, WindowType};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId, WindowLevel};
@@ -54,8 +54,6 @@ pub enum UiEvent {
     OpenQuestion,
     Quit,
 }
-
-pub type Proxy = EventLoopProxy<UiEvent>;
 
 /// What the settings window needs: the config file alone, where its changes go, and the
 /// core to tell.

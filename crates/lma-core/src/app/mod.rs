@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -15,11 +14,31 @@ use crate::config::{AudioSource, Config, SttConfig, WaitFor};
 use crate::control::{self, Command};
 use crate::hub::{AskKind, Hub, Subtitle, Turn};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
-use crate::overlay::{self, Overlay, Proxy, UiEvent};
 use crate::settings::Settings;
 use crate::stt::Hear;
 use crate::transcript::{Speaker, Transcript, looks_like_question};
 use crate::{portal, web};
+
+/// Window and overlay actions the backend asks of whatever shell is driving it (the egui
+/// overlay today, the web shell next). The shell decides how to carry each one out; the
+/// backend stays free of any windowing toolkit.
+#[derive(Debug, Clone, Copy)]
+pub enum ShellEvent {
+    ShotHide,
+    ShotShow,
+    Toggle,
+    Focus,
+    Zoom(f32),
+    Opacity(f32),
+    ResetView,
+    OpenSettings,
+    OpenSetup,
+    OpenQuestion,
+    Quit,
+}
+
+/// How the backend reaches the shell. `None` when running headless (no overlay).
+pub type Shell = mpsc::UnboundedSender<ShellEvent>;
 
 pub struct Options {
     /// The config file with the settings window's changes laid over.
@@ -31,63 +50,6 @@ pub struct Options {
     pub web: bool,
 }
 
-/// Runs until `lma quit`, SIGINT or SIGTERM. The overlay, when enabled, owns the main thread.
-///
-/// # Errors
-/// Startup failures: another instance, no X display for the overlay, bad provider order.
-pub fn run(opts: Options) -> anyhow::Result<()> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(3)
-        .enable_all()
-        .thread_name("lma-rt")
-        .build()?;
-    let hub = Hub::new(opts.config.overlay.subtitle_lines.max(8));
-    let (done_tx, done_rx) = oneshot::channel::<anyhow::Result<()>>();
-    let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
-    let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
-
-    let overlay_on = opts.overlay && opts.config.overlay.enabled;
-    let overlay_cfg = opts.config.overlay.clone();
-    let base_cfg = opts.base.clone();
-    let settings_path = Settings::path(&opts.config_path);
-    if overlay_on {
-        let el = overlay::event_loop()?;
-        let proxy = el.create_proxy();
-        let notify = Mutex::new(proxy.clone());
-        hub.set_notify(move |s| {
-            let _ =
-                notify.lock().expect("proxy lock").send_event(UiEvent::State(Box::new(s.clone())));
-        });
-        let core_proxy = proxy.clone();
-        let ui_cmds = cmd_tx.clone();
-        rt.spawn(async move {
-            let result =
-                core(opts, hub, Some(core_proxy.clone()), (cmd_tx, cmd_rx), settings_rx).await;
-            let _ = core_proxy.send_event(UiEvent::Quit);
-            let _ = done_tx.send(result);
-        });
-        let link = overlay::SettingsLink { base: base_cfg, path: settings_path, tx: settings_tx };
-        let mut ui = Overlay::new(overlay_cfg, ui_cmds, link);
-        el.run_app(&mut ui).context("overlay event loop")?;
-        let result =
-            rt.block_on(async { tokio::time::timeout(Duration::from_secs(3), done_rx).await });
-        rt.shutdown_timeout(Duration::from_secs(3));
-        match result {
-            Ok(Ok(r)) => r,
-            _ => Ok(()),
-        }
-    } else {
-        rt.spawn(async move {
-            drop(settings_tx);
-            let result = core(opts, hub, None, (cmd_tx, cmd_rx), settings_rx).await;
-            let _ = done_tx.send(result);
-        });
-        let result = rt.block_on(done_rx).unwrap_or(Ok(()));
-        rt.shutdown_timeout(Duration::from_secs(3));
-        result
-    }
-}
-
 struct Core {
     cfg: Config,
     /// The config file alone; settings from the window are laid over it.
@@ -96,7 +58,7 @@ struct Core {
     keys_tx: Option<mpsc::Sender<()>>,
     config_path: std::path::PathBuf,
     hub: Hub,
-    ui: Option<Proxy>,
+    shell: Option<Shell>,
     router: Arc<Router>,
     transcript: Arc<Mutex<Transcript>>,
     portal: Option<ashpd::zbus::Connection>,
@@ -122,10 +84,10 @@ struct Core {
     ollama: crate::local::Server,
 }
 
-async fn core(
+pub async fn core(
     opts: Options,
     hub: Hub,
-    ui: Option<Proxy>,
+    shell: Option<Shell>,
     (cmd_tx, mut cmd_rx): (mpsc::Sender<Command>, mpsc::Receiver<Command>),
     mut settings_rx: mpsc::Receiver<Settings>,
 ) -> anyhow::Result<()> {
@@ -257,7 +219,7 @@ async fn core(
         keys_tx,
         config_path,
         hub,
-        ui,
+        shell,
         router,
         transcript,
         portal,
@@ -279,7 +241,7 @@ async fn core(
         core.hub.notice(Some(
             "speech models are missing: Settings, Setup downloads them (or `lma setup`)",
         ));
-        let _ = core.to_overlay(UiEvent::OpenSetup);
+        let _ = core.to_shell(ShellEvent::OpenSetup);
     }
     core.hub.status("listening");
 
@@ -453,12 +415,12 @@ impl Core {
                 self.ask_typed(AskKind::Hint, Some(text), false);
                 "ok asking".into()
             }
-            Command::OpenQuestion => match &self.ui {
-                Some(_) => self.to_overlay(UiEvent::OpenQuestion),
+            Command::OpenQuestion => match &self.shell {
+                Some(_) => self.to_shell(ShellEvent::OpenQuestion),
                 None => "err no overlay to type in; use `lma question <text>`".into(),
             },
-            Command::Toggle => self.to_overlay(UiEvent::Toggle),
-            Command::Focus => self.to_overlay(UiEvent::Focus),
+            Command::Toggle => self.to_shell(ShellEvent::Toggle),
+            Command::Focus => self.to_shell(ShellEvent::Focus),
             Command::Record => self.toggle_recording(),
             Command::Auto => {
                 if !auto_available(&self.cfg) {
@@ -506,12 +468,12 @@ impl Core {
                 self.warm_local();
                 "ok".into()
             }
-            Command::ZoomIn => self.to_overlay(UiEvent::Zoom(ZOOM_STEP)),
-            Command::ZoomOut => self.to_overlay(UiEvent::Zoom(-ZOOM_STEP)),
-            Command::OpacityUp => self.to_overlay(UiEvent::Opacity(OPACITY_STEP)),
-            Command::OpacityDown => self.to_overlay(UiEvent::Opacity(-OPACITY_STEP)),
-            Command::Settings => match &self.ui {
-                Some(_) => self.to_overlay(UiEvent::OpenSettings),
+            Command::ZoomIn => self.to_shell(ShellEvent::Zoom(ZOOM_STEP)),
+            Command::ZoomOut => self.to_shell(ShellEvent::Zoom(-ZOOM_STEP)),
+            Command::OpacityUp => self.to_shell(ShellEvent::Opacity(OPACITY_STEP)),
+            Command::OpacityDown => self.to_shell(ShellEvent::Opacity(-OPACITY_STEP)),
+            Command::Settings => match &self.shell {
+                Some(_) => self.to_shell(ShellEvent::OpenSettings),
                 None => open_settings(&self.config_path),
             },
             Command::ConfigureKeys => match &self.keys_tx {
@@ -521,7 +483,7 @@ impl Core {
                 }
                 None => "err global shortcuts are off ([hotkeys] portal = false)".into(),
             },
-            Command::ResetView => self.to_overlay(UiEvent::ResetView),
+            Command::ResetView => self.to_shell(ShellEvent::ResetView),
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
             Command::Status => {
                 let s = self.hub.snapshot();
@@ -738,10 +700,10 @@ impl Core {
         if self.audio.is_some() { "listening" } else { "paused" }
     }
 
-    fn to_overlay(&self, event: UiEvent) -> String {
-        match &self.ui {
-            Some(ui) => {
-                let _ = ui.send_event(event);
+    fn to_shell(&self, event: ShellEvent) -> String {
+        match &self.shell {
+            Some(shell) => {
+                let _ = shell.send(event);
                 "ok".into()
             }
             None => "err overlay is off".into(),
@@ -808,7 +770,7 @@ impl Core {
         let hub = self.hub.clone();
         let router = self.router.clone();
         let transcript = self.transcript.clone();
-        let ui = self.ui.clone();
+        let ui = self.shell.clone();
         let portal = self.portal.clone();
         let llm = self.cfg.llm.clone();
         let (budget, fallback) = budgets(&self.cfg, &self.windows.lock().expect("windows lock"));

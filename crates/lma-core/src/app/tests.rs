@@ -1010,7 +1010,7 @@ fn core(cfg: Config) -> Core {
         keys_tx: None,
         config_path: "/nonexistent/config.toml".into(),
         hub,
-        ui: None,
+        shell: None,
         transcript: feed.transcript.clone(),
         portal: None,
         url: None,

@@ -1,6 +1,7 @@
 //! LMA core: the platform-agnostic backend — speech recognition, the audio pipeline, LLM
 //! providers, sessions, settings, the control socket and the LAN page. No UI, no windowing.
 
+pub mod app;
 pub mod audio;
 pub mod bench;
 pub mod config;

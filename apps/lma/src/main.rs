@@ -2,9 +2,12 @@
 //! audio), and on a hotkey an answer from an LLM streamed into an overlay and a phone page.
 
 mod app;
+pub(crate) use lma_core::{
+    bench, config, context, control, hub, i18n, llm, local, md, portal, presets, session, settings,
+    setup, stt, transcript,
+};
 #[cfg(any(test, feature = "whisper"))]
 pub(crate) use lma_platform::secrets as keys;
-pub(crate) use lma_core::{audio, bench, config, context, control, hub, i18n, llm, local, md, portal, presets, session, settings, setup, stt, transcript, voices, web};
 mod overlay;
 #[cfg(any(test, feature = "whisper"))]
 mod x11;
