@@ -1,4 +1,4 @@
-# LMA — Linux Meeting Assistant
+# LMA — Live Meeting Assistant
 
 Live subtitles of a meeting on Linux, from your microphone **and** from what the other people
 say (the system audio going to your headphones), plus an on-demand answer from an LLM: press a

@@ -1,4 +1,4 @@
-//! LMA, the Linux Meeting Assistant: live subtitles of a meeting (microphone plus system
+//! LMA, the Live Meeting Assistant: live subtitles of a meeting (microphone plus system
 //! audio), and on a hotkey an answer from an LLM streamed into an overlay and a phone page.
 
 mod app;
@@ -35,7 +35,7 @@ use config::Config;
 use control::Command;
 
 const HELP: &str = "\
-lma — Linux Meeting Assistant
+lma — Live Meeting Assistant
 
 USAGE:
     lma run [--config PATH] [--no-overlay] [--no-web]

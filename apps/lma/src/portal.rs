@@ -40,7 +40,7 @@ pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
 fn desktop_entry(exe: &str) -> String {
     let quoted = format!("\"{}\"", exe.replace('\\', "\\\\").replace('"', "\\\""));
     format!(
-        "[Desktop Entry]\nType=Application\nName=LMA\nComment=Linux Meeting Assistant\n\
+        "[Desktop Entry]\nType=Application\nName=LMA\nComment=Live Meeting Assistant\n\
          Exec={quoted} run\nTerminal=false\nNoDisplay=true\nCategories=Utility;\n"
     )
 }
