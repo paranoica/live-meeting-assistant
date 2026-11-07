@@ -135,6 +135,8 @@ pub struct Overlay {
     link: SettingsLink,
     settings: Option<settings::SettingsWindow>,
     question: Option<question::QuestionWindow>,
+    /// Model downloads, kept here so they go on when the settings window closes.
+    downloader: crate::setup::Downloader,
 }
 
 impl Overlay {
@@ -172,6 +174,7 @@ impl Overlay {
             link,
             settings: None,
             question: None,
+            downloader: crate::setup::Downloader::default(),
         }
     }
 
@@ -405,9 +408,9 @@ impl Overlay {
             gpu,
             ctx,
             state,
-            self.link.base.clone(),
-            self.link.path.clone(),
-            self.link.tx.clone(),
+            &self.link,
+            self.downloader.clone(),
+            self.commands.clone(),
         ))
     }
 
@@ -461,9 +464,6 @@ impl Overlay {
                 settings::Ask::ResetView => self.reset_view(),
                 settings::Ask::ConfigureKeys => {
                     let _ = self.commands.try_send(Command::ConfigureKeys);
-                }
-                settings::Ask::ReloadSpeech => {
-                    let _ = self.commands.try_send(Command::ReloadSpeech);
                 }
             }
         }

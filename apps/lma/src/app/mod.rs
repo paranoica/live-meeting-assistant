@@ -275,8 +275,7 @@ async fn core(
     };
     core.warm_local();
     // A first start: the speech models are not here yet.
-    let missing = crate::setup::missing_required(&crate::setup::models_dir());
-    if core.cfg.stt.engine != "placeholder" && !missing.is_empty() {
+    if !crate::setup::missing_for(&core.cfg.stt).is_empty() {
         core.hub.notice(Some(
             "speech models are missing: Settings, Setup downloads them (or `lma setup`)",
         ));

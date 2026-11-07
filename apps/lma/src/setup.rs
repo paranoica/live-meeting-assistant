@@ -111,9 +111,23 @@ fn has_onnx(dir: &Path, prefix: &str) -> bool {
     })
 }
 
-/// The required models not in `dir`: LMA asks for them on its first start.
+/// The required models not in `dir`.
+#[cfg(test)]
 pub fn missing_required(dir: &Path) -> Vec<&'static Model> {
     MODELS.iter().filter(|m| m.need == Need::Required && !installed(dir, m)).collect()
+}
+
+/// The speech models `cfg` runs on that are not where it looks for them, own paths included:
+/// LMA opens Setup on a start with any.
+pub fn missing_for(cfg: &crate::config::SttConfig) -> Vec<PathBuf> {
+    let (fin, draft) = crate::stt::passes(cfg);
+    [Some(fin), draft]
+        .into_iter()
+        .flatten()
+        .filter(|c| c.engine != "placeholder")
+        .map(|c| crate::stt::model_path(&c))
+        .filter(|p| !p.exists())
+        .collect()
 }
 
 /// Downloads `m` into `dir`, going on from a part left by a broken download, and checks it.
@@ -128,40 +142,16 @@ pub async fn fetch(
     url: &str,
     mut progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<()> {
-    use futures_util::StreamExt;
     std::fs::create_dir_all(dir)?;
     let part = dir.join(format!("{}.part", m.name));
-    let have = std::fs::metadata(&part).map_or(0, |f| f.len()).min(m.bytes);
-    let mut req = client.get(url);
-    if have > 0 {
-        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    // One download of a model at a time, whether from the window or `lma setup`.
+    let _lock = lock(&dir.join(format!("{}.lock", m.name)))?;
+    let have = std::fs::metadata(&part).map_or(0, |f| f.len());
+    // A part already whole, from a run stopped while it was checked or unpacked, is checked as
+    // it is; asking for the bytes after its end would only get a 416.
+    if have < m.bytes {
+        download(client, &part, m, url, have, &mut progress).await?;
     }
-    let resp = req.send().await?;
-    let status = resp.status();
-    anyhow::ensure!(status.is_success(), "{url}: HTTP {status}");
-    // A server that ignores the range sends it all again.
-    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(resumed)
-        .truncate(!resumed)
-        .open(&part)?;
-    let mut done = if resumed { have } else { 0 };
-    progress(done, m.bytes);
-    let mut body = resp.bytes_stream();
-    loop {
-        let chunk = tokio::time::timeout(Duration::from_secs(60), body.next())
-            .await
-            .map_err(|_| anyhow::anyhow!("{}: no data for a minute", m.name))?;
-        let Some(chunk) = chunk else { break };
-        let chunk = chunk?;
-        file.write_all(&chunk)?;
-        done += chunk.len() as u64;
-        progress(done, m.bytes);
-    }
-    file.flush()?;
-    drop(file);
     let size = std::fs::metadata(&part)?.len();
     if size != m.bytes {
         // Too much is not a part to go on from.
@@ -187,6 +177,90 @@ pub async fn fetch(
     }
     anyhow::ensure!(installed(dir, m), "{}: not whole after the download", m.name);
     Ok(())
+}
+
+async fn download(
+    client: &reqwest::Client,
+    part: &Path,
+    m: &Model,
+    url: &str,
+    have: u64,
+    progress: &mut impl FnMut(u64, u64),
+) -> anyhow::Result<()> {
+    use futures_util::StreamExt;
+    let mut req = client.get(url);
+    if have > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let mut resp = req.send().await?;
+    if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // The part does not fit the file there now: start over.
+        resp = client.get(url).send().await?;
+    }
+    let status = resp.status();
+    anyhow::ensure!(status.is_success(), "{url}: HTTP {status}");
+    // A 206 must go on from exactly where the part ends; anything else starts over.
+    let starts_at_end = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes "))
+        .and_then(|v| v.split('-').next())
+        .and_then(|v| v.parse::<u64>().ok())
+        == Some(have);
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT && starts_at_end;
+    anyhow::ensure!(
+        status != reqwest::StatusCode::PARTIAL_CONTENT || resumed,
+        "{url}: the server sent another part of the file than asked"
+    );
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(part)?;
+    let mut done = if resumed { have } else { 0 };
+    progress(done, m.bytes);
+    let mut body = resp.bytes_stream();
+    loop {
+        let chunk = tokio::time::timeout(Duration::from_secs(60), body.next())
+            .await
+            .map_err(|_| anyhow::anyhow!("{}: no data for a minute", m.name))?;
+        let Some(chunk) = chunk else { break };
+        let chunk = chunk?;
+        done += chunk.len() as u64;
+        // A server sending on and on would fill the disk before the size is checked.
+        if done > m.bytes {
+            drop(file);
+            let _ = std::fs::remove_file(part);
+            anyhow::bail!("{}: more than {} bytes came", m.name, m.bytes);
+        }
+        file.write_all(&chunk)?;
+        progress(done, m.bytes);
+    }
+    file.flush()?;
+    Ok(())
+}
+
+/// Holds an exclusive lock on `path` while alive; another holder means another download.
+struct Lock {
+    _held: std::fs::File,
+    path: PathBuf,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn lock(path: &Path) -> anyhow::Result<Lock> {
+    use std::os::fd::AsRawFd;
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+    // SAFETY: flock on a descriptor we own; it is released when the file closes.
+    let taken = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    anyhow::ensure!(taken, "being downloaded already, by another LMA or `lma setup`");
+    Ok(Lock { _held: f, path: path.to_path_buf() })
 }
 
 fn sha256(path: &Path) -> anyhow::Result<String> {
@@ -238,8 +312,6 @@ pub struct Progress {
     pub now: Option<(&'static str, u64, u64)>,
     /// What failed, by model, to show and to try again.
     pub failed: Vec<String>,
-    /// Bumped each time a run ends, so the window knows to reload speech.
-    pub runs: u32,
 }
 
 /// Downloads every model not in place, on a thread of its own, one after another.
@@ -249,8 +321,13 @@ pub struct Downloader {
 }
 
 impl Downloader {
-    /// `redraw` runs when there is something new to show, a few times a second at most.
-    pub fn start(&self, redraw: impl Fn() + Send + 'static) {
+    /// `redraw` runs when there is something new to show, a few times a second at most;
+    /// `got_some` once at the end when at least one model came, to load speech again.
+    pub fn start(
+        &self,
+        redraw: impl Fn() + Send + 'static,
+        got_some: impl FnOnce() + Send + 'static,
+    ) {
         {
             let mut st = self.state.lock().expect("setup lock");
             if st.running {
@@ -267,6 +344,7 @@ impl Downloader {
             let dir = models_dir();
             let client = reqwest::Client::new();
             let mut shown = std::time::Instant::now();
+            let mut came = false;
             for m in MODELS.iter().filter(|m| !installed(&dir, m)) {
                 let got = rt.block_on(fetch(&client, &dir, m, m.url, |done, total| {
                     state.lock().expect("setup lock").now = Some((m.name, done, total));
@@ -275,15 +353,18 @@ impl Downloader {
                         redraw();
                     }
                 }));
-                if let Err(e) = got {
-                    state.lock().expect("setup lock").failed.push(format!("{e:#}"));
+                match got {
+                    Ok(()) => came = true,
+                    Err(e) => state.lock().expect("setup lock").failed.push(format!("{e:#}")),
                 }
             }
             let mut st = state.lock().expect("setup lock");
             st.running = false;
             st.now = None;
-            st.runs += 1;
             drop(st);
+            if came {
+                got_some();
+            }
             redraw();
         });
         if spawned.is_err() {
@@ -310,13 +391,35 @@ fn on_path(name: &str) -> bool {
             .is_some_and(|h| Path::new(&h).join(".local/bin").join(name).is_file())
 }
 
+/// How many GPUs whisper.cpp sees, asked of a child `lma gpus`: the driver is loaded there,
+/// where a failed assertion or a hang in it cannot take LMA down. `None` when it did not say.
+fn gpu_count() -> Option<usize> {
+    let exe = std::env::current_exe().ok()?;
+    let mut child = std::process::Command::new(exe)
+        .arg("gpus")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    for _ in 0..100 {
+        if let Ok(Some(_)) = child.try_wait() {
+            let mut out = String::new();
+            use std::io::Read;
+            child.stdout.take()?.read_to_string(&mut out).ok()?;
+            return out.trim().parse().ok();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
 /// What the computer has for LMA besides the models.
 pub fn checks() -> Vec<Check> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
-    #[cfg(feature = "whisper")]
-    let gpu = !crate::stt::whisper::gpus().is_empty();
-    #[cfg(not(feature = "whisper"))]
-    let gpu = false;
+    let gpu = gpu_count().is_some_and(|n| n > 0);
     vec![
         Check {
             ru: "PipeWire — звук микрофона и звонка",
@@ -383,12 +486,21 @@ mod tests {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.strip_prefix("bytes="))
                         .and_then(|v| v.trim_end_matches('-').parse::<usize>().ok());
+                    let len = body.len();
                     match from {
-                        Some(n) => (StatusCode::PARTIAL_CONTENT, body[n..].to_vec()),
-                        None if first.swap(false, std::sync::atomic::Ordering::SeqCst) => {
-                            (StatusCode::OK, body[..body.len() / 2].to_vec())
+                        Some(n) if n >= len => {
+                            (StatusCode::RANGE_NOT_SATISFIABLE, HeaderMap::new(), Vec::new())
                         }
-                        None => (StatusCode::OK, body.to_vec()),
+                        Some(n) => {
+                            let mut h = HeaderMap::new();
+                            let range = format!("bytes {n}-{}/{len}", len - 1);
+                            h.insert("content-range", range.parse().unwrap());
+                            (StatusCode::PARTIAL_CONTENT, h, body[n..].to_vec())
+                        }
+                        None if first.swap(false, std::sync::atomic::Ordering::SeqCst) => {
+                            (StatusCode::OK, HeaderMap::new(), body[..len / 2].to_vec())
+                        }
+                        None => (StatusCode::OK, HeaderMap::new(), body.to_vec()),
                     }
                 }
             }),
@@ -429,6 +541,60 @@ mod tests {
         assert_eq!(seen.last(), Some(&(100_000, 100_000)));
         assert_eq!(std::fs::read(dir.join("m.bin")).unwrap(), body);
         assert!(installed(&dir, &m) && !dir.join("m.bin.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_part_already_whole_is_checked_without_asking_again() {
+        let dir = scratch("whole");
+        let body = b"0123456789".to_vec();
+        let sha: &'static str = Box::leak(sha_of(&body).into_boxed_str());
+        let m = model("m.bin", &body, Some(sha), Kind::File);
+        std::fs::write(dir.join("m.bin.part"), &body).unwrap();
+        // Nothing listens here: a request would fail.
+        fetch(&reqwest::Client::new(), &dir, &m, "http://127.0.0.1:9/m", |_, _| {}).await.unwrap();
+        assert!(installed(&dir, &m));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_part_that_does_not_fit_the_file_any_more_starts_over() {
+        let dir = scratch("416");
+        let body = b"new and shorter".to_vec();
+        let mut m = model("m.bin", &body, None, Kind::File);
+        let url = server(body.clone(), false).await;
+        // A part longer than the file now there: the server says 416.
+        std::fs::write(dir.join("m.bin.part"), vec![b'x'; 40]).unwrap();
+        m.bytes = 60;
+        let e = fetch(&reqwest::Client::new(), &dir, &m, &url, |_, _| {}).await.unwrap_err();
+        assert!(format!("{e:#}").contains("15 of 60"), "{e:#}");
+        assert_eq!(std::fs::read(dir.join("m.bin.part")).unwrap(), body, "started over");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_server_sending_more_than_the_model_is_cut_off_and_nothing_kept() {
+        let dir = scratch("over");
+        let mut m = model("m.bin", b"0123", None, Kind::File);
+        m.bytes = 4;
+        let url = server(b"0123456789".to_vec(), false).await;
+        let e = fetch(&reqwest::Client::new(), &dir, &m, &url, |_, _| {}).await.unwrap_err();
+        assert!(format!("{e:#}").contains("more than 4 bytes"), "{e:#}");
+        assert!(!dir.join("m.bin.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_model_is_downloaded_by_one_at_a_time() {
+        let dir = scratch("lock");
+        let held = lock(&dir.join("m.bin.lock")).unwrap();
+        let m = model("m.bin", b"x", None, Kind::File);
+        let e = fetch(&reqwest::Client::new(), &dir, &m, "http://127.0.0.1:9/m", |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("already"), "{e:#}");
+        drop(held);
+        assert!(lock(&dir.join("m.bin.lock")).is_ok(), "free again once the first is done");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -490,6 +656,32 @@ mod tests {
         std::fs::write(dir.join("ggml-large-v3-turbo-q5_0.bin"), b"short").unwrap();
         assert_eq!(missing_required(&dir).len(), 2, "a file of the wrong size is not the model");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_asks_for_setup_only_for_the_models_its_engine_runs_on() {
+        let cfg = |engine: &str, model: Option<&str>| crate::config::SttConfig {
+            engine: engine.into(),
+            model: model.map(PathBuf::from),
+            draft_model: Some("/nowhere/parakeet".into()),
+            ..crate::config::SttConfig::default()
+        };
+        assert!(missing_for(&cfg("placeholder", None)).is_empty());
+        let own = std::env::temp_dir().join(format!("lma-own-{}.bin", std::process::id()));
+        std::fs::write(&own, b"x").unwrap();
+        assert!(
+            missing_for(&cfg("whisper", Some(own.to_str().unwrap()))).is_empty(),
+            "its own file"
+        );
+        assert_eq!(
+            missing_for(&cfg("hybrid", Some(own.to_str().unwrap()))),
+            [PathBuf::from("/nowhere/parakeet")]
+        );
+        assert_eq!(
+            missing_for(&cfg("whisper", Some("/nowhere/w.bin"))),
+            [PathBuf::from("/nowhere/w.bin")]
+        );
+        let _ = std::fs::remove_file(&own);
     }
 
     #[test]

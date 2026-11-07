@@ -163,6 +163,14 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         "bench-stt" => bench_stt(rest),
         #[cfg(feature = "whisper")]
         "stt-worker" => stt::worker::serve(),
+        // For the settings window's checks, which keep the GPU driver out of their process.
+        "gpus" => {
+            #[cfg(feature = "whisper")]
+            println!("{}", stt::whisper::gpus().len());
+            #[cfg(not(feature = "whisper"))]
+            println!("0");
+            Ok(())
+        }
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())

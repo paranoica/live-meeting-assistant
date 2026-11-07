@@ -71,13 +71,14 @@ pub struct SettingsWindow {
     past: Option<Vec<crate::session::Past>>,
     /// The meeting whose delete button was pressed once.
     confirm_delete: Option<String>,
+    /// Kept by the overlay, so a download goes on with the window closed.
     downloader: crate::setup::Downloader,
-    /// Download runs already followed by a speech reload.
-    reloaded: u32,
+    commands: mpsc::Sender<crate::control::Command>,
     /// How granting the screenshot permission went.
     shot_note: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
     /// The system checks, made when Setup is first drawn.
-    checks: Option<Vec<crate::setup::Check>>,
+    checks: Arc<std::sync::Mutex<Option<Vec<crate::setup::Check>>>>,
+    checks_asked: bool,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -85,8 +86,6 @@ pub enum Ask {
     Close,
     ResetView,
     ConfigureKeys,
-    /// New models came: load speech recognition again.
-    ReloadSpeech,
 }
 
 impl SettingsWindow {
@@ -95,10 +94,11 @@ impl SettingsWindow {
         gpu: Gpu,
         ctx: egui::Context,
         egui_state: egui_winit::State,
-        base: Config,
-        path: PathBuf,
-        tx: mpsc::Sender<Settings>,
+        link: &super::SettingsLink,
+        downloader: crate::setup::Downloader,
+        commands: mpsc::Sender<crate::control::Command>,
     ) -> Self {
+        let (base, path, tx) = (link.base.clone(), link.path.clone(), link.tx.clone());
         let settings = Settings::load(&path);
         Self {
             window,
@@ -127,10 +127,11 @@ impl SettingsWindow {
             new_profile: None,
             past: None,
             confirm_delete: None,
-            downloader: crate::setup::Downloader::default(),
-            reloaded: 0,
+            downloader,
+            commands,
             shot_note: Default::default(),
-            checks: None,
+            checks: Arc::default(),
+            checks_asked: false,
         }
     }
 
@@ -254,7 +255,7 @@ impl SettingsWindow {
                     Section::Speech => self.speech(ui, ru),
                     Section::Keys => keys(ui, ru, hotkeys, &mut asks),
                     Section::History => self.history(ui, ru),
-                    Section::Setup => self.setup(ui, ru, &mut asks),
+                    Section::Setup => self.setup(ui, ru),
                 }
             });
         });
@@ -757,7 +758,7 @@ impl SettingsWindow {
         self.window.request_redraw();
     }
 
-    fn setup(&mut self, ui: &mut egui::Ui, ru: bool, asks: &mut Vec<Ask>) {
+    fn setup(&mut self, ui: &mut egui::Ui, ru: bool) {
         use crate::setup::{MODELS, Need};
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         ui.heading(t("Установка", "Setup"));
@@ -771,10 +772,6 @@ impl SettingsWindow {
         ui.add_space(8.0);
         let dir = crate::setup::models_dir();
         let state = self.downloader.state.lock().expect("setup lock").clone();
-        if state.runs > self.reloaded {
-            self.reloaded = state.runs;
-            asks.push(Ask::ReloadSpeech);
-        }
         let green = Color32::from_rgb(121, 199, 132);
         egui::Grid::new("models").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
             for m in MODELS {
@@ -822,7 +819,10 @@ impl SettingsWindow {
         } else if missing > 0 {
             if ui.button(t("Скачать недостающее", "Download what is missing")).clicked()
             {
-                self.downloader.start(redraw.clone());
+                let commands = self.commands.clone();
+                self.downloader.start(redraw.clone(), move || {
+                    let _ = commands.try_send(crate::control::Command::ReloadSpeech);
+                });
             }
             ui.label(
                 RichText::new(t(
@@ -839,9 +839,20 @@ impl SettingsWindow {
         }
         ui.add_space(12.0);
         ui.label(RichText::new(t("Система", "System")).strong());
-        // Asked once per opening: one of them goes to the GPU driver.
-        let checks = self.checks.get_or_insert_with(crate::setup::checks).clone();
-        for c in checks {
+        // Made once per window, off this thread: one of them waits for a child process.
+        if !self.checks_asked {
+            self.checks_asked = true;
+            let (checks, redraw) = (self.checks.clone(), redraw.clone());
+            let _ = std::thread::Builder::new().name("lma-checks".into()).spawn(move || {
+                *checks.lock().expect("checks lock") = Some(crate::setup::checks());
+                redraw();
+            });
+        }
+        let checks = self.checks.lock().expect("checks lock").clone();
+        if checks.is_none() {
+            ui.label(RichText::new(t("Проверяю…", "Checking…")).weak());
+        }
+        for c in checks.unwrap_or_default() {
             ui.horizontal(|ui| {
                 if c.ok {
                     ui.colored_label(green, t("есть", "here"));
