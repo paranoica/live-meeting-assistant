@@ -20,6 +20,9 @@ pub struct Prompt {
     pub system: String,
     pub text: String,
     pub image_png: Option<Vec<u8>>,
+    /// The same ask fitted into a local model's window, for an Ollama provider that takes over
+    /// from the one this prompt was built for.
+    pub local: Option<Box<Prompt>>,
 }
 
 /// Wire dialect of a provider.
@@ -186,6 +189,7 @@ impl Router {
     /// `NoProvider` when every provider was skipped, `Provider` for a mid-answer failure.
     pub async fn ask(&self, prompt: &Prompt, tx: mpsc::Sender<LlmEvent>) -> Result<(), LlmError> {
         let mut reasons = Vec::new();
+        let mut tried = false;
         for cfg in &self.providers {
             let key = match resolve_key(cfg) {
                 Ok(key) => key,
@@ -194,7 +198,12 @@ impl Router {
                     continue;
                 }
             };
-            let mut prompt = prompt.clone();
+            let fallback = tried && crate::local::is_ollama(cfg);
+            tried = true;
+            let mut prompt = match &prompt.local {
+                Some(local) if fallback => (**local).clone(),
+                _ => prompt.clone(),
+            };
             if !cfg.images {
                 prompt.image_png = None;
             }
@@ -583,13 +592,61 @@ mod tests {
         async fn run(providers: Vec<ProviderConfig>) -> (Result<(), LlmError>, Vec<LlmEvent>) {
             let router = Router::new(providers, Timeouts::default()).unwrap();
             let (tx, mut rx) = mpsc::channel(64);
-            let prompt = Prompt { system: "s".into(), text: "t".into(), image_png: None };
+            let prompt =
+                Prompt { system: "s".into(), text: "t".into(), image_png: None, local: None };
             let result = router.ask(&prompt, tx).await;
             let mut events = Vec::new();
             while let Ok(e) = rx.try_recv() {
                 events.push(e);
             }
             (result, events)
+        }
+
+        /// A local model taking over gets the prompt fitted to it; one asked first, the prompt
+        /// as built for it.
+        #[tokio::test]
+        async fn a_local_model_taking_over_gets_the_prompt_made_for_it() {
+            let down = server().await;
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let s = seen.clone();
+            let app = axum::Router::new().route(
+                "/v1/chat/completions",
+                axum::routing::post(move |body: String| {
+                    s.lock().unwrap().push(body);
+                    async {
+                        (
+                            [("content-type", "text/event-stream")],
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                        )
+                    }
+                }),
+            );
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let local = format!("http://{}", l.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+            let small =
+                Prompt { system: "s".into(), text: "short".into(), image_png: None, local: None };
+            let prompt = Prompt {
+                system: "s".into(),
+                text: "long".into(),
+                image_png: None,
+                local: Some(Box::new(small)),
+            };
+            let ask = |providers| {
+                let prompt = prompt.clone();
+                async move {
+                    let router = Router::new(providers, Timeouts::default()).unwrap();
+                    let (tx, mut rx) = mpsc::channel(64);
+                    let r = router.ask(&prompt, tx).await;
+                    while rx.try_recv().is_ok() {}
+                    r
+                }
+            };
+            ask(vec![p("cloud", &down, "down"), p("ollama", &local, "v1")]).await.unwrap();
+            ask(vec![p("ollama", &local, "v1"), p("cloud", &down, "down")]).await.unwrap();
+            let seen = seen.lock().unwrap();
+            assert!(seen[0].contains("\"short\"") && !seen[0].contains("\"long\""), "{}", seen[0]);
+            assert!(seen[1].contains("\"long\""), "first in line: {}", seen[1]);
         }
 
         #[tokio::test]
@@ -646,7 +703,12 @@ mod tests {
             let router = Router::new(vec![text_only], Timeouts::default()).unwrap();
             assert!(!router.wants_image());
             let (tx, mut rx) = mpsc::channel(64);
-            let prompt = Prompt { system: "s".into(), text: "t".into(), image_png: Some(vec![1]) };
+            let prompt = Prompt {
+                system: "s".into(),
+                text: "t".into(),
+                image_png: Some(vec![1]),
+                local: None,
+            };
             router.ask(&prompt, tx).await.unwrap();
             assert_eq!(
                 rx.recv().await.unwrap(),

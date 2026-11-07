@@ -108,7 +108,12 @@ mod tests {
 
     #[test]
     fn request_carries_image_before_text_and_required_headers() {
-        let p = Prompt { system: "sys".into(), text: "hi".into(), image_png: Some(vec![1, 2, 3]) };
+        let p = Prompt {
+            system: "sys".into(),
+            text: "hi".into(),
+            image_png: Some(vec![1, 2, 3]),
+            local: None,
+        };
         let r = Anthropic.build(&cfg(), Some("k"), &p);
         assert_eq!(r.url, "https://api.anthropic.com/v1/messages");
         assert_eq!(header(&r, "x-api-key"), Some("k"));
@@ -130,7 +135,7 @@ mod tests {
         let mut c = cfg();
         c.base_url = Some("http://proxy.local/".into());
         c.effort = None;
-        let p = Prompt { system: String::new(), text: "t".into(), image_png: None };
+        let p = Prompt { system: String::new(), text: "t".into(), image_png: None, local: None };
         let r = Anthropic.build(&c, None, &p);
         assert_eq!(r.url, "http://proxy.local/v1/messages");
         assert_eq!(r.body["messages"][0]["content"].as_array().unwrap().len(), 1);

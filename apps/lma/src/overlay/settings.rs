@@ -217,6 +217,8 @@ impl SettingsWindow {
             });
         });
         egui::CentralPanel::default().show_inside(ui, |ui| {
+            // A floating bar would cover the right edge of the text boxes.
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.set_max_width(620.0);
                 match self.section {

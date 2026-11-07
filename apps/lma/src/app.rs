@@ -115,10 +115,8 @@ struct Core {
     warming: Option<JoinHandle<()>>,
     /// The local server and model `warming` keeps loaded.
     warmed: Option<(String, String)>,
-    /// The loaded local model's window in tokens, as Ollama reports it.
-    local_window: Arc<std::sync::atomic::AtomicUsize>,
-    /// The model `local_window` is of.
-    window_of: Option<String>,
+    /// Local models' windows in tokens, by model.
+    windows: Arc<Mutex<std::collections::HashMap<String, usize>>>,
 }
 
 /// What a (re)started capture feeds into.
@@ -239,6 +237,32 @@ impl Backlog {
         };
         tokio::time::timeout_at(deadline, all_in).await.is_ok()
     }
+}
+
+/// What the first provider that would answer may be sent, and what a local model that takes
+/// over from it may, when one can: the smallest window among them, to be safe.
+fn budgets(
+    cfg: &Config,
+    windows: &std::collections::HashMap<String, usize>,
+) -> (Budget, Option<Budget>) {
+    let window = |m: &str| windows.get(m).copied().unwrap_or(crate::local::DEFAULT_WINDOW);
+    let chain: Vec<_> = cfg
+        .ordered_providers()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| crate::llm::resolve_key(p).is_ok())
+        .collect();
+    let first = match chain.first() {
+        Some(p) if crate::local::is_ollama(p) => Budget::local(window(&p.model)),
+        _ => Budget::CLOUD,
+    };
+    let after = chain[1.min(chain.len())..]
+        .iter()
+        .filter(|p| crate::local::is_ollama(p))
+        .map(|p| window(&p.model))
+        .min()
+        .map(Budget::local);
+    (first, after)
 }
 
 /// Ollama's address and the model, when a local model is the first provider that would answer.
@@ -446,6 +470,9 @@ fn spawn_recogniser(
             Pass::Final => &left.finals,
             Pass::Draft => &left.drafts,
         };
+        // Whether the window was told that recognition stopped.
+        #[cfg(feature = "whisper")]
+        let mut told = false;
         while let Some(job) = first.take().or_else(|| jobs.recv().ok()) {
             let t = Instant::now();
             let text = engine.as_mut().and_then(|e| match e.hear(&job.audio) {
@@ -455,6 +482,16 @@ fn spawn_recogniser(
                 }
                 Err(e) => {
                     tracing::warn!(?pass, "recognition failed: {e:#}");
+                    #[cfg(feature = "whisper")]
+                    if !told && e.downcast_ref::<crate::stt::worker::Stopped>().is_some() {
+                        told = true;
+                        let what = if pass == Pass::Final && left.draft_up.load(Ordering::SeqCst) {
+                            "accurate recognition is off, drafts are kept"
+                        } else {
+                            "speech recognition is off"
+                        };
+                        hub.notice(Some(&format!("{what}: {e:#}")));
+                    }
                     None
                 }
             });
@@ -717,8 +754,7 @@ async fn core(
         stt_threads,
         warming: None,
         warmed: None,
-        local_window: Arc::new(crate::local::DEFAULT_WINDOW.into()),
-        window_of: None,
+        windows: Arc::default(),
     };
     core.warm_local();
     core.hub.status("listening");
@@ -1107,22 +1143,17 @@ impl Core {
         const KEEP: Duration = Duration::from_secs(600);
         // Each answer through the OpenAI API resets Ollama's timer to its own five minutes.
         const AGAIN: Duration = Duration::from_secs(240);
+        self.learn_windows();
         let next = local_model(&self.cfg);
         if next != self.warmed {
             self.unload_local();
-        }
-        let model = next.as_ref().map(|(_, m)| m.clone());
-        if model != self.window_of {
-            // Until the new model reports its own.
-            self.local_window.store(crate::local::DEFAULT_WINDOW, Ordering::Relaxed);
-            self.window_of = model;
         } else if let Some(h) = self.warming.take() {
             h.abort();
         }
         let Some((root, model)) = next else { return };
         self.warmed = Some((root.clone(), model.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
-        let window = self.local_window.clone();
+        let windows = self.windows.clone();
         self.warming = Some(tokio::spawn(async move {
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1133,7 +1164,7 @@ impl Core {
                         let tokens = crate::local::window(&root, &model).await;
                         tracing::info!(%model, ?tokens, "local model loaded");
                         if let Some(t) = tokens {
-                            window.store(t, Ordering::Relaxed);
+                            windows.lock().expect("windows lock").insert(model.clone(), t);
                         }
                     }
                     Err(e) => tracing::warn!(%model, "local model not loaded: {e:#}"),
@@ -1141,6 +1172,31 @@ impl Core {
                 tokio::time::sleep(AGAIN).await;
             }
         }));
+    }
+
+    /// Finds out the window of each local model that may answer, for those not known yet. The
+    /// one kept loaded reports its own once it is in.
+    fn learn_windows(&self) {
+        let local: Vec<(String, String)> = self
+            .cfg
+            .ordered_providers()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(crate::local::is_ollama)
+            .filter_map(|p| Some((crate::local::api_root(&p)?, p.model)))
+            .collect();
+        let windows = self.windows.clone();
+        tokio::spawn(async move {
+            for (root, model) in local {
+                if windows.lock().expect("windows lock").contains_key(&model) {
+                    continue;
+                }
+                // Loaded by another client it may show that client's window; asked by LMA it
+                // gets its Modelfile's or the server's.
+                let n = crate::local::configured_window(&root, &model).await;
+                windows.lock().expect("windows lock").entry(model).or_insert(n);
+            }
+        });
     }
 
     /// Stops keeping the local model loaded and takes it out of memory, waiting for that.
@@ -1227,10 +1283,7 @@ impl Core {
         let ui = self.ui.clone();
         let portal = self.portal.clone();
         let llm = self.cfg.llm.clone();
-        let budget = match local_model(&self.cfg) {
-            Some(_) => Budget::local(self.local_window.load(Ordering::Relaxed)),
-            None => Budget::CLOUD,
-        };
+        let (budget, fallback) = budgets(&self.cfg, &self.windows.lock().expect("windows lock"));
         let started = self.feed.started;
         let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let live = self.ask_gen.clone();
@@ -1263,8 +1316,17 @@ impl Core {
                 }
             };
             let image = llm.screenshot && router.wants_image();
-            let job =
-                AskJob { kind, find_question, llm: &llm, started, upto, began, budget, image };
+            let job = AskJob {
+                kind,
+                find_question,
+                llm: &llm,
+                started,
+                upto,
+                began,
+                budget,
+                fallback,
+                image,
+            };
             let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
             if !current() {
                 return;
@@ -1290,6 +1352,8 @@ struct AskJob<'a> {
     /// When the ask was made.
     began: Instant,
     budget: Budget,
+    /// For a local model that takes over, when one can.
+    fallback: Option<Budget>,
     /// Whether a screenshot may go with it.
     image: bool,
 }
@@ -1360,6 +1424,7 @@ impl AskJob<'_> {
     /// within the budget: documents give way before the transcript drops below its floor.
     fn compose(
         &self,
+        budget: Budget,
         transcript: &Mutex<Transcript>,
         asked: Option<&str>,
         earlier: &str,
@@ -1379,20 +1444,40 @@ impl AskJob<'_> {
             + earlier.chars().count()
             + Budget::FRAME
             + if self.image { Budget::IMAGE } else { 0 };
-        let mut docs = self.budget.docs;
+        let mut docs = budget.docs;
         let (system, used) = loop {
             let system = llm.system_with(docs);
             let used = fixed + system.chars().count();
-            let over =
-                self.budget.total.map_or(0, |t| (used + self.budget.floor).saturating_sub(t));
+            let over = budget.total.map_or(0, |t| (used + budget.floor).saturating_sub(t));
             if over == 0 || docs == 0 {
                 break (system, used);
             }
             // Two documents share the cut.
             docs = docs.saturating_sub(over.div_ceil(2));
         };
-        let said = self.read(transcript, self.budget.transcript(used, llm.max_transcript_chars));
+        let said = self.read(transcript, budget.transcript(used, llm.max_transcript_chars));
         (system, task, said)
+    }
+
+    /// The prompt for the first provider, with its local variant when a local model may take
+    /// over, and what went into it.
+    fn prompt(
+        &self,
+        transcript: &Mutex<Transcript>,
+        asked: Option<&str>,
+        history: &[Turn],
+        image: Option<Vec<u8>>,
+    ) -> (Prompt, Said) {
+        let earlier = render_history(history, self.budget.history);
+        let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier);
+        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone());
+        if let Some(b) = self.fallback {
+            let earlier = render_history(history, b.history);
+            let (system, task, local) = self.compose(b, transcript, asked, &earlier);
+            prompt.local =
+                Some(Box::new(build_prompt(&system, &task, &local.text, &earlier, image)));
+        }
+        (prompt, said)
     }
 
     fn read(&self, transcript: &Mutex<Transcript>, chars: usize) -> Said {
@@ -1427,9 +1512,8 @@ async fn answer(
     let asked = job.question(transcript);
     hub.ask_begin(job.kind, asked.as_deref(), llm.remember);
     let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
-    let earlier = render_history(&history, job.budget.history);
-    let (system, task, said) = job.compose(transcript, asked.as_deref(), &earlier);
     let image = shot.await;
+    let (first, said) = job.prompt(transcript, asked.as_deref(), &history, image.clone());
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
         let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);
@@ -1443,17 +1527,15 @@ async fn answer(
             said.drafts.iter().map(|(id, d)| tr.text_of(*id).unwrap_or(d)).collect();
         crate::transcript::changes_meaning(&draft.join(" "), &now.join(" "))
     };
-    let first = build_prompt(&system, &task, &said.text, &earlier, image.clone());
     match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
         Some(result) => result,
         None => {
             // The question itself may be one of the words that changed.
             let asked = job.question(transcript);
-            let (system, task, again) = job.compose(transcript, asked.as_deref(), &earlier);
+            let (prompt, again) = job.prompt(transcript, asked.as_deref(), &history, image);
             tracing::info!("the accurate text changed a term; asking again");
             hub.answer_again(again.question.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
-            let prompt = build_prompt(&system, &task, &again.text, &earlier, image);
             stream(router, &prompt, hub, job.began, current, none).await.unwrap_or(Ok(()))
         }
     }
@@ -1712,7 +1794,7 @@ pub fn build_prompt(
             "\nThe attached image is a screenshot of the participant's screen right now.\n",
         );
     }
-    Prompt { system: system.to_owned(), text, image_png: image }
+    Prompt { system: system.to_owned(), text, image_png: image, local: None }
 }
 
 #[cfg(test)]
@@ -1790,7 +1872,7 @@ mod tests {
     #[test]
     fn whisper_without_gpu_room_gives_way_to_the_other_engine_and_says_so() {
         let full = || -> anyhow::Result<Box<dyn Hear>> {
-            Err(crate::stt::NoGpuRoom { need: 900 << 20, free: 300 << 20 }.into())
+            Err(crate::stt::NoGpuRoom { need: 900 << 20, free: Some(300 << 20) }.into())
         };
         let other = || -> anyhow::Result<Box<dyn Hear>> {
             Ok(Box::new(Fake { text: "other", delay: Duration::ZERO }))
@@ -2166,6 +2248,48 @@ mod tests {
     }
 
     #[test]
+    fn each_provider_in_line_gets_a_prompt_its_window_holds() {
+        let provider = |name: &str, base: &str, model: &str| -> crate::llm::ProviderConfig {
+            toml::from_str(&format!(
+                "name = \"{name}\"\nkind = \"openai\"\nmodel = \"{model}\"\nbase_url = \"{base}\"\n"
+            ))
+            .unwrap()
+        };
+        let cloud = provider("deepseek", "https://api.deepseek.com", "chat");
+        let big = provider("ollama", "http://127.0.0.1:11434/v1", "big:14b");
+        let small = provider("ollama2", "http://127.0.0.1:11434/v1", "small:1b");
+        let cfg = |list: Vec<crate::llm::ProviderConfig>| {
+            let mut c = Config::default();
+            c.llm.order = list.iter().map(|p| p.name.clone()).collect();
+            c.llm.providers = list;
+            c
+        };
+        let windows: std::collections::HashMap<String, usize> =
+            [("big:14b".to_owned(), 16_384), ("small:1b".to_owned(), 2_048)].into();
+        assert_eq!(budgets(&cfg(vec![cloud.clone()]), &windows), (Budget::CLOUD, None));
+        assert_eq!(
+            budgets(&cfg(vec![cloud.clone(), big.clone()]), &windows),
+            (Budget::CLOUD, Some(Budget::local(16_384))),
+            "a model of one's own with a long window gets it"
+        );
+        assert_eq!(
+            budgets(&cfg(vec![cloud.clone(), big.clone(), small.clone()]), &windows),
+            (Budget::CLOUD, Some(Budget::local(2_048))),
+            "two may take over: the smaller window"
+        );
+        assert_eq!(
+            budgets(&cfg(vec![big.clone(), cloud.clone()]), &windows),
+            (Budget::local(16_384), None),
+            "a cloud model after a local one gets the local prompt"
+        );
+        let unknown = provider("ollama", "http://127.0.0.1:11434/v1", "new:7b");
+        assert_eq!(
+            budgets(&cfg(vec![unknown]), &windows).0,
+            Budget::local(crate::local::DEFAULT_WINDOW)
+        );
+    }
+
+    #[test]
     fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
         // 4096 tokens less 512 for the answer, at 2.2 characters a token.
         let l = Budget::local(4096);
@@ -2244,6 +2368,7 @@ mod tests {
                 upto: 800,
                 began: Instant::now(),
                 budget,
+                fallback: None,
                 image: true,
             };
             answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
@@ -2261,6 +2386,29 @@ mod tests {
                 assert!(all > 40_000, "a cloud model gets it all: {all}");
             }
         }
+        // A cloud model first, a local one to take over: both prompts, each to its size.
+        let job = AskJob {
+            kind: AskKind::Hint,
+            find_question: false,
+            llm: &llm,
+            started: Instant::now(),
+            upto: 800,
+            began: Instant::now(),
+            budget: Budget::CLOUD,
+            fallback: Some(local),
+            image: false,
+        };
+        let (prompt, _) = job.prompt(&transcript, None, &[], None);
+        let size = |p: &Prompt| p.system.chars().count() + p.text.chars().count();
+        let small = prompt.local.as_deref().expect("a local variant");
+        assert!(
+            size(&prompt) > 40_000 && size(small) <= 7_884,
+            "{} {}",
+            size(&prompt),
+            size(small)
+        );
+        assert!(small.text.trim_end().ends_with("Сколько лет вы пишете на Go?"));
+        assert!(small.local.is_none());
     }
 
     /// Runs the interview cases of `bench/hints.toml` through local models with the prompt
@@ -2301,7 +2449,8 @@ mod tests {
             .unwrap();
             provider.images = false;
             let router = Router::new(vec![provider], Timeouts::default()).unwrap();
-            let warm = Prompt { system: system.clone(), text: "hi".into(), image_png: None };
+            let warm =
+                Prompt { system: system.clone(), text: "hi".into(), image_png: None, local: None };
             let (tx, mut rx) = mpsc::channel(64);
             let drain = async { while rx.recv().await.is_some() {} };
             let (r, ()) = tokio::join!(router.ask(&warm, tx), drain);
@@ -2440,6 +2589,7 @@ mod tests {
             upto: 1,
             began: Instant::now(),
             budget: Budget::CLOUD,
+            fallback: None,
             image: false,
         };
         let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
@@ -2518,8 +2668,7 @@ mod tests {
             stt_threads,
             warming: None,
             warmed: None,
-            local_window: Arc::new(crate::local::DEFAULT_WINDOW.into()),
-            window_of: None,
+            windows: Arc::default(),
         }
     }
 
@@ -2562,12 +2711,12 @@ mod tests {
                 }
             }
         };
-        let window = core.local_window.clone();
-        let window_is = |n: usize| {
-            let window = window.clone();
+        let windows = core.windows.clone();
+        let window_is = |model: &'static str, n: usize| {
+            let windows = windows.clone();
             async move {
                 for _ in 0..300 {
-                    if window.load(Ordering::Relaxed) == n {
+                    if windows.lock().unwrap().get(model) == Some(&n) {
                         return true;
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2578,9 +2727,10 @@ mod tests {
         core.warm_local();
         wait(1).await;
         assert_eq!(*calls.lock().unwrap(), ["warm gemma3:4b"]);
-        assert!(window_is(8192).await, "the window the model was loaded with");
+        assert!(window_is("gemma3:4b", 8192).await, "the window the model was loaded with");
         core.apply_settings(&Settings { words: Some("Kafka".into()), ..Settings::default() });
-        assert_eq!(window.load(Ordering::Relaxed), 8192, "the same model keeps its window");
+        let budget = budgets(&core.cfg, &core.windows.lock().unwrap()).0;
+        assert_eq!(budget, Budget::local(8192), "the same model keeps its window");
         assert_eq!(calls.lock().unwrap()[1], "unload gemma3:4b", "out before the new recogniser");
         wait(3).await;
         assert_eq!(calls.lock().unwrap()[2], "warm gemma3:4b", "and back once it loaded");
@@ -2591,7 +2741,9 @@ mod tests {
         core.apply_settings(&qwen);
         wait(5).await;
         assert_eq!(calls.lock().unwrap()[3..], ["unload gemma3:4b", "warm qwen2.5:3b"]);
-        assert!(window_is(2048).await, "another model, its own window");
+        assert!(window_is("qwen2.5:3b", 2048).await, "another model, its own window");
+        let budget = budgets(&core.cfg, &core.windows.lock().unwrap()).0;
+        assert_eq!(budget, Budget::local(2048));
     }
 
     #[tokio::test]

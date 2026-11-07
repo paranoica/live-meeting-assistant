@@ -100,7 +100,8 @@ mod tests {
 
     #[test]
     fn request_uses_header_key_and_inline_image() {
-        let p = Prompt { system: "s".into(), text: "q".into(), image_png: Some(vec![1]) };
+        let p =
+            Prompt { system: "s".into(), text: "q".into(), image_png: Some(vec![1]), local: None };
         let r = Gemini.build(&cfg(), Some("secret"), &p);
         assert_eq!(
             r.url,

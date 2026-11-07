@@ -59,10 +59,18 @@ on the GPU through Vulkan replaces it with accurate text ~1.6 s after the phrase
 goes with Whisper's text by default (`llm.wait_for`, see the example config). Build
 dependencies: `cmake`, `vulkan-headers`, `shaderc`. The models go in
 `~/.local/share/lma/models`; when one is missing the other works alone and the panel says so.
-Before Whisper loads, LMA checks the free video memory (`lma check-config` shows it): with no
-room for it (~950 MB with turbo) the drafts stay as the text, or with `engine = "whisper"`
-Parakeet recognises instead, rather than whisper.cpp aborting the whole program. On the CPU
-Whisper turbo takes over a minute per phrase, so it is not the fallback.
+Whisper runs in a process of its own (`lma stt-worker`, started by LMA): whisper.cpp ends the
+whole process on a failed assertion or a GPU out of memory, and then only the worker goes. LMA
+starts it again once; if it dies again, the drafts stay as the text and the panel says so.
+
+Before Whisper loads, the worker checks the free video memory of each GPU (`lma check-config`
+lists them) and takes a card of its own before one built into the processor, then the one with
+the most room (~950 MB with turbo, ~1.5 GB with the language detector). With no room anywhere
+it measures once how fast this computer's CPU runs the model (cached in
+`~/.local/share/lma/cpu-speed.toml`): within ~2 s a phrase Whisper runs on the CPU, otherwise
+the drafts stay as the text, or with `engine = "whisper"` Parakeet recognises instead. On an
+i7-7700K turbo takes ~35 s a phrase on the CPU; with Whisper loaded, filling the rest of the
+video memory did not stop it.
 
 | `stt.engine` | Model | Runs on |
 |---|---|---|
@@ -147,8 +155,10 @@ Ollama gives a model a window of 4096 tokens and silently drops the middle of a 
 the system prompt and the question with it. For a local model LMA fits the whole prompt into
 the window Ollama reports: ~7900 characters at 4096 tokens, of which up to ~2000 for each
 document and the newest part of the meeting for the rest. A bigger window
-(`OLLAMA_CONTEXT_LENGTH=8192` for `ollama serve`) gives twice the room and takes more video
-memory.
+(`OLLAMA_CONTEXT_LENGTH=8192` for `ollama serve`, or `PARAMETER num_ctx` in a model's own
+Modelfile) gives more room and takes more video memory; LMA reads each model's window from
+Ollama. When a cloud model is first in line and a local one may take over, LMA builds the
+prompt for both, and the local model gets the one that fits it.
 
 ### Documents for hints
 

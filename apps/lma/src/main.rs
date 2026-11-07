@@ -73,6 +73,8 @@ fn main() -> ExitCode {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    #[cfg(feature = "whisper")]
+    stt::worker::remember_exe();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     match dispatch(&args) {
@@ -126,13 +128,9 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
             let cfg = Config::load(&path)?;
             println!("{}: ok (audio: {:?})", path.display(), cfg.audio.mode);
             #[cfg(feature = "whisper")]
-            if let Some(d) = whisper_rs::vulkan::list_devices().first() {
-                println!(
-                    "  gpu: {}, {} of {} MB free",
-                    d.name,
-                    d.vram.free >> 20,
-                    d.vram.total >> 20
-                );
+            for g in stt::whisper::gpus() {
+                let kind = if g.integrated { ", built in" } else { "" };
+                println!("  gpu {}: {}{kind}, {} MB free", g.index, g.name, g.free >> 20);
             }
             let vars: Vec<String> =
                 cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();
@@ -170,6 +168,8 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         }
         #[cfg(feature = "whisper")]
         "bench-stt" => bench_stt(rest),
+        #[cfg(feature = "whisper")]
+        "stt-worker" => stt::worker::serve(),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())

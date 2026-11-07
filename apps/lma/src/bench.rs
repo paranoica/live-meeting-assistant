@@ -112,7 +112,7 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
         "whisper" => Box::new(Whisper::new(
             &o.model,
             o.detector.as_deref().filter(|_| o.language == "auto"),
-            o.gpu,
+            o.gpu.then_some(0),
             &o.language,
             o.vocabulary.clone(),
         )?),

@@ -57,7 +57,7 @@ impl Default for AudioConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SttConfig {
     /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU), `gigaam`

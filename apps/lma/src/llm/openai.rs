@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn text_only_request_is_a_plain_string_with_bearer_auth() {
-        let p = Prompt { system: "s".into(), text: "q".into(), image_png: None };
+        let p = Prompt { system: "s".into(), text: "q".into(), image_png: None, local: None };
         let r = OpenAi.build(&cfg(), Some("k"), &p);
         assert_eq!(r.url, "https://api.deepseek.com/chat/completions");
         assert!(r.headers.contains(&("authorization".into(), "Bearer k".into())));
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn a_local_model_answers_within_the_room_left_for_it() {
-        let p = Prompt { system: String::new(), text: "q".into(), image_png: None };
+        let p = Prompt { system: String::new(), text: "q".into(), image_png: None, local: None };
         let ollama = ProviderConfig {
             base_url: Some("http://127.0.0.1:11434/v1".into()),
             max_tokens: None,
@@ -118,7 +118,12 @@ mod tests {
 
     #[test]
     fn image_goes_as_data_url_and_empty_system_is_dropped() {
-        let p = Prompt { system: String::new(), text: "q".into(), image_png: Some(vec![0xff]) };
+        let p = Prompt {
+            system: String::new(),
+            text: "q".into(),
+            image_png: Some(vec![0xff]),
+            local: None,
+        };
         let r =
             OpenAi.build(&ProviderConfig { base_url: None, max_tokens: None, ..cfg() }, None, &p);
         assert_eq!(r.url, "https://api.openai.com/v1/chat/completions");

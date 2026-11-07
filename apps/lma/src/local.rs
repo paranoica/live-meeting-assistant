@@ -301,6 +301,37 @@ pub async fn window(root: &str, model: &str) -> Option<usize> {
     ps.models.into_iter().find(|m| m.name == model)?.context_length.filter(|&n| n > 0)
 }
 
+/// The window LMA's own request would load `model` with: its Modelfile's `num_ctx`, else
+/// Ollama's default.
+pub async fn configured_window(root: &str, model: &str) -> usize {
+    let shown: Option<serde_json::Value> = async {
+        reqwest::Client::new()
+            .post(format!("{root}/api/show"))
+            .json(&serde_json::json!({ "model": model }))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
+    }
+    .await;
+    shown
+        .as_ref()
+        .and_then(|v| v["parameters"].as_str())
+        .and_then(num_ctx)
+        .unwrap_or(DEFAULT_WINDOW)
+}
+
+/// `num_ctx` from the parameters `/api/show` lists, one "name value" a line.
+fn num_ctx(parameters: &str) -> Option<usize> {
+    parameters.lines().find_map(|l| {
+        let mut words = l.split_whitespace();
+        (words.next() == Some("num_ctx")).then(|| words.next()?.parse().ok()).flatten()
+    })
+}
+
 /// Takes `model` out of memory now.
 ///
 /// # Errors
@@ -392,7 +423,16 @@ mod tests {
                 }),
             )
             .route("/api/tags", get(|| async { r#"{"models":[{"name":"gemma3:4b"}]}"# }))
-            .route("/api/show", post(|| async { r#"{"capabilities":["completion","vision"]}"# }))
+            .route(
+                "/api/show",
+                post(|body: String| async move {
+                    if body.contains("big:14b") {
+                        r#"{"parameters":"num_ctx 32768\nstop \"x\""}"#
+                    } else {
+                        r#"{"capabilities":["completion","vision"]}"#
+                    }
+                }),
+            )
             .route(
                 "/api/ps",
                 get(|| async {
@@ -404,6 +444,26 @@ mod tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    #[test]
+    fn a_modelfile_can_set_the_window() {
+        assert_eq!(
+            num_ctx("stop \"<end>\"\nnum_ctx                        16384\ntop_k 40"),
+            Some(16384)
+        );
+        assert_eq!(num_ctx("stop \"<end>\"\ntemperature 1"), None);
+        assert_eq!(num_ctx("num_ctx lots"), None);
+        assert_eq!(num_ctx(""), None);
+    }
+
+    #[tokio::test]
+    async fn a_model_not_kept_loaded_is_counted_with_its_modelfiles_window() {
+        let root = fake_ollama().await;
+        assert_eq!(configured_window(&root, "big:14b").await, 32768, "set in its Modelfile");
+        let loaded_elsewhere = configured_window(&root, "qwen2.5:3b").await;
+        assert_eq!(loaded_elsewhere, DEFAULT_WINDOW, "not another client's window from /api/ps");
+        assert_eq!(configured_window("http://127.0.0.1:9", "x").await, DEFAULT_WINDOW, "no server");
     }
 
     #[tokio::test]
