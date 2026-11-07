@@ -1,0 +1,26 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:transparent;font-family:"IBM Plex Sans",system-ui,sans-serif;overflow:hidden}
+.toolbar{display:inline-flex;align-items:stretch;margin:10px;background:rgba(18,22,30,.92);border:1px solid #2a3240;
+  border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);color:#e9edf4;backdrop-filter:blur(8px)}
+.rec{display:flex;align-items:center;gap:8px;padding:9px 14px}
+.dot{width:7px;height:7px;border-radius:50%;background:#e2574f}
+.time{font-family:"IBM Plex Mono",monospace;font-size:14px}
+.seg{display:flex;align-items:center;gap:9px;padding:9px 15px;border-left:1px solid #232a36;font-size:13.5px}
+.seg .k{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:#6b7585}
+.lab{display:flex;flex-direction:column;line-height:1.15}
+.hint{color:#5b9dff}.solve{color:#f0a24a}
+</style></head><body>
+<div class="toolbar">
+  <div class="rec"><span class="dot"></span><span class="time" id="t">00:00</span></div>
+  <div class="seg"><span class="lab"><span class="hint">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
+  <div class="seg"><span class="lab"><span class="solve">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
+  <div class="seg"><span class="lab"><span>Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
+  <div class="seg"><span class="lab"><span>Настройки</span><span class="k">Ctrl+Alt+,</span></span></div>
+</div>
+<script>
+  // No right-click context menu on the overlay (WebKit honours a prevented contextmenu).
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Smoke-test the JS -> Rust channel; real command routing arrives with the frontend port.
+  window.ipc && window.ipc.postMessage('hello-from-overlay');
+</script>
+</body></html>
