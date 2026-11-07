@@ -16,6 +16,9 @@ pub enum Command {
     Ask,
     /// A question the participant typed, answered with the meeting as context.
     Question(String),
+    /// The same from the phone page: no screenshot goes with it, so a leaked page address
+    /// cannot read this screen.
+    PageQuestion(String),
     /// Opens the window to type a question in.
     OpenQuestion,
     Solve,
@@ -70,8 +73,11 @@ impl Command {
     /// A typed question, on one line, without control characters and cut to
     /// `QUESTION_CHARS`; `None` when nothing is left.
     pub fn question(text: &str) -> Option<Self> {
+        // Direction overrides and zero-width characters would make it show other than it reads.
+        let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
         let text: String = text
             .chars()
+            .filter(|&c| !hidden(c))
             .map(|c| if c.is_control() { ' ' } else { c })
             .take(QUESTION_CHARS)
             .collect();
@@ -82,7 +88,7 @@ impl Command {
     /// The command as one line of the socket protocol.
     pub fn wire(&self) -> String {
         match self {
-            Self::Question(text) => format!("question {text}"),
+            Self::Question(text) | Self::PageQuestion(text) => format!("question {text}"),
             other => other.name().to_owned(),
         }
     }
@@ -90,7 +96,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Ask => "ask",
-            Self::Question(_) => "question",
+            Self::Question(_) | Self::PageQuestion(_) => "question",
             Self::OpenQuestion => "question",
             Self::Solve => "solve",
             Self::Focus => "focus",
@@ -264,6 +270,11 @@ mod tests {
             q("a\nb\tc\u{7}d"),
             Some(Command::Question("a b c d".into())),
             "control characters"
+        );
+        assert_eq!(
+            q("ab\u{202e}cd\u{200b}e"),
+            Some(Command::Question("abcde".into())),
+            "hidden ones"
         );
         assert_eq!(q(" \n\t "), None);
         assert_eq!(q(""), None);

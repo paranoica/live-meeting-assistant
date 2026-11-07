@@ -26,7 +26,14 @@ struct AppState {
     token: String,
     /// Where typed questions go; without it the page only reads.
     commands: Option<tokio::sync::mpsc::Sender<Command>>,
+    /// When the page last asked: each ask can cost money and replaces the answer on screen.
+    last_ask: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
+
+/// The least time between two questions from the page.
+const ASK_GAP: Duration = Duration::from_secs(3);
+/// The largest question body, in bytes; a question is at most 2000 characters.
+const ASK_BYTES: usize = 16 * 1024;
 
 #[derive(Deserialize)]
 struct Auth {
@@ -127,9 +134,8 @@ pub fn router(
         .route("/events", get(events))
         .route("/ask", post(ask))
         .fallback(|| async { forbidden() })
-        // A question is at most 2000 characters; anything far longer is not one.
-        .layer(DefaultBodyLimit::max(16 * 1024))
-        .with_state(AppState { hub, token, commands })
+        .layer(DefaultBodyLimit::max(ASK_BYTES))
+        .with_state(AppState { hub, token, commands, last_ask: Default::default() })
 }
 
 /// Binds and serves; returns the address actually bound.
@@ -246,15 +252,30 @@ async fn page(State(st): State<AppState>, Query(auth): Query<Auth>) -> Response 
 }
 
 /// A question typed on the page, as the request body.
-async fn ask(State(st): State<AppState>, Query(auth): Query<Auth>, body: String) -> Response {
+async fn ask(
+    State(st): State<AppState>,
+    Query(auth): Query<Auth>,
+    body: axum::body::Body,
+) -> Response {
+    // The token first: without it nothing of the body is read.
     if !st.allowed(&auth) {
         return forbidden();
     }
     let Some(commands) = &st.commands else { return forbidden() };
-    let Some(question) = Command::question(&body) else {
+    let Ok(bytes) = axum::body::to_bytes(body, ASK_BYTES).await else {
+        return harden((StatusCode::PAYLOAD_TOO_LARGE, "too long").into_response());
+    };
+    let Some(Command::Question(text)) = Command::question(&String::from_utf8_lossy(&bytes)) else {
         return harden((StatusCode::BAD_REQUEST, "no question").into_response());
     };
-    match commands.try_send(question) {
+    {
+        let mut last = st.last_ask.lock().expect("ask gap lock");
+        if last.is_some_and(|at| at.elapsed() < ASK_GAP) {
+            return harden((StatusCode::TOO_MANY_REQUESTS, "wait a moment").into_response());
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    match commands.try_send(Command::PageQuestion(text)) {
         Ok(()) => harden(StatusCode::NO_CONTENT.into_response()),
         Err(_) => harden((StatusCode::SERVICE_UNAVAILABLE, "busy").into_response()),
     }
@@ -426,7 +447,9 @@ mod tests {
         let ok = ask(&token, "Что такое\nCAP?".into()).await.unwrap();
         assert_eq!(ok.status(), 204);
         assert_eq!(ok.headers()["cache-control"], "no-store");
-        assert_eq!(rx.recv().await, Some(Command::Question("Что такое CAP?".into())));
+        assert_eq!(rx.recv().await, Some(Command::PageQuestion("Что такое CAP?".into())));
+        let again = ask(&token, "И ещё?".into()).await.unwrap();
+        assert_eq!(again.status(), 429, "one question every few seconds");
 
         let (addr, _hub, token) = start().await;
         let read_only =

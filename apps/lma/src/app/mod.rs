@@ -403,7 +403,11 @@ impl Core {
                 "ok solving".into()
             }
             Command::Question(text) => {
-                self.ask_typed(AskKind::Hint, Some(text));
+                self.ask_typed(AskKind::Hint, Some(text), true);
+                "ok asking".into()
+            }
+            Command::PageQuestion(text) => {
+                self.ask_typed(AskKind::Hint, Some(text), false);
                 "ok asking".into()
             }
             Command::OpenQuestion => match &self.ui {
@@ -700,11 +704,12 @@ impl Core {
 
     /// Starts a new answer, cancelling one still streaming.
     fn ask(&mut self, kind: AskKind) {
-        self.ask_typed(kind, None);
+        self.ask_typed(kind, None, true);
     }
 
     /// `typed`: a question the participant wrote, asked instead of the one heard last.
-    fn ask_typed(&mut self, kind: AskKind, typed: Option<String>) {
+    /// `may_shoot`: whether a screenshot may go with it at all.
+    fn ask_typed(&mut self, kind: AskKind, typed: Option<String>, may_shoot: bool) {
         if let Some(h) = self.asking.take() {
             h.abort();
         }
@@ -743,7 +748,7 @@ impl Core {
                 return;
             }
             let shot = async {
-                if !(llm.screenshot && router.wants_image()) {
+                if !(may_shoot && llm.screenshot && router.wants_image()) {
                     return None;
                 }
                 match portal.as_ref() {
@@ -751,7 +756,7 @@ impl Core {
                     None => None,
                 }
             };
-            let image = llm.screenshot && router.wants_image();
+            let image = may_shoot && llm.screenshot && router.wants_image();
             let job = AskJob {
                 kind,
                 find_question,
