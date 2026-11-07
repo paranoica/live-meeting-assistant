@@ -23,6 +23,8 @@ pub enum Command {
     OpenQuestion,
     /// Sums up the meeting so far, into the session's summary.md too.
     Summary,
+    /// Loads the speech models again, after new ones were downloaded.
+    ReloadSpeech,
     Solve,
     Focus,
     Record,
@@ -52,6 +54,7 @@ impl Command {
             "ask" | "trigger" => Self::Ask,
             "question" => Self::OpenQuestion,
             "summary" => Self::Summary,
+            "reload-speech" => Self::ReloadSpeech,
             "solve" => Self::Solve,
             "focus" => Self::Focus,
             "record" => Self::Record,
@@ -109,6 +112,7 @@ impl Command {
             Self::Question(_) | Self::PageQuestion(_) => "question",
             Self::OpenQuestion => "question",
             Self::Summary => "summary",
+            Self::ReloadSpeech => "reload-speech",
             Self::Solve => "solve",
             Self::Focus => "focus",
             Self::Record => "record",

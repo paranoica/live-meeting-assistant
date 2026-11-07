@@ -19,6 +19,7 @@ mod portal;
 mod presets;
 mod session;
 mod settings;
+mod setup;
 mod stt;
 mod transcript;
 mod voices;
@@ -156,19 +157,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         }
         "setup" => {
             anyhow::ensure!(rest.is_empty(), "`lma setup` takes no arguments");
-            let desktop = portal::ensure_desktop_file()?;
-            println!("desktop entry: {}", desktop.display());
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-            rt.block_on(portal::grant_screenshot())?;
-            println!("screenshot permission granted to {}", portal::APP_ID);
-            println!(
-                "to undo: gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
-                 --object-path /org/freedesktop/impl/portal/PermissionStore \
-                 --method org.freedesktop.impl.portal.PermissionStore.DeletePermission \
-                 screenshot screenshot {}",
-                portal::APP_ID
-            );
-            Ok(())
+            setup()
         }
         #[cfg(feature = "whisper")]
         "bench-stt" => bench_stt(rest),
@@ -248,6 +237,66 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
     }
     o.dir = dir.ok_or_else(|| anyhow::anyhow!("which directory of .wav files?"))?;
     bench::run(&o)
+}
+
+/// Each step on its own: one that fails says so and the rest still run.
+fn setup() -> anyhow::Result<()> {
+    let mut failed = 0;
+    match portal::ensure_desktop_file() {
+        Ok(desktop) => println!("ok    desktop entry: {}", desktop.display()),
+        Err(e) => {
+            failed += 1;
+            println!("FAIL  desktop entry: {e:#}");
+        }
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    match rt.block_on(portal::grant_screenshot()) {
+        Ok(()) => println!(
+            "ok    screenshots allowed for {} (undo: gdbus call --session --dest \
+             org.freedesktop.impl.portal.PermissionStore --object-path \
+             /org/freedesktop/impl/portal/PermissionStore --method \
+             org.freedesktop.impl.portal.PermissionStore.DeletePermission screenshot screenshot {})",
+            portal::APP_ID,
+            portal::APP_ID
+        ),
+        Err(e) => {
+            failed += 1;
+            println!("FAIL  screenshot permission: {e:#}; Solve will ask each time");
+        }
+    }
+    let dir = setup::models_dir();
+    let client = reqwest::Client::new();
+    for m in setup::MODELS {
+        if setup::installed(&dir, m) {
+            println!("ok    {}", m.what_en);
+            continue;
+        }
+        println!("get   {} ({} MB)", m.what_en, m.bytes >> 20);
+        let mut shown = 0;
+        let got = rt.block_on(setup::fetch(&client, &dir, m, m.url, |done, total| {
+            let pct = done * 100 / total.max(1);
+            if pct >= shown + 10 {
+                shown = pct - pct % 10;
+                println!("      {pct}%");
+            }
+        }));
+        match got {
+            Ok(()) => println!("ok    {}", m.what_en),
+            Err(e) => {
+                failed += 1;
+                println!("FAIL  {}: {e:#}; run `lma setup` again to go on", m.what_en);
+            }
+        }
+    }
+    for c in setup::checks() {
+        if c.ok {
+            println!("ok    {}", c.en);
+        } else {
+            println!("note  {}: {}", c.en, c.fix);
+        }
+    }
+    anyhow::ensure!(failed == 0, "{failed} step(s) failed; LMA runs with what is there");
+    Ok(())
 }
 
 struct Flags {

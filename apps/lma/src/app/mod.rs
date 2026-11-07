@@ -274,6 +274,14 @@ async fn core(
         ollama: crate::local::Server::start(),
     };
     core.warm_local();
+    // A first start: the speech models are not here yet.
+    let missing = crate::setup::missing_required(&crate::setup::models_dir());
+    if core.cfg.stt.engine != "placeholder" && !missing.is_empty() {
+        core.hub.notice(Some(
+            "speech models are missing: Settings, Setup downloads them (or `lma setup`)",
+        ));
+        let _ = core.to_overlay(UiEvent::OpenSetup);
+    }
     core.hub.status("listening");
 
     loop {
@@ -492,6 +500,12 @@ impl Core {
                     if language_of(&words) == Some("English") { SUMMARY_EN } else { SUMMARY_RU };
                 self.ask_typed(AskKind::Hint, Some(ask.into()), false);
                 "ok summing up".into()
+            }
+            Command::ReloadSpeech => {
+                self.unload_local();
+                self.restart_recogniser();
+                self.warm_local();
+                "ok".into()
             }
             Command::ZoomIn => self.to_overlay(UiEvent::Zoom(ZOOM_STEP)),
             Command::ZoomOut => self.to_overlay(UiEvent::Zoom(-ZOOM_STEP)),

@@ -90,6 +90,13 @@ sherpa-onnx comes as shared libraries, which the binary looks for beside itself 
 `../lib/lma` (the second `install` above); `--no-default-features --features whisper` builds
 Whisper alone without them.
 
+The models download by themselves: on a first start the settings window opens at Setup with a
+button for them, and `lma setup` does the same in a terminal (it also adds the desktop entry,
+allows LMA screenshots and checks PipeWire, the GPU, pdftotext, Ollama and the portal). A
+broken download goes on from where it stopped; each file is checked against its size and
+SHA-256. Each step stands alone: one that fails says why, and LMA runs with what is there. By
+hand, the same:
+
 ```sh
 cd ~/.local/share/lma/models   # mkdir -p first
 curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj

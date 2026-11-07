@@ -22,6 +22,7 @@ const MAX_TEXT: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
+    Setup,
     General,
     Answers,
     Models,
@@ -70,6 +71,13 @@ pub struct SettingsWindow {
     past: Option<Vec<crate::session::Past>>,
     /// The meeting whose delete button was pressed once.
     confirm_delete: Option<String>,
+    downloader: crate::setup::Downloader,
+    /// Download runs already followed by a speech reload.
+    reloaded: u32,
+    /// How granting the screenshot permission went.
+    shot_note: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+    /// The system checks, made when Setup is first drawn.
+    checks: Option<Vec<crate::setup::Check>>,
 }
 
 /// What a frame of the window asks the overlay to do.
@@ -77,6 +85,8 @@ pub enum Ask {
     Close,
     ResetView,
     ConfigureKeys,
+    /// New models came: load speech recognition again.
+    ReloadSpeech,
 }
 
 impl SettingsWindow {
@@ -117,6 +127,10 @@ impl SettingsWindow {
             new_profile: None,
             past: None,
             confirm_delete: None,
+            downloader: crate::setup::Downloader::default(),
+            reloaded: 0,
+            shot_note: Default::default(),
+            checks: None,
         }
     }
 
@@ -191,6 +205,7 @@ impl SettingsWindow {
             ui.heading("LMA");
             ui.add_space(10.0);
             for (s, label) in [
+                (Section::Setup, t("Установка", "Setup")),
                 (Section::General, t("Основное", "General")),
                 (Section::Answers, t("Ответы и промпты", "Answers and prompts")),
                 (Section::Models, t("Модели", "Models")),
@@ -239,6 +254,7 @@ impl SettingsWindow {
                     Section::Speech => self.speech(ui, ru),
                     Section::Keys => keys(ui, ru, hotkeys, &mut asks),
                     Section::History => self.history(ui, ru),
+                    Section::Setup => self.setup(ui, ru, &mut asks),
                 }
             });
         });
@@ -733,6 +749,141 @@ impl SettingsWindow {
                 ))
                 .weak(),
             );
+        }
+    }
+
+    pub fn show_setup(&mut self) {
+        self.section = Section::Setup;
+        self.window.request_redraw();
+    }
+
+    fn setup(&mut self, ui: &mut egui::Ui, ru: bool, asks: &mut Vec<Ask>) {
+        use crate::setup::{MODELS, Need};
+        let t = |r: &'static str, e: &'static str| if ru { r } else { e };
+        ui.heading(t("Установка", "Setup"));
+        ui.label(
+            RichText::new(t(
+                "Модели распознавания речи и то, на что LMA опирается. Чего-то нет — LMA работает с тем, что есть.",
+                "Speech models and what LMA leans on. With something missing, LMA works with what is there.",
+            ))
+            .weak(),
+        );
+        ui.add_space(8.0);
+        let dir = crate::setup::models_dir();
+        let state = self.downloader.state.lock().expect("setup lock").clone();
+        if state.runs > self.reloaded {
+            self.reloaded = state.runs;
+            asks.push(Ask::ReloadSpeech);
+        }
+        let green = Color32::from_rgb(121, 199, 132);
+        egui::Grid::new("models").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+            for m in MODELS {
+                if crate::setup::installed(&dir, m) {
+                    ui.colored_label(green, t("есть", "here"));
+                } else {
+                    ui.label(RichText::new(t("нет", "missing")).weak());
+                }
+                ui.label(if ru { m.what_ru } else { m.what_en });
+                let mut note = if m.bytes >= 1 << 20 {
+                    format!("{} {}", m.bytes >> 20, t("МБ", "MB"))
+                } else {
+                    format!("{} {}", m.bytes.div_ceil(1024), t("КБ", "KB"))
+                };
+                if m.need == Need::Required {
+                    note.push_str(t(", нужна", ", needed"));
+                }
+                match state.now {
+                    Some((name, done, total)) if name == m.name => {
+                        ui.add(
+                            egui::ProgressBar::new(done as f32 / total.max(1) as f32)
+                                .desired_width(160.0)
+                                .show_percentage(),
+                        );
+                    }
+                    _ => {
+                        ui.label(RichText::new(note).weak());
+                    }
+                }
+                ui.end_row();
+            }
+        });
+        ui.add_space(6.0);
+        let missing = MODELS.iter().filter(|m| !crate::setup::installed(&dir, m)).count();
+        let redraw = {
+            let window = Arc::downgrade(&self.window);
+            move || {
+                if let Some(w) = window.upgrade() {
+                    w.request_redraw();
+                }
+            }
+        };
+        if state.running {
+            ui.label(RichText::new(t("Скачиваю…", "Downloading…")).weak());
+        } else if missing > 0 {
+            if ui.button(t("Скачать недостающее", "Download what is missing")).clicked()
+            {
+                self.downloader.start(redraw.clone());
+            }
+            ui.label(
+                RichText::new(t(
+                    "Оборванная загрузка продолжится с того же места.",
+                    "A broken download goes on from where it stopped.",
+                ))
+                .weak(),
+            );
+        } else {
+            ui.colored_label(green, t("Все модели на месте.", "Every model is in place."));
+        }
+        for e in &state.failed {
+            ui.colored_label(Color32::from_rgb(255, 138, 128), e);
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new(t("Система", "System")).strong());
+        // Asked once per opening: one of them goes to the GPU driver.
+        let checks = self.checks.get_or_insert_with(crate::setup::checks).clone();
+        for c in checks {
+            ui.horizontal(|ui| {
+                if c.ok {
+                    ui.colored_label(green, t("есть", "here"));
+                } else {
+                    ui.colored_label(Color32::from_rgb(240, 179, 91), t("нет", "missing"));
+                }
+                ui.label(if ru { c.ru } else { c.en });
+            });
+            if !c.ok {
+                ui.label(RichText::new(c.fix).weak());
+            }
+        }
+        ui.add_space(12.0);
+        if ui.button(t("Разрешить LMA скриншоты", "Allow LMA screenshots")).clicked()
+        {
+            let note = self.shot_note.clone();
+            let redraw = redraw.clone();
+            let _ = std::thread::Builder::new().name("lma-grant".into()).spawn(move || {
+                let got = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|rt| rt.block_on(crate::portal::grant_screenshot()));
+                *note.lock().expect("grant lock") = Some(got.map_err(|e| format!("{e:#}")));
+                redraw();
+            });
+        }
+        ui.label(
+            RichText::new(t(
+                "Иначе «Решить» спрашивает разрешение на каждый скриншот.",
+                "Otherwise Solve asks for each screenshot.",
+            ))
+            .weak(),
+        );
+        match self.shot_note.lock().expect("grant lock").as_ref() {
+            Some(Ok(())) => {
+                ui.colored_label(green, t("Скриншоты разрешены.", "Screenshots allowed."));
+            }
+            Some(Err(e)) => {
+                ui.colored_label(Color32::from_rgb(255, 138, 128), e);
+            }
+            None => {}
         }
     }
 

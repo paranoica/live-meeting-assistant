@@ -49,6 +49,8 @@ pub enum UiEvent {
     /// Back to the configured size, place, zoom and opacity.
     ResetView,
     OpenSettings,
+    /// The settings window at Setup, on a first start.
+    OpenSetup,
     OpenQuestion,
     Quit,
 }
@@ -459,6 +461,9 @@ impl Overlay {
                 settings::Ask::ResetView => self.reset_view(),
                 settings::Ask::ConfigureKeys => {
                     let _ = self.commands.try_send(Command::ConfigureKeys);
+                }
+                settings::Ask::ReloadSpeech => {
+                    let _ = self.commands.try_send(Command::ReloadSpeech);
                 }
             }
         }
@@ -886,6 +891,12 @@ impl ApplicationHandler<UiEvent> for Overlay {
             UiEvent::Opacity(step) => self.act(Action::Opacity(step)),
             UiEvent::ResetView => self.reset_view(),
             UiEvent::OpenSettings => self.open_settings(el),
+            UiEvent::OpenSetup => {
+                self.open_settings(el);
+                if let Some(w) = self.settings.as_mut() {
+                    w.show_setup();
+                }
+            }
             UiEvent::OpenQuestion => self.open_question(el),
             UiEvent::Quit => el.exit(),
         }
