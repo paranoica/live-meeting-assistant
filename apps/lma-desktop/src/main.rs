@@ -57,7 +57,7 @@ fn main() -> wry::Result<()> {
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
-        .with_inner_size(LogicalSize::new(700.0, 110.0))
+        .with_inner_size(LogicalSize::new(640.0, 600.0))
         .build(&event_loop)
         .unwrap();
 

@@ -1,26 +1,201 @@
-<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%;background:transparent;font-family:"IBM Plex Sans",system-ui,sans-serif;overflow:hidden}
-.toolbar{display:inline-flex;align-items:stretch;margin:10px;background:rgba(18,22,30,.92);border:1px solid #2a3240;
-  border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);color:#e9edf4;backdrop-filter:blur(8px)}
-.rec{display:flex;align-items:center;gap:8px;padding:9px 14px}
-.dot{width:7px;height:7px;border-radius:50%;background:#e2574f}
-.time{font-family:"IBM Plex Mono",monospace;font-size:14px}
-.seg{display:flex;align-items:center;gap:9px;padding:9px 15px;border-left:1px solid #232a36;font-size:13.5px}
-.seg .k{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:#6b7585}
-.lab{display:flex;flex-direction:column;line-height:1.15}
-.hint{color:#5b9dff}.solve{color:#f0a24a}
-</style></head><body>
-<div class="toolbar">
-  <div class="rec"><span class="dot"></span><span class="time" id="t">00:00</span></div>
-  <div class="seg"><span class="lab"><span class="hint">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
-  <div class="seg"><span class="lab"><span class="solve">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
-  <div class="seg"><span class="lab"><span>Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
-  <div class="seg"><span class="lab"><span>Настройки</span><span class="k">Ctrl+Alt+,</span></span></div>
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{
+  --panel:#141924; --panel2:#1b212d; --code:#0b0e14; --code-bar:#0e1219; --menu:#0f141c;
+  --line:#2a3240; --line-soft:#232a36;
+  --fg:#e9edf4; --dim:#9aa4b4; --faint:#6b7585;
+  --accent:#5b9dff; --accent-weak:rgba(91,157,255,.14);
+  --solve:#f0a24a; --solve-weak:rgba(240,162,74,.14);
+  --rec:#e2574f; --good:#56c08a; --good-weak:rgba(86,192,138,.14); --violet:#c79bff;
+  --s-kw:#c79bff; --s-fn:#f0a24a; --s-str:#7fd19a; --s-num:#e0a06a; --s-bi:#5b9dff; --s-cm:#5c6677; --s-ln:#39424f;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --r:12px; --r-sm:8px;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;scrollbar-width:none}
+*::-webkit-scrollbar{width:0;height:0;display:none}
+html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-family:var(--sans);line-height:1.5;overflow:hidden}
+#app{position:fixed;top:14px;left:14px;display:flex;flex-direction:column;gap:12px;align-items:flex-start;max-width:calc(100vw - 28px)}
+.ic{display:inline-flex;align-items:center;justify-content:center}
+.ic svg{width:100%;height:100%}
+
+/* ---------- TOOLBAR ---------- */
+.toolbar{display:inline-flex;align-items:stretch;background:rgba(18,22,30,.92);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.toolbar.focus{border-color:var(--accent)}
+.seg{display:flex;align-items:center;gap:9px;padding:9px 15px;position:relative}
+.seg+.seg::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:1px;background:var(--line-soft)}
+.seg .ic{width:18px;height:18px;flex:none;color:var(--dim)}
+.seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--rec)}
+.seg.hint .ic{color:var(--accent)} .seg.solve .ic{color:var(--solve)}
+.seg .lab{display:flex;flex-direction:column;line-height:1.15}
+.seg .lab .t{font-size:13.5px;font-weight:500}
+.seg.rec .t{font-family:var(--mono);letter-spacing:.02em}
+.seg.hint .t{color:var(--accent)} .seg.solve .t{color:var(--solve)}
+.seg .lab .k{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:1px}
+
+/* ---------- CHAT ---------- */
+.overlay{width:min(540px,100%)}
+.who{flex:none;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:11px;font-weight:600;font-family:var(--mono)}
+.who.me{background:var(--good-weak);color:var(--good)}.who.v1{background:var(--accent-weak);color:var(--accent)}.who.v2{background:rgba(201,138,255,.16);color:var(--violet)}
+.badge{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px}
+.badge.hint{background:var(--accent-weak);color:var(--accent)}.badge.solve{background:var(--solve-weak);color:var(--solve)}.badge .ic{width:13px;height:13px}
+.meta{font-family:var(--mono);font-size:11px;color:var(--faint)}
+.chev{width:15px;height:15px;color:var(--faint);transition:transform .15s}
+.chat{display:flex;flex-direction:column;gap:9px;background:rgba(16,20,28,.72);border:1px solid var(--line-soft);border-radius:var(--r);padding:11px 12px 12px;backdrop-filter:blur(7px)}
+.chat-top{display:flex;align-items:center;justify-content:space-between;height:22px;margin-bottom:2px}
+.mark{font-family:var(--mono);font-size:11px;line-height:1;letter-spacing:.16em;color:var(--faint)}
+.clear{display:inline-flex;align-items:center;gap:7px;line-height:1;font-size:11px;color:var(--faint);background:none;border:0;border-radius:6px;padding:4px 6px;cursor:pointer;font-family:var(--sans)}
+.clear:hover{color:var(--dim);background:rgba(255,255,255,.03)}
+.clear .ic{width:12px;height:12px}.clear .k{font-family:var(--mono);font-size:10px;opacity:.75}
+.bubble{display:flex;gap:9px;align-items:flex-start}
+.bubble .txt{font-size:13px;color:#cfd6e2;background:var(--panel2);border-radius:10px;border-top-left-radius:3px;padding:7px 11px;min-width:0}
+.bubble.draft .txt{color:var(--faint);font-style:italic}
+.answers{display:flex;flex-direction:column;gap:7px;margin-top:3px}
+.ans{background:var(--panel);border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:0 var(--r) var(--r) 0;overflow:hidden}
+.ans.solvek{border-left-color:var(--solve)}.ans.hero{box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.ans .bar{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;user-select:none}
+.ans .bar:hover{background:rgba(255,255,255,.02)}
+.ans .q{flex:1;min-width:0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ans .body{padding:0 13px 13px;font-size:13px;line-height:1.6}
+.ans .body p{margin:0 0 9px}.ans .body p:last-child{margin:0}
+.ans .body .ask{color:var(--fg);font-weight:500;margin:1px 0 10px;font-size:13px}
+.ans .body h4{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);margin:14px 0 7px}
+.ans.collapsed .body{display:none}.ans.open .chev{transform:rotate(180deg)}
+.ans.solo .chev{display:none}.ans.solo .bar{cursor:default}.ans.solo .bar:hover{background:none}
+
+/* IDE code — wraps, no horizontal scroll */
+.editor{background:var(--code);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:3px 0}
+.ebar{display:flex;align-items:center;gap:10px;padding:5px 9px 5px 11px;background:var(--code-bar);border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:11px;flex-wrap:wrap}
+.langtabs{display:flex;gap:2px}
+.langtabs button{font-family:var(--mono);font-size:11px;color:var(--faint);background:none;border:0;border-radius:6px;padding:3px 9px;cursor:pointer}
+.langtabs button:hover{color:var(--dim)}
+.langtabs button[aria-pressed="true"]{color:var(--solve);background:var(--solve-weak)}
+.ebar .file{margin-left:auto;color:var(--faint);letter-spacing:0}
+.editor-code{padding:9px 0}.editor-code[hidden]{display:none}
+.crow{display:grid;grid-template-columns:38px 1fr;align-items:start}
+.crow .num{color:var(--s-ln);text-align:right;padding:0 11px 0 10px;font-family:var(--mono);font-size:12.5px;line-height:1.7;user-select:none}
+.crow .cd{font-family:var(--mono);font-size:12.5px;line-height:1.7;color:#cdd6e4;white-space:pre-wrap;overflow-wrap:anywhere;padding-right:14px}
+.kw{color:var(--s-kw)}.fn{color:var(--s-fn)}.st{color:var(--s-str)}.nu{color:var(--s-num)}.bi{color:var(--s-bi)}.cm{color:var(--s-cm);font-style:italic}
+
+/* question pill (shown on demand) */
+.qpill{display:none;align-items:center;gap:10px;background:rgba(18,22,30,.95);border:1px solid var(--line);border-radius:999px;padding:9px 16px;width:min(460px,100%);box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.qpill.show{display:flex}
+.qpill .ic{width:15px;height:15px;color:var(--accent);flex:none}
+.qpill input{flex:1;background:none;border:0;outline:none;color:var(--fg);font-size:13.5px;font-family:var(--sans)}
+.qpill input::placeholder{color:var(--faint)}.qpill .ret{font-family:var(--mono);font-size:11px;color:var(--faint)}
+.qpill:focus-within{border-color:var(--accent)}
+
+/* motion — every action animated, smooth */
+.clear,.seg,.ans,.ans .bar,.badge,.bubble .txt,.chev,.langtabs button,.qpill,.toolbar{transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .18s ease,transform .16s ease,opacity .16s ease}
+.clear:active,.langtabs button:active{transform:scale(.97)}
+@keyframes bubblein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.bubble,.ans{animation:bubblein .18s ease}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="toolbar" data-tb></div>
+
+  <div class="overlay"><div class="chat">
+    <div class="chat-top">
+      <span class="mark">LMA</span>
+      <button class="clear" data-cmd="clear"><span class="ic" data-i="x"></span>Очистить<span class="k">Ctrl+Alt+C</span></button>
+    </div>
+    <div class="bubble"><span class="who me">Я</span><span class="txt">А что по шардированию, если ключ неравномерный и один шард горячее остальных?</span></div>
+    <div class="bubble"><span class="who v1">1</span><span class="txt">Тогда составной ключ или консистентное хеширование с виртуальными узлами.</span></div>
+    <div class="bubble draft"><span class="who v2">2</span><span class="txt">да, и горячий диапазон можно вынести…</span></div>
+    <div class="answers">
+      <div class="ans hero open solo">
+        <div class="bar">
+          <span class="badge hint"><span class="ic" data-i="light"></span>Подсказка</span>
+          <span class="q">Как бороться с горячим шардом?</span>
+          <span class="meta">ollama · 5,9 с</span>
+          <span class="chev ic" data-i="chev"></span>
+        </div>
+        <div class="body">
+          <p>Составной или хешированный ключ вместо «сырого», консистентное хеширование с виртуальными узлами — ключи ложатся ровнее.</p>
+          <p>Греет один диапазон — выносят в отдельный шард или кешируют на чтение. Крайний случай — сплит по времени.</p>
+        </div>
+      </div>
+    </div>
+  </div></div>
+
+  <div class="qpill">
+    <span class="ic" data-i="light"></span>
+    <input placeholder="Спросить модель…  (контекст — разговор и документы)">
+    <span class="ret">↵</span>
+  </div>
 </div>
+
+<template id="tb">
+  <div class="seg rec"><span class="dot"></span><span class="lab"><span class="t">01:40</span><span class="k">Ctrl+Alt+R</span></span></div>
+  <div class="seg hint" data-cmd="ask"><span class="ic" data-i="light"></span><span class="lab"><span class="t">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
+  <div class="seg solve" data-cmd="solve"><span class="ic" data-i="code"></span><span class="lab"><span class="t">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
+  <div class="seg" data-cmd="focus"><span class="ic" data-i="focus"></span><span class="lab"><span class="t">Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
+  <div class="seg" data-cmd="settings"><span class="ic" data-i="gear"></span><span class="lab"><span class="t">Настройки</span><span class="k">Ctrl+Alt+,</span></span></div>
+</template>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <g id="i-light"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.6.6 1 1.3 1 2.1V16h6v-.4c0-.8.4-1.5 1-2.1A6 6 0 0 0 12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-code"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-focus"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
+  <g id="i-gear"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 7l1.9 1.1M17.9 15.9l1.9 1.1M4.2 17l1.9-1.1M17.9 8.1l1.9-1.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
+  <g id="i-chev"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-x"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
+</defs></svg>
+
 <script>
-  // No right-click context menu on the overlay (WebKit honours a prevented contextmenu).
-  document.addEventListener('contextmenu', (e) => e.preventDefault());
-  // Smoke-test the JS -> Rust channel; real command routing arrives with the frontend port.
-  window.ipc && window.ipc.postMessage('hello-from-overlay');
+(function () {
+  var ns = "http://www.w3.org/2000/svg";
+  function mksvg(id) {
+    var s = document.createElementNS(ns, "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    var u = document.createElementNS(ns, "use");
+    u.setAttribute("href", "#i-" + id);
+    s.appendChild(u);
+    return s;
+  }
+  // No right-click context menu on the overlay.
+  document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  // Fill the toolbar from its template.
+  var tpl = document.getElementById("tb");
+  document.querySelectorAll("[data-tb]").forEach(function (t) { t.appendChild(tpl.content.cloneNode(true)); });
+  // Inject inline SVG icons.
+  document.querySelectorAll("[data-i]").forEach(function (el) {
+    if (el.querySelector("svg")) return;
+    el.appendChild(mksvg(el.getAttribute("data-i")));
+  });
+  // Expand / collapse an answer (solo answers stay open).
+  document.querySelectorAll(".ans:not(.solo) .bar").forEach(function (bar) {
+    bar.addEventListener("click", function () {
+      var ans = bar.closest(".ans");
+      var open = ans.classList.toggle("open");
+      ans.classList.toggle("collapsed", !open);
+    });
+  });
+  // Language tabs inside a code block.
+  document.querySelectorAll("[data-editor]").forEach(function (ed) {
+    var file = ed.querySelector("[data-file]");
+    var names = { py: "solution.py", js: "solution.js", go: "solution.go" };
+    ed.querySelectorAll(".langtabs button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        ed.querySelectorAll(".langtabs button").forEach(function (x) { x.setAttribute("aria-pressed", "false"); });
+        b.setAttribute("aria-pressed", "true");
+        var l = b.getAttribute("data-l");
+        ed.querySelectorAll(".editor-code").forEach(function (c) { c.hidden = c.getAttribute("data-code") !== l; });
+        if (file && names[l]) file.textContent = names[l];
+      });
+    });
+  });
+  // Smoke-test the JS -> Rust channel; real command routing arrives in the IPC bridge.
+  if (window.ipc) window.ipc.postMessage("hello-from-overlay");
+})();
 </script>
-</body></html>
+</body>
+</html>
