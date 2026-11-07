@@ -1,0 +1,1203 @@
+use super::*;
+
+fn prompt_of(
+    system: &str,
+    task: &str,
+    text: &str,
+    history: &[Turn],
+    image: Option<Vec<u8>>,
+) -> Prompt {
+    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image)
+}
+
+fn soon(ms: u64) -> tokio::time::Instant {
+    tokio::time::Instant::now() + Duration::from_millis(ms)
+}
+
+use futures_util::StreamExt;
+
+#[tokio::test]
+async fn an_ask_waits_for_the_words_said_before_it_but_not_forever() {
+    let backlog = Arc::new(Backlog::default());
+    let t = Instant::now();
+    backlog.wait(5, soon(1000)).await;
+    assert!(t.elapsed() < Duration::from_millis(50), "nothing pending, no wait");
+    backlog.add(1);
+    backlog.add(2);
+    backlog.add(3);
+    let b = backlog.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        b.done(1);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        b.done(2);
+    });
+    let t = Instant::now();
+    backlog.wait(2, soon(2000)).await;
+    let waited = t.elapsed();
+    assert!(
+        waited >= Duration::from_millis(190) && waited < Duration::from_secs(1),
+        "utterance 3 came after the ask and does not hold it: {waited:?}"
+    );
+    let t = Instant::now();
+    backlog.wait(3, soon(150)).await;
+    assert!(t.elapsed() < Duration::from_millis(400), "a stuck utterance does not hold it");
+    backlog.done(7);
+    backlog.done(1);
+    assert_eq!(*backlog.pending.lock().unwrap(), [3].into(), "stray results change nothing");
+}
+
+struct Fake {
+    text: &'static str,
+    delay: Duration,
+}
+
+impl Hear for Fake {
+    fn hear(&mut self, _: &[f32]) -> anyhow::Result<crate::stt::Heard> {
+        std::thread::sleep(self.delay);
+        Ok(crate::stt::Heard { text: self.text.into(), lang: None })
+    }
+}
+
+fn fake(text: &'static str, ms: u64) -> Engine {
+    let delay = Duration::from_millis(ms);
+    ("fake".into(), Box::new(move || Ok(Box::new(Fake { text, delay }) as Box<dyn Hear>)))
+}
+
+fn broken() -> Engine {
+    ("broken".into(), Box::new(|| anyhow::bail!("no model at /nowhere")))
+}
+
+#[test]
+fn whisper_without_gpu_room_gives_way_to_the_other_engine_and_says_so() {
+    let full = || -> anyhow::Result<Box<dyn Hear>> {
+        Err(crate::stt::NoGpuRoom { need: 900 << 20, free: Some(300 << 20) }.into())
+    };
+    let other = || -> anyhow::Result<Box<dyn Hear>> {
+        Ok(Box::new(Fake { text: "other", delay: Duration::ZERO }))
+    };
+    let hub = Hub::new(8);
+    let mut e = or_instead(full(), &hub, other).expect("the other engine");
+    assert_eq!(e.hear(&[]).unwrap().text, "other");
+    let notice = hub.snapshot().notice.expect("the window says why");
+    assert!(notice.contains("900 MB needed, 300 MB free"), "{notice}");
+
+    // Neither loads: both reasons come back.
+    let hub = Hub::new(8);
+    let err = or_instead(full(), &hub, || anyhow::bail!("no parakeet")).err().unwrap();
+    let text = format!("{err:#}");
+    assert!(text.contains("no parakeet") && text.contains("no room on the GPU"), "{text}");
+
+    // Any other failure, or a Whisper that loaded, leaves the other engine alone.
+    let hub = Hub::new(8);
+    let called = std::cell::Cell::new(false);
+    let failed = or_instead(Err(anyhow::anyhow!("broken file")), &hub, || {
+        called.set(true);
+        other()
+    });
+    assert!(failed.is_err() && !called.get());
+    let loaded = or_instead(other(), &hub, || {
+        called.set(true);
+        other()
+    });
+    assert!(loaded.is_ok() && !called.get());
+    assert_eq!(hub.snapshot().notice, None);
+}
+
+struct Rig {
+    hub: Hub,
+    transcript: Arc<Mutex<Transcript>>,
+    feed: Feed,
+    asks: mpsc::Receiver<Command>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+fn rig(fin: Engine, draft: Option<Engine>) -> Rig {
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    let (errors, _) = mpsc::channel(1);
+    let (commands, asks) = mpsc::channel(4);
+    let (lanes, heard_rx, threads) = start_lanes(fin, draft, None, &hub, Vec::new()).unwrap();
+    let feed = Feed {
+        hub: hub.clone(),
+        transcript: transcript.clone(),
+        errors,
+        commands,
+        started: Instant::now(),
+        auto: Arc::new(AtomicBool::new(false)),
+        show_drafts: Arc::new(AtomicBool::new(true)),
+        next_id: Arc::new(AtomicU64::new(0)),
+        last_id: Arc::new(AtomicU64::new(0)),
+        prints: prints(),
+        lanes,
+    };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    Rig { hub, transcript, feed, asks, threads }
+}
+
+impl Rig {
+    fn say(&self, who: Option<Speaker>) {
+        hand_over(&self.feed, who, Duration::from_secs(1), vec![0.1; 1600]);
+    }
+
+    fn lines(&self) -> Vec<(u64, String, bool)> {
+        self.hub.snapshot().subtitles.into_iter().map(|s| (s.id, s.text, s.draft)).collect()
+    }
+
+    async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..300 {
+            if done(self) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what}: {:?}, notice {:?}", self.lines(), self.hub.snapshot().notice);
+    }
+
+    fn settled(&self) -> bool {
+        let left = &self.feed.lanes.left;
+        left.finals.pending.lock().unwrap().is_empty()
+            && left.drafts.pending.lock().unwrap().is_empty()
+    }
+}
+
+#[tokio::test]
+async fn the_draft_shows_first_and_the_final_text_takes_its_place() {
+    let r = rig(fake("Redis упал", 150), Some(fake("Рейдис упал", 0)));
+    r.say(Some(Speaker::Them));
+    r.until("draft", |r| r.lines() == [(1, "Рейдис упал".into(), true)]).await;
+    r.until("final", |r| r.lines() == [(1, "Redis упал".into(), false)]).await;
+    r.until("settled", Rig::settled).await;
+    let text = r.transcript.lock().unwrap().render(1000);
+    assert_eq!(text, "[00:00:01] Them: Redis упал");
+}
+
+#[tokio::test]
+async fn when_the_accurate_pass_hears_nothing_or_is_missing_the_draft_stays() {
+    for fin in [fake("  ", 0), broken()] {
+        let r = rig(fin, Some(fake("Да.", 30)));
+        r.say(None);
+        r.until("draft kept as final", |r| r.lines() == [(1, "Да.".into(), false)]).await;
+        r.until("settled", Rig::settled).await;
+    }
+    let r = rig(broken(), Some(fake("Да.", 0)));
+    r.until("notice", |r| r.hub.snapshot().notice.is_some()).await;
+    let notice = r.hub.snapshot().notice.unwrap();
+    assert!(notice.starts_with("accurate recognition is off, drafts are kept"), "{notice}");
+}
+
+#[tokio::test]
+async fn without_drafts_the_accurate_text_comes_alone() {
+    let r = rig(fake("Argo CD", 0), Some(broken()));
+    r.until("draft pass down", |r| !r.feed.lanes.left.draft_up.load(Ordering::SeqCst)).await;
+    r.say(None);
+    r.until("final", |r| r.lines() == [(1, "Argo CD".into(), false)]).await;
+    r.until("settled", Rig::settled).await;
+    assert!(r.hub.snapshot().notice.unwrap().starts_with("quick drafts are off"));
+    let r = rig(fake("   ", 0), Some(broken()));
+    r.until("draft pass down", |r| !r.feed.lanes.left.draft_up.load(Ordering::SeqCst)).await;
+    r.say(None);
+    r.until("settled", Rig::settled).await;
+    assert!(r.lines().is_empty() && r.transcript.lock().unwrap().len() == 0);
+}
+
+#[tokio::test]
+async fn a_busy_accurate_pass_leaves_the_draft_as_the_text() {
+    let r = rig(fake("slow", 400), Some(fake("quick", 0)));
+    for n in 1..=JOB_QUEUE + 3 {
+        r.say(None);
+        r.until("its draft", |r| r.transcript.lock().unwrap().len() == n).await;
+    }
+    // One is being heard, JOB_QUEUE wait, the rest could not be queued.
+    let n = JOB_QUEUE as u64 + 3;
+    r.until("the last one final from its draft", |r| {
+        r.lines().last() == Some(&(n, "quick".into(), false))
+    })
+    .await;
+    assert!(r.feed.lanes.left.finals.pending.lock().unwrap().iter().all(|id| *id < n));
+}
+
+#[tokio::test]
+async fn auto_answers_the_accurate_question_not_the_draft() {
+    let mut r = rig(fake("What is a mutex?", 200), Some(fake("What is a mute ex", 0)));
+    r.feed.auto.store(true, Ordering::Relaxed);
+    r.say(Some(Speaker::Them));
+    r.until("draft", |r| r.lines().first().is_some_and(|l| l.2)).await;
+    assert!(r.asks.try_recv().is_err(), "a draft does not ask");
+    r.until("final", |r| r.lines().first().is_some_and(|l| !l.2)).await;
+    assert_eq!(r.asks.recv().await, Some(Command::Ask));
+    let mut r = rig(fake("", 0), Some(fake("Why Rust?", 50)));
+    r.feed.auto.store(true, Ordering::Relaxed);
+    r.say(Some(Speaker::Them));
+    let ask = tokio::time::timeout(Duration::from_secs(2), r.asks.recv()).await;
+    assert_eq!(ask.ok().flatten(), Some(Command::Ask), "a kept draft is final text too");
+}
+
+#[tokio::test]
+async fn the_call_coming_back_through_the_microphone_is_not_shown_as_me() {
+    let r =
+        rig(fake("Как бы вы спроектировали сокращатель ссылок?", 50), Some(fake("Как бы вы", 0)));
+    r.say(Some(Speaker::Them));
+    r.say(Some(Speaker::Me));
+    r.until("settled", Rig::settled).await;
+    let who: Vec<_> = r.hub.snapshot().subtitles.iter().map(|s| s.who).collect();
+    assert_eq!(who, [Some(Speaker::Them)]);
+    assert_eq!(r.transcript.lock().unwrap().len(), 1);
+}
+
+/// Numbers voices by the length of the audio: a stand-in for voice prints.
+struct ByLength;
+
+impl crate::voices::Print for ByLength {
+    fn print(&self, audio: &[f32]) -> Option<Vec<f32>> {
+        let mut v = vec![0.0; 8];
+        v[audio.len() / 1600] = 1.0;
+        Some(v)
+    }
+}
+
+#[tokio::test]
+async fn the_call_s_voices_are_numbered_and_mine_is_not() {
+    let hub = Hub::new(8);
+    let voices: VoiceLoad =
+        (Box::new(|| Some(Box::new(ByLength) as Box<dyn crate::voices::Print>)), prints());
+    let (lanes, heard_rx, _t) =
+        start_lanes(fake("final", 100), Some(fake("draft", 0)), Some(voices), &hub, Vec::new())
+            .unwrap();
+    let r = rig(fake("x", 0), None);
+    let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    let left = feed.lanes.left.clone();
+    // Apart in time, or the same text at once would be taken for an echo.
+    let speak = |who, at: u64, secs: usize| {
+        hand_over(&feed, Some(who), Duration::from_secs(at), vec![0.1; 1600 * secs]);
+    };
+    speak(Speaker::Them, 1, 1);
+    speak(Speaker::Them, 10, 2);
+    speak(Speaker::Me, 20, 3);
+    settle(&left, 3, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+    let got: Vec<_> = hub.snapshot().subtitles.iter().map(|s| (s.who, s.voice, s.draft)).collect();
+    assert_eq!(
+        got,
+        [
+            (Some(Speaker::Them), Some(1), false),
+            (Some(Speaker::Them), Some(2), false),
+            (Some(Speaker::Me), None, false)
+        ],
+        "the final text keeps the draft's voice"
+    );
+    assert_eq!(hub.snapshot().voices, 2);
+    let text = r.transcript.lock().unwrap().render(1000);
+    drop(feed);
+    // Without drafts, and with a draft engine that is down, voices are still told.
+    for draft in [None, Some(broken())] {
+        let hub = Hub::new(8);
+        let voices: VoiceLoad =
+            (Box::new(|| Some(Box::new(ByLength) as Box<dyn crate::voices::Print>)), prints());
+        let (lanes, heard_rx, _t) =
+            start_lanes(fake("final", 50), draft, Some(voices), &hub, Vec::new()).unwrap();
+        let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
+        tokio::spawn(take_heard(heard_rx, feed.listener()));
+        hand_over(&feed, Some(Speaker::Them), Duration::from_secs(40), vec![0.1; 3200]);
+        for _ in 0..200 {
+            if hub.snapshot().subtitles.front().is_some_and(|s| s.voice.is_some()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(hub.snapshot().subtitles.front().and_then(|s| s.voice), Some(1));
+    }
+    assert!(text.contains("Them 1: final") && text.contains("Them 2: final"), "{text}");
+    assert!(text.contains("Me: final"), "{text}");
+}
+
+#[tokio::test]
+async fn hidden_drafts_show_only_the_accurate_text() {
+    let r = rig(fake("final", 150), Some(fake("draft", 0)));
+    r.feed.show_drafts.store(false, Ordering::Relaxed);
+    r.say(None);
+    r.until("draft in the transcript", |r| r.transcript.lock().unwrap().len() == 1).await;
+    assert!(r.lines().is_empty());
+    r.until("final", |r| r.lines() == [(1, "final".into(), false)]).await;
+}
+
+#[tokio::test]
+async fn an_ask_waits_for_the_text_it_was_set_to() {
+    let r = rig(fake("final", 300), Some(fake("draft", 0)));
+    r.say(None);
+    let left = r.feed.lanes.left.clone();
+    let t = Instant::now();
+    settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    assert_eq!(r.transcript.lock().unwrap().render(100), "[00:00:01] draft");
+    settle(&left, 1, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+    assert_eq!(r.transcript.lock().unwrap().render(100), "[00:00:01] final");
+    r.say(None);
+    let t = Instant::now();
+    settle(&left, 1, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+    assert!(t.elapsed() < Duration::from_millis(50), "words after the ask do not count");
+    let alone = rig(fake("only", 100), None);
+    alone.say(None);
+    let left = alone.feed.lanes.left.clone();
+    settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+    assert_eq!(alone.transcript.lock().unwrap().render(100), "[00:00:01] only");
+}
+
+#[tokio::test]
+async fn an_ask_on_drafts_still_gets_words_the_draft_missed() {
+    for draft in [fake("  ", 0), broken()] {
+        let r = rig(fake("Kubernetes или Nomad?", 200), Some(draft));
+        r.say(Some(Speaker::Them));
+        let left = r.feed.lanes.left.clone();
+        let upto = r.feed.last_id.load(Ordering::SeqCst);
+        assert_eq!(upto, 1);
+        settle(&left, upto, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+        let text = r.transcript.lock().unwrap().render(100);
+        assert_eq!(text, "[00:00:01] Them: Kubernetes или Nomad?");
+        r.until("settled", Rig::settled).await;
+    }
+}
+
+#[tokio::test]
+async fn a_setting_replaced_before_it_loaded_never_loads() {
+    let r = rig(fake("a", 0), None);
+    let Rig { feed, threads, .. } = r;
+    let loads = Arc::new(AtomicU64::new(0));
+    let probe = |n: Arc<AtomicU64>| -> Engine {
+        (
+            "probe".into(),
+            Box::new(move || {
+                n.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Fake { text: "c", delay: Duration::ZERO }) as Box<dyn Hear>)
+            }),
+        )
+    };
+    let hub = Hub::new(8);
+    let (middle, _rx, middle_threads) =
+        start_lanes(probe(loads.clone()), None, None, &hub, threads).unwrap();
+    drop(middle);
+    drop(feed);
+    for t in middle_threads {
+        while !t.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    assert_eq!(loads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn new_recognisers_load_after_the_old_ones_end() {
+    let r = rig(fake("a", 0), Some(fake("b", 0)));
+    let Rig { feed, threads, .. } = r;
+    let loaded = Arc::new(Mutex::new(None));
+    let mark = loaded.clone();
+    let probe: Engine = (
+        "probe".into(),
+        Box::new(move || {
+            *mark.lock().unwrap() = Some(Instant::now());
+            Ok(Box::new(Fake { text: "c", delay: Duration::ZERO }) as Box<dyn Hear>)
+        }),
+    );
+    let hub = Hub::new(8);
+    let (_lanes, _rx, _new) = start_lanes(probe, None, None, &hub, threads).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(loaded.lock().unwrap().is_none(), "the old queues are still held");
+    let t = Instant::now();
+    drop(feed);
+    for _ in 0..200 {
+        if loaded.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(loaded.lock().unwrap().is_some_and(|at| at >= t), "loaded once the old ended");
+}
+
+#[test]
+fn a_hint_names_the_question_and_its_language_or_that_there_was_none() {
+    let ru = "[00:00:01] Them: У нас релизы каждый день";
+    let p = pointed("Answer.", Some(" Сколько лет? "), true, ru, true);
+    assert_eq!(p, "Answer.\n\nThe question to answer now: \"Сколько лет?\"\nWrite it in Russian.");
+    let p = pointed("Answer.", Some("Have you used Kafka?"), true, ru, true);
+    assert!(
+        p.ends_with("\"Have you used Kafka?\"\nWrite it in English."),
+        "the question's, not the meeting's: {p}"
+    );
+    let p = pointed("Answer.", Some("Вы писали на Java и Spring Boot?"), true, ru, true);
+    assert!(p.ends_with("Write it in Russian."), "Latin words in a Russian question: {p}");
+    let p = pointed("Answer.", Some("Have you used Kafka?"), true, ru, false);
+    assert!(!p.contains("Write it in"), "a fixed answer language is left alone: {p}");
+    assert!(!pointed("Answer.", Some("42?"), true, ru, true).contains("Write it in"));
+    let p = pointed("Answer.", None, true, ru, true);
+    assert_eq!(
+        p,
+        format!("Answer.\n\n{NOTES_TASK}\nWrite it in Russian."),
+        "a task of the user's own is kept"
+    );
+    let p = pointed(crate::config::DEFAULT_TASK, None, true, "Them: we release daily", true);
+    assert_eq!(p, format!("{NOTES_TASK}\nWrite it in English."), "the default one gives way");
+    assert_eq!(pointed("Answer.", None, false, ru, true), "Answer.", "not looked for");
+    assert_eq!(pointed(crate::config::DEFAULT_TASK, None, true, "", true), NOTES_TASK);
+}
+
+#[test]
+fn each_provider_in_line_gets_a_prompt_its_window_holds() {
+    let provider = |name: &str, base: &str, model: &str| -> crate::llm::ProviderConfig {
+        toml::from_str(&format!(
+            "name = \"{name}\"\nkind = \"openai\"\nmodel = \"{model}\"\nbase_url = \"{base}\"\n"
+        ))
+        .unwrap()
+    };
+    let cloud = provider("deepseek", "https://api.deepseek.com", "chat");
+    let big = provider("ollama", "http://127.0.0.1:11434/v1", "big:14b");
+    let small = provider("ollama2", "http://127.0.0.1:11434/v1", "small:1b");
+    let cfg = |list: Vec<crate::llm::ProviderConfig>| {
+        let mut c = Config::default();
+        c.llm.order = list.iter().map(|p| p.name.clone()).collect();
+        c.llm.providers = list;
+        c
+    };
+    let windows: std::collections::HashMap<String, usize> =
+        [("big:14b".to_owned(), 16_384), ("small:1b".to_owned(), 2_048)].into();
+    assert_eq!(budgets(&cfg(vec![cloud.clone()]), &windows), (Budget::CLOUD, None));
+    assert_eq!(
+        budgets(&cfg(vec![cloud.clone(), big.clone()]), &windows),
+        (Budget::CLOUD, Some(Budget::local(16_384))),
+        "a model of one's own with a long window gets it"
+    );
+    assert_eq!(
+        budgets(&cfg(vec![cloud.clone(), big.clone(), small.clone()]), &windows),
+        (Budget::CLOUD, Some(Budget::local(2_048))),
+        "two may take over: the smaller window"
+    );
+    assert_eq!(
+        budgets(&cfg(vec![big.clone(), cloud.clone()]), &windows),
+        (Budget::local(16_384), None),
+        "a cloud model after a local one gets the local prompt"
+    );
+    let unknown = provider("ollama", "http://127.0.0.1:11434/v1", "new:7b");
+    assert_eq!(
+        budgets(&cfg(vec![unknown]), &windows).0,
+        Budget::local(crate::local::DEFAULT_WINDOW)
+    );
+}
+
+#[test]
+fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
+    // 4096 tokens less 512 for the answer, at 2.2 characters a token.
+    let l = Budget::local(4096);
+    assert_eq!((l.total, l.docs, l.history, l.floor), (Some(7_884), 1_971, 657, 1_576));
+    assert_eq!(l.transcript(4_000, 60_000), 3_884);
+    assert_eq!(l.transcript(6_308, 60_000), 1_576);
+    assert_eq!(l.transcript(6_309, 60_000), 1_576, "never below the floor");
+    assert_eq!(l.transcript(50_000, 60_000), 1_576);
+    assert_eq!(l.transcript(0, 1_000), 1_000, "nor above the config's own limit");
+    assert_eq!(Budget::local(8192).total, Some(16_896), "a bigger window, more room");
+    let huge = Budget::local(200_000);
+    assert_eq!(
+        (huge.docs, huge.history),
+        (crate::config::DOC_CHARS, HISTORY_CHARS),
+        "no more than a cloud model"
+    );
+    assert_eq!(Budget::local(100).total, Some(0));
+    assert_eq!(Budget::CLOUD.transcript(50_000, 60_000), 60_000);
+}
+
+#[tokio::test]
+async fn asked_again_the_model_is_pointed_at_the_corrected_question() {
+    let (prompts, _) = speculate_on(
+        "Вы работали с Кафкой?",
+        true,
+        WaitFor::Speculate,
+        400,
+        "Вы работали с Kafka?",
+        50,
+    )
+    .await;
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[0].contains(r#"answer now: \"Вы работали с Кафкой?\""#), "{}", prompts[0]);
+    assert!(prompts[1].contains(r#"answer now: \"Вы работали с Kafka?\""#), "{}", prompts[1]);
+}
+
+/// A long meeting with a long CV: what a local model gets must stay within its window and
+/// still hold the start of the CV and the question just asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
+    let (router, got) = llm_server(0).await;
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    {
+        let mut tr = transcript.lock().unwrap();
+        for i in 0..800u64 {
+            let line = format!("обсуждаем задачу номер {i}, надо поправить конфиг и выкатить");
+            tr.confirm(i, Duration::from_secs(i), Some(Speaker::Them), Some(&line));
+        }
+        tr.confirm(
+            800,
+            Duration::from_secs(800),
+            Some(Speaker::Them),
+            Some("Сколько лет вы пишете на Go?"),
+        );
+    }
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(false)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    let mut llm = crate::config::LlmConfig::default();
+    llm.docs.cv =
+        format!("Иван, Go 6 лет\n{}", "Компания: платежи, Kafka, PostgreSQL.\n".repeat(400));
+    llm.docs.client = "Клиент: банк\n".repeat(600);
+    llm.about = "Отвечай коротко и по делу, примеры на Go. ".repeat(36);
+    let local = Budget::local(4096);
+    for budget in [local, Budget::CLOUD] {
+        got.lock().unwrap().clear();
+        let job = AskJob {
+            kind: AskKind::Hint,
+            find_question: false,
+            llm: &llm,
+            started: Instant::now(),
+            upto: 800,
+            began: Instant::now(),
+            budget,
+            fallback: None,
+            image: true,
+        };
+        answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+        let body: serde_json::Value = serde_json::from_str(&got.lock().unwrap()[0]).unwrap();
+        let text = |i: usize| body["messages"][i]["content"].as_str().unwrap().to_owned();
+        let (system, user) = (text(0), text(1));
+        let all = system.chars().count() + user.chars().count();
+        assert!(system.contains("Иван, Go 6 лет") && system.contains("Клиент: банк"));
+        assert!(user.trim_end().ends_with("Сколько лет вы пишете на Go?"), "{user}");
+        if budget == local {
+            assert!(all + Budget::IMAGE <= 7_884, "{all} characters for a local model");
+            assert!(user.contains("earlier part of the meeting omitted"));
+            assert!(user.chars().count() > local.floor);
+        } else {
+            assert!(all > 40_000, "a cloud model gets it all: {all}");
+        }
+    }
+    // A cloud model first, a local one to take over: both prompts, each to its size.
+    let job = AskJob {
+        kind: AskKind::Hint,
+        find_question: false,
+        llm: &llm,
+        started: Instant::now(),
+        upto: 800,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: Some(local),
+        image: false,
+    };
+    let (prompt, _) = job.prompt(&transcript, None, &[], None);
+    let size = |p: &Prompt| p.system.chars().count() + p.text.chars().count();
+    let small = prompt.local.as_deref().expect("a local variant");
+    assert!(size(&prompt) > 40_000 && size(small) <= 7_884, "{} {}", size(&prompt), size(small));
+    assert!(small.text.trim_end().ends_with("Сколько лет вы пишете на Go?"));
+    assert!(small.local.is_none());
+}
+
+/// Runs the interview cases of `bench/hints.toml` through local models with the prompt
+/// LMA builds, and prints each answer with its time. `LMA_HINT_MODELS` lists the models,
+/// `LMA_HINT_TASK` tries another Hint task.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Ollama with the models pulled"]
+async fn bench_hints() {
+    #[derive(serde::Deserialize)]
+    struct Bench {
+        cv: String,
+        client: String,
+        case: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        lines: Vec<String>,
+        right: String,
+    }
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/hints.toml");
+    let bench: Bench = toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let models = std::env::var("LMA_HINT_MODELS").unwrap_or_else(|_| {
+        crate::local::CATALOG.iter().map(|k| k.name).collect::<Vec<_>>().join(",")
+    });
+    let mut llm = crate::config::LlmConfig::default();
+    if let Ok(task) = std::env::var("LMA_HINT_TASK") {
+        llm.task = task;
+    }
+    llm.docs =
+        crate::context::Docs { cv: bench.cv.trim().into(), client: bench.client.trim().into() };
+    let budget = Budget::local(crate::local::DEFAULT_WINDOW);
+    let system = llm.system_with(budget.docs);
+    for model in models.split(',') {
+        let mut provider: crate::llm::ProviderConfig = toml::from_str(&format!(
+            "name = \"ollama\"\nkind = \"openai\"\nmodel = \"{model}\"\nbase_url = \"http://127.0.0.1:11434/v1\"\n"
+        ))
+        .unwrap();
+        provider.images = false;
+        let router = Router::new(vec![provider], Timeouts::default()).unwrap();
+        let warm =
+            Prompt { system: system.clone(), text: "hi".into(), image_png: None, local: None };
+        let (tx, mut rx) = mpsc::channel(64);
+        let drain = async { while rx.recv().await.is_some() {} };
+        let (r, ()) = tokio::join!(router.ask(&warm, tx), drain);
+        r.unwrap();
+        for case in &bench.case {
+            let mut tr = Transcript::default();
+            for (i, line) in case.lines.iter().enumerate() {
+                let (who, text) = match line.split_once(": ") {
+                    Some(("Me", t)) => (Speaker::Me, t),
+                    Some((_, t)) => (Speaker::Them, t),
+                    None => (Speaker::Them, line.as_str()),
+                };
+                let i = i as u64;
+                tr.confirm(i, Duration::from_secs(i * 5), Some(who), Some(text));
+            }
+            let recent = tr.last_words(3);
+            let task = pointed(&llm.task, tr.last_question(3), true, &recent, true);
+            let used = system.chars().count() + task.chars().count();
+            let text =
+                tr.render_since(budget.transcript(used, llm.max_transcript_chars), Duration::ZERO);
+            let prompt = build_prompt(&system, &task, &text, "", None);
+            let (tx, mut rx) = mpsc::channel(64);
+            let t = Instant::now();
+            let ask = router.ask(&prompt, tx);
+            let mut answer = String::new();
+            let mut first = None;
+            let collect = async {
+                while let Some(e) = rx.recv().await {
+                    if let crate::llm::LlmEvent::Delta(d) = e {
+                        first.get_or_insert(t.elapsed());
+                        answer.push_str(&d);
+                    }
+                }
+            };
+            let (r, ()) = tokio::join!(ask, collect);
+            r.unwrap();
+            println!(
+                "=== {model} | {} | first {:.1} s, all {:.1} s\n  want: {}\n{}\n",
+                case.name,
+                first.unwrap_or_default().as_secs_f32(),
+                t.elapsed().as_secs_f32(),
+                case.right,
+                answer.trim()
+            );
+        }
+    }
+}
+
+/// An OpenAI-style endpoint that sends "Hel" after `delay_ms` and "lo" 300 ms later, and
+/// the prompts it got.
+async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
+    use axum::routing::post;
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let seen = got.clone();
+    let app = axum::Router::new().route(
+        "/x/chat/completions",
+        post(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(body);
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                let chunks = [
+                    (0, "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n"),
+                    (300, "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n"),
+                    (0, "data: [DONE]\n\n"),
+                ];
+                let body = futures_util::stream::iter(chunks).then(|(ms, c)| async move {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    Ok::<_, std::convert::Infallible>(c)
+                });
+                ([("content-type", "text/event-stream")], axum::body::Body::from_stream(body))
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let provider = crate::llm::ProviderConfig {
+        name: "mock".into(),
+        kind: crate::llm::Kind::Openai,
+        model: "m".into(),
+        base_url: Some(format!("http://{addr}/x")),
+        api_key_env: None,
+        images: true,
+        max_tokens: None,
+        effort: None,
+        fallbacks: true,
+        extra_body: None,
+    };
+    (Router::new(vec![provider], Timeouts::default()).unwrap(), got)
+}
+
+/// Asks about one drafted utterance whose accurate text, `fixed`, comes after `fix_ms`.
+async fn speculate(
+    wait_for: WaitFor,
+    llm_ms: u64,
+    fixed: &'static str,
+    fix_ms: u64,
+) -> (Vec<String>, ViewStateAnswer) {
+    speculate_on("отвалился Рейдис", false, wait_for, llm_ms, fixed, fix_ms).await
+}
+
+async fn speculate_on(
+    drafted: &'static str,
+    find_question: bool,
+    wait_for: WaitFor,
+    llm_ms: u64,
+    fixed: &'static str,
+    fix_ms: u64,
+) -> (Vec<String>, ViewStateAnswer) {
+    let (router, got) = llm_server(llm_ms).await;
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    transcript.lock().unwrap().draft(1, Duration::from_secs(1), None, drafted);
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(true)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    left.finals.add(1);
+    let (tr, l) = (transcript.clone(), left.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(fix_ms)).await;
+        tr.lock().unwrap().confirm(1, Duration::from_secs(1), None, Some(fixed));
+        l.finals.done(1);
+    });
+    let llm = crate::config::LlmConfig { wait_for, ..Default::default() };
+    let job = AskJob {
+        kind: AskKind::Hint,
+        find_question,
+        llm: &llm,
+        started: Instant::now(),
+        upto: 1,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: None,
+        image: false,
+    };
+    let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
+    assert!(result.is_ok(), "{result:?}");
+    let s = hub.snapshot();
+    let prompts = got.lock().unwrap().clone();
+    (prompts, ViewStateAnswer { answer: s.answer, first_token: s.first_token_ms })
+}
+
+#[derive(Debug, PartialEq)]
+struct ViewStateAnswer {
+    answer: String,
+    first_token: Option<u64>,
+}
+
+#[tokio::test]
+async fn a_corrected_term_before_the_answer_asks_again_once_with_the_accurate_text() {
+    let (prompts, s) = speculate(WaitFor::Speculate, 400, "отвалился Redis", 50).await;
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[0].contains("Рейдис") && prompts[1].contains("Redis"), "{prompts:?}");
+    assert_eq!(s.answer, "Hello", "only the second answer");
+    assert!(s.first_token.is_some_and(|ms| ms >= 400), "{s:?}");
+}
+
+#[tokio::test]
+async fn no_second_request_when_it_would_not_change_the_answer() {
+    let (prompts, s) = speculate(WaitFor::Speculate, 300, "Отвалился рейдис.", 50).await;
+    assert_eq!(prompts.len(), 1, "case and punctuation only");
+    assert_eq!(s.answer, "Hello");
+    let (prompts, s) = speculate(WaitFor::Speculate, 0, "отвалился Redis", 150).await;
+    assert_eq!(prompts.len(), 1, "the answer had already begun");
+    assert_eq!(s.answer, "Hello");
+    let (prompts, _) = speculate(WaitFor::Draft, 300, "отвалился Redis", 50).await;
+    assert_eq!(prompts.len(), 1, "draft only never asks again");
+    let (prompts, _) = speculate(WaitFor::Speculate, 300, "отвалился Redis", 5000).await;
+    assert_eq!(prompts.len(), 1, "an accurate text that never comes in time");
+}
+
+fn core(cfg: Config) -> Core {
+    let hub = Hub::new(8);
+    let (lanes, heard_rx, stt_threads) =
+        start_recognisers(&cfg.stt, &hub, &prints(), Vec::new()).unwrap();
+    let (errors, _) = mpsc::channel(1);
+    let (commands, _) = mpsc::channel(1);
+    let feed = Feed {
+        hub: hub.clone(),
+        transcript: Arc::default(),
+        errors,
+        commands,
+        started: Instant::now(),
+        auto: Arc::new(AtomicBool::new(false)),
+        show_drafts: Arc::new(AtomicBool::new(cfg.stt.show_drafts)),
+        next_id: Arc::default(),
+        last_id: Arc::default(),
+        prints: prints(),
+        lanes,
+    };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    Core {
+        router: Arc::new(
+            Router::new(cfg.ordered_providers().unwrap(), Timeouts::default()).unwrap(),
+        ),
+        base: cfg.clone(),
+        cfg,
+        keys_tx: None,
+        config_path: "/nonexistent/config.toml".into(),
+        hub,
+        ui: None,
+        transcript: feed.transcript.clone(),
+        portal: None,
+        url: None,
+        asking: None,
+        ask_gen: Arc::default(),
+        audio: None,
+        feed,
+        stt_threads,
+        warming: None,
+        warmed: None,
+        windows: Arc::default(),
+        ollama: crate::local::Server::start(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_local_model_leaves_the_gpu_before_whisper_reloads_and_comes_back_after() {
+    use axum::routing::{get, post};
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = calls.clone();
+    let ps = r#"{"models":[{"name":"gemma3:4b","context_length":8192},
+                            {"name":"qwen2.5:3b","context_length":2048}]}"#;
+    let app = axum::Router::new()
+        .route("/api/version", get(|| async { "{}" }))
+        .route("/api/ps", get(move || async move { ps }))
+        .route(
+            "/api/generate",
+            post(move |body: String| {
+                let seen = seen.clone();
+                async move {
+                    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    let what = if v["keep_alive"] == 0 { "unload" } else { "warm" };
+                    seen.lock().unwrap().push(format!("{what} {}", v["model"].as_str().unwrap()));
+                    "{}"
+                }
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let mut base = Config::load(std::path::Path::new("/nonexistent/lma/config.toml")).unwrap();
+    base.stt.engine = "placeholder".into();
+    base.llm.order = vec!["ollama".into()];
+    let ollama = base.llm.providers.iter_mut().find(|p| p.name == "ollama").unwrap();
+    ollama.base_url = Some(format!("http://127.0.0.1:{port}/v1"));
+    let mut core = core(base);
+    let wait = |n: usize| {
+        let calls = calls.clone();
+        async move {
+            for _ in 0..300 {
+                if calls.lock().unwrap().len() >= n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+    let windows = core.windows.clone();
+    let window_is = |model: &'static str, n: usize| {
+        let windows = windows.clone();
+        async move {
+            for _ in 0..300 {
+                if windows.lock().unwrap().get(model) == Some(&n) {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        }
+    };
+    core.warm_local();
+    wait(1).await;
+    assert_eq!(*calls.lock().unwrap(), ["warm gemma3:4b"]);
+    assert!(window_is("gemma3:4b", 8192).await, "the window the model was loaded with");
+    core.apply_settings(&Settings { words: Some("Kafka".into()), ..Settings::default() });
+    let budget = budgets(&core.cfg, &core.windows.lock().unwrap()).0;
+    assert_eq!(budget, Budget::local(8192), "the same model keeps its window");
+    assert_eq!(calls.lock().unwrap()[1], "unload gemma3:4b", "out before the new recogniser");
+    wait(3).await;
+    assert_eq!(calls.lock().unwrap()[2], "warm gemma3:4b", "and back once it loaded");
+    let qwen = Settings {
+        models: [("ollama".to_owned(), "qwen2.5:3b".to_owned())].into(),
+        ..Settings::default()
+    };
+    core.apply_settings(&qwen);
+    wait(5).await;
+    assert_eq!(calls.lock().unwrap()[3..], ["unload gemma3:4b", "warm qwen2.5:3b"]);
+    assert!(window_is("qwen2.5:3b", 2048).await, "another model, its own window");
+    let budget = budgets(&core.cfg, &core.windows.lock().unwrap()).0;
+    assert_eq!(budget, Budget::local(2048));
+}
+
+#[tokio::test]
+async fn settings_from_the_window_take_effect_without_a_restart() {
+    let mut base = Config::default();
+    base.stt.engine = "placeholder".into();
+    let mut core = core(base);
+    let old: Vec<_> = core.stt_threads.iter().map(|t| t.thread().id()).collect();
+    let voices = core.feed.prints.clone();
+    let s = Settings {
+        show_drafts: Some(false),
+        wait_for: Some(WaitFor::Speculate),
+        ..Settings::default()
+    };
+    core.apply_settings(&s);
+    assert!(!core.feed.show_drafts.load(Ordering::Relaxed), "drafts hidden at once");
+    assert_eq!(core.cfg.llm.wait_for, WaitFor::Speculate, "the next ask uses it");
+    let same: Vec<_> = core.stt_threads.iter().map(|t| t.thread().id()).collect();
+    assert_eq!(same, old, "nothing about recognition changed, nothing restarted");
+    let words = Settings { words: Some("Kafka, Argo CD".into()), ..s };
+    core.apply_settings(&words);
+    let new: Vec<_> = core.stt_threads.iter().map(|t| t.thread().id()).collect();
+    assert_ne!(new, old, "new words reload the recogniser");
+    assert!(Arc::ptr_eq(&voices, &core.feed.prints), "the call's voices keep their numbers");
+    assert_eq!(core.cfg.stt.words, "Kafka, Argo CD");
+    let bad = Settings { speech_language: Some("de".into()), ..words };
+    core.apply_settings(&bad);
+    assert_eq!(core.cfg.stt.language, "auto", "an invalid setting changes nothing");
+}
+
+fn prints() -> Arc<Mutex<crate::voices::Prints>> {
+    Arc::new(Mutex::new(crate::voices::Prints::new(crate::voices::THRESHOLD)))
+}
+
+fn loud() -> (Cutter, Cutter) {
+    (Cutter::new(-45.0, None), Cutter::new(-45.0, None))
+}
+
+fn placeholder() -> SttConfig {
+    SttConfig { engine: "placeholder".into(), ..SttConfig::default() }
+}
+
+#[tokio::test]
+async fn a_flush_brings_the_phrase_in_progress_into_the_transcript() {
+    let r = rig(fake("x", 0), None);
+    let hub = r.hub.clone();
+    let (lanes, heard_rx, _t) =
+        start_recognisers(&placeholder(), &hub, &prints(), Vec::new()).unwrap();
+    let feed = Feed { lanes, ..r.feed.clone() };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    let left = feed.lanes.left.clone();
+    let last_id = feed.last_id.clone();
+    let (tx, rx) = mpsc::channel::<Block>(8);
+    let (flush, flush_rx) = mpsc::channel(1);
+    tokio::spawn(pipeline(rx, flush_rx, true, loud(), feed));
+    let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
+    tx.send((Channel::System, speech)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(r.transcript.lock().unwrap().len(), 0, "no pause yet, nothing cut");
+    let (ack, done) = oneshot::channel();
+    flush.send(ack).await.unwrap();
+    done.await.unwrap();
+    let upto = last_id.load(Ordering::SeqCst);
+    settle(&left, upto, WaitFor::Final, Instant::now() + Duration::from_secs(2)).await;
+    let text = r.transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
+    assert!(text.contains("Them: [speech 1."), "{text}");
+}
+
+#[tokio::test]
+async fn a_replaced_recogniser_and_its_listener_end() {
+    let hub = Hub::new(8);
+    let (lanes, heard_rx, threads) =
+        start_lanes(fake("a", 0), Some(fake("b", 0)), None, &hub, Vec::new()).unwrap();
+    let (commands, _) = mpsc::channel(1);
+    let listener = Listener {
+        hub,
+        transcript: Arc::new(Mutex::new(Transcript::default())),
+        commands,
+        auto: Arc::new(AtomicBool::new(false)),
+        show_drafts: Arc::new(AtomicBool::new(true)),
+        left: lanes.left.clone(),
+    };
+    let listening = tokio::spawn(take_heard(heard_rx, listener));
+    drop(lanes);
+    tokio::time::timeout(Duration::from_secs(2), listening)
+        .await
+        .expect("the listener ends once its recognisers have nothing to take")
+        .unwrap();
+    // The channel closes as a thread lets go of it, a moment before the thread is done.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while threads.iter().any(|t| !t.is_finished()) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(threads.iter().all(|t| t.is_finished()), "both recogniser threads end");
+}
+
+#[tokio::test]
+async fn speech_on_each_stream_reaches_the_transcript_with_who_said_it() {
+    let r = rig(fake("x", 0), None);
+    let (lanes, heard_rx, _t) =
+        start_recognisers(&placeholder(), &r.hub, &prints(), Vec::new()).unwrap();
+    let feed = Feed { lanes, ..r.feed.clone() };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    let (tx, rx) = mpsc::channel::<Block>(64);
+    let (_flush, flush_rx) = mpsc::channel(1);
+    tokio::spawn(pipeline(rx, flush_rx, true, loud(), feed));
+    let speech: Vec<f32> = (0..16_000).map(|i| 0.1 * (i as f32 * 0.07).sin()).collect();
+    let pause = vec![0.0; 16_000];
+    for block in [speech.clone(), pause.clone()] {
+        tx.send((Channel::Mic, block)).await.unwrap();
+    }
+    for block in [pause.clone(), speech, pause] {
+        tx.send((Channel::System, block)).await.unwrap();
+    }
+    let mut subs = Vec::new();
+    for _ in 0..200 {
+        subs = r.hub.snapshot().subtitles.into_iter().collect::<Vec<_>>();
+        if subs.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let who: Vec<_> = subs.iter().map(|s| s.who).collect();
+    assert_eq!(who, [Some(Speaker::Me), Some(Speaker::Them)], "{subs:?}");
+    assert!(subs[0].text.starts_with("[speech 1.") && !subs[0].draft, "{subs:?}");
+    let text = r.transcript.lock().unwrap().render_since(10_000, Duration::ZERO);
+    assert!(text.contains("Me: [speech") && text.contains("Them: [speech"), "{text}");
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn dims(bytes: &[u8]) -> (u32, u32) {
+    let i = image::load_from_memory(bytes).unwrap();
+    (i.width(), i.height())
+}
+
+#[test]
+fn downscale_keeps_aspect_and_caps_the_long_edge() {
+    assert_eq!(dims(&downscale_png(&png(3136, 1764), 1568).unwrap()), (1568, 882));
+    assert_eq!(dims(&downscale_png(&png(1000, 4000), 1000).unwrap()), (250, 1000));
+}
+
+#[test]
+fn small_and_boundary_images_pass_unchanged() {
+    let p = png(1568, 10);
+    assert_eq!(downscale_png(&p, 1568).unwrap(), p);
+    let p = png(1569, 10);
+    assert_eq!(dims(&downscale_png(&p, 1568).unwrap()).0, 1568);
+}
+
+#[test]
+fn non_png_is_an_error() {
+    assert!(downscale_png(b"not a png", 100).is_err());
+}
+
+#[test]
+fn every_configured_hotkey_is_a_shortcut() {
+    let h = crate::config::HotkeyConfig::default();
+    let list = shortcuts(&h);
+    let ids: Vec<_> = list.iter().map(|s| s.id).collect();
+    for id in ["ask", "solve", "toggle", "focus", "record", "clear"] {
+        assert!(ids.contains(&id), "{id}");
+    }
+    for (id, cmd, trigger) in [
+        ("zoom_in", Command::ZoomIn, "<Control><Alt>equal"),
+        ("zoom_out", Command::ZoomOut, "<Control><Alt>minus"),
+        ("opacity_up", Command::OpacityUp, "<Control><Alt>bracketright"),
+        ("opacity_down", Command::OpacityDown, "<Control><Alt>bracketleft"),
+        ("settings", Command::Settings, "<Control><Alt>comma"),
+    ] {
+        let s = list.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("{id} missing"));
+        assert_eq!((s.command, s.trigger.as_str()), (cmd, trigger));
+    }
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len());
+}
+
+fn turn(kind: AskKind, q: Option<&str>, a: &str) -> Turn {
+    Turn {
+        id: 0,
+        kind,
+        question: q.map(str::to_owned),
+        answer: a.into(),
+        error: None,
+        provider: None,
+        first_token_ms: None,
+        at_ms: 0,
+        cut: false,
+    }
+}
+
+#[test]
+fn prompt_carries_earlier_turns_oldest_first_before_the_transcript() {
+    let history = [
+        turn(AskKind::Hint, Some("what is a thread?"), "a light process"),
+        turn(AskKind::Solve, None, "two pointers"),
+    ];
+    let p = prompt_of("sys", "task", "[00:00:01] hi", &history, None);
+    let at = |s: &str| p.text.find(s).unwrap_or_else(|| panic!("{s} missing in {}", p.text));
+    assert!(at("what is a thread?") < at("a light process"));
+    assert!(at("a light process") < at("two pointers"));
+    assert!(at("two pointers") < at("[00:00:01] hi"));
+    let none = prompt_of("sys", "task", "[00:00:01] hi", &[], None);
+    assert!(!none.text.contains("Earlier"), "{}", none.text);
+}
+
+#[test]
+fn prompt_history_is_capped_keeping_the_newest() {
+    let old = "o".repeat(HISTORY_CHARS);
+    let history =
+        [turn(AskKind::Hint, Some("old q"), &old), turn(AskKind::Hint, Some("new q"), "new a")];
+    let p = prompt_of("sys", "task", "t", &history, None);
+    assert!(p.text.contains("new a"));
+    assert!(!p.text.contains("old q"), "the oldest turn that does not fit is dropped");
+    let failed = Turn { error: Some("boom".into()), ..turn(AskKind::Hint, Some("q"), "") };
+    let p = prompt_of("sys", "task", "t", &[failed], None);
+    assert!(!p.text.contains("Earlier"), "a turn with no answer adds nothing");
+}
+
+#[test]
+fn a_long_newest_answer_is_shortened_not_dropped() {
+    let long = format!("step one {}", "x".repeat(HISTORY_CHARS));
+    let history = [turn(AskKind::Hint, Some("older"), "short"), turn(AskKind::Solve, None, &long)];
+    let p = prompt_of("sys", "task", "t", &history, None);
+    assert!(p.text.contains("step one"), "the answer a follow-up is about must be there");
+    assert!(p.text.chars().count() < HISTORY_CHARS + 400, "{}", p.text.chars().count());
+}
+
+#[test]
+fn a_turn_too_long_to_fit_is_skipped_and_older_ones_still_come() {
+    let huge = "h".repeat(HISTORY_CHARS);
+    let history = [
+        turn(AskKind::Hint, Some("oldest"), "kept"),
+        turn(AskKind::Hint, Some("middle"), &huge),
+        turn(AskKind::Hint, Some("newest"), "also kept"),
+    ];
+    let p = prompt_of("sys", "task", "t", &history, None);
+    assert!(p.text.contains("\"newest\"") && p.text.contains("\"oldest\""), "{}", p.text);
+    assert!(!p.text.contains("\"middle\""));
+}
+
+#[test]
+fn a_cut_answer_says_so() {
+    let cut = Turn { cut: true, ..turn(AskKind::Hint, Some("q"), "half an ans") };
+    let p = prompt_of("sys", "task", "t", &[cut], None);
+    assert!(p.text.contains("half an ans") && p.text.contains("cut off"), "{}", p.text);
+    let whole = prompt_of("sys", "task", "t", &[turn(AskKind::Hint, None, "a")], None);
+    assert!(!whole.text.contains("cut off"));
+}
+
+#[test]
+fn prompt_marks_empty_transcript_and_image() {
+    let p = prompt_of("sys", "task", "  ", &[], Some(vec![1]));
+    assert!(p.text.contains("(nothing transcribed yet)"));
+    assert!(p.text.contains("screenshot"));
+    let q = prompt_of("sys", "task", "[00:00:01] hi", &[], None);
+    assert!(q.text.contains("[00:00:01] hi"));
+    assert!(!q.text.contains("screenshot"));
+    assert_eq!(q.system, "sys");
+}
