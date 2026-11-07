@@ -117,8 +117,8 @@ struct Core {
     warmed: Option<(String, String)>,
     /// Local models' windows in tokens, by model.
     windows: Arc<Mutex<std::collections::HashMap<String, usize>>>,
-    /// The Ollama server LMA started itself, stopped when LMA ends.
-    served: Arc<Mutex<Option<crate::local::Served>>>,
+    /// Starts Ollama when a local model is to answer and nothing serves it; stopped on exit.
+    ollama: crate::local::Server,
 }
 
 /// What a (re)started capture feeds into.
@@ -757,7 +757,7 @@ async fn core(
         warming: None,
         warmed: None,
         windows: Arc::default(),
-        served: Arc::default(),
+        ollama: crate::local::Server::start(),
     };
     core.warm_local();
     core.hub.status("listening");
@@ -786,6 +786,11 @@ async fn core(
     if let Some(h) = core.asking.take() {
         h.abort();
     }
+    if let Some(h) = core.warming.take() {
+        h.abort();
+    }
+    // Before the runtime's own short shutdown: Ollama gets its time to stop its runners.
+    tokio::task::block_in_place(|| core.ollama.stop());
     drop(core.audio.take());
     let _ = std::fs::remove_file(&sock);
     tracing::info!("shutting down");
@@ -1157,28 +1162,25 @@ impl Core {
         self.warmed = Some((root.clone(), model.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
         let windows = self.windows.clone();
-        let served = self.served.clone();
+        let server = self.ollama.clone();
         let hub = self.hub.clone();
         self.warming = Some(tokio::spawn(async move {
-            // Started now: the server takes no video memory until a model is loaded.
-            if served.lock().expect("served lock").is_none() {
-                match crate::local::ensure_up(&root).await {
-                    Ok(Some(s)) => {
-                        tracing::info!(%root, "started ollama serve");
-                        *served.lock().expect("served lock") = Some(s);
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        tracing::warn!("local model unavailable: {e:#}");
-                        hub.notice(Some(&format!("local model unavailable: {e:#}")));
-                        return;
-                    }
-                }
-            }
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             loop {
+                // The server takes no video memory until a model is loaded; one that died since
+                // the last round is started again.
+                match server.ensure(&root).await {
+                    Ok(true) => tracing::info!(%root, "started ollama serve"),
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!("local model unavailable: {e:#}");
+                        hub.notice(Some(&format!("local model unavailable: {e:#}")));
+                        tokio::time::sleep(AGAIN).await;
+                        continue;
+                    }
+                }
                 match crate::local::warm(&root, &model, KEEP).await {
                     Ok(()) => {
                         let tokens = crate::local::window(&root, &model).await;
@@ -2689,7 +2691,7 @@ mod tests {
             warming: None,
             warmed: None,
             windows: Arc::default(),
-            served: Arc::default(),
+            ollama: crate::local::Server::start(),
         }
     }
 

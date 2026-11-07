@@ -333,8 +333,8 @@ fn num_ctx(parameters: &str) -> Option<usize> {
     })
 }
 
-/// `ollama serve` that LMA started itself; it is stopped when LMA ends.
-pub struct Served(std::process::Child);
+/// `ollama serve` that LMA started itself; it is stopped when dropped.
+struct Served(std::process::Child);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -354,19 +354,97 @@ impl Drop for Served {
     }
 }
 
-/// Starts `ollama serve` for `root` when nothing answers there and it is on this computer.
-/// `None` when a server was up already.
-///
-/// # Errors
-/// When the server is elsewhere, Ollama is not installed, or it does not come up.
-pub async fn ensure_up(root: &str) -> anyhow::Result<Option<Served>> {
-    if answers(root).await {
-        return Ok(None);
+enum Request {
+    Ensure(String, tokio::sync::oneshot::Sender<anyhow::Result<bool>>),
+    Stop(std::sync::mpsc::Sender<()>),
+}
+
+/// Starts and keeps `ollama serve` for LMA, one request at a time, on a thread that lives as
+/// long as LMA: the kernel sends the parent-death signal when the *thread* that started the
+/// child ends, and tokio's worker threads come and go.
+#[derive(Clone)]
+pub struct Server {
+    tx: std::sync::mpsc::Sender<Request>,
+}
+
+impl Server {
+    pub fn start() -> Self {
+        Self::start_with(None)
     }
-    let exe = find_ollama().ok_or_else(|| {
-        anyhow::anyhow!("Ollama does not answer at {root} and is not installed (no `ollama`)")
+
+    /// `exe` stands in for the `ollama` found on the computer.
+    fn start_with(exe: Option<std::path::PathBuf>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let spawned = std::thread::Builder::new().name("lma-ollama".into()).spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+                return;
+            };
+            let mut own: Option<(String, Served)> = None;
+            for request in rx {
+                match request {
+                    Request::Ensure(root, reply) => {
+                        let _ = reply.send(rt.block_on(keep_up(&mut own, &root, exe.as_deref())));
+                    }
+                    Request::Stop(done) => {
+                        own = None;
+                        let _ = done.send(());
+                    }
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::warn!("no thread for the local server: {e}");
+        }
+        Self { tx }
+    }
+
+    /// Makes sure a server answers at `root`, starting one when it is on this computer;
+    /// `true` when LMA started it just now.
+    ///
+    /// # Errors
+    /// When the server is elsewhere, Ollama is not installed, or it does not come up.
+    pub async fn ensure(&self, root: &str) -> anyhow::Result<bool> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(Request::Ensure(root.to_owned(), reply))
+            .map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?;
+        answer.await.map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?
+    }
+
+    /// Stops the server LMA started, if any, and waits for it.
+    pub fn stop(&self) {
+        let (done, wait) = std::sync::mpsc::channel();
+        if self.tx.send(Request::Stop(done)).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_secs(8));
+        }
+    }
+}
+
+async fn keep_up(
+    own: &mut Option<(String, Served)>,
+    root: &str,
+    exe: Option<&Path>,
+) -> anyhow::Result<bool> {
+    // One that died, or one for another address, is let go.
+    if own.as_mut().is_some_and(|(r, s)| r != root || matches!(s.0.try_wait(), Ok(Some(_)))) {
+        *own = None;
+    }
+    if answers(root).await {
+        return Ok(false);
+    }
+    *own = None;
+    local_addr(root).ok_or_else(|| {
+        anyhow::anyhow!("Ollama at {root} does not answer and is not on this computer")
     })?;
-    start_at(root, &exe, Duration::from_secs(15)).await.map(Some)
+    let exe = match exe {
+        Some(e) => e.to_path_buf(),
+        None => find_ollama().ok_or_else(|| {
+            anyhow::anyhow!("Ollama does not answer at {root} and is not installed (no `ollama`)")
+        })?,
+    };
+    let served = start_at(root, &exe, Duration::from_secs(15)).await?;
+    *own = Some((root.to_owned(), served));
+    Ok(true)
 }
 
 async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Served> {
@@ -385,10 +463,17 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let out = std::fs::File::create(&log)?;
+    // Kept across starts, so a failed one can still be read, but not without end.
+    let big = std::fs::metadata(&log).is_ok_and(|m| m.len() > 5 << 20);
+    let out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(!big)
+        .write(true)
+        .truncate(big)
+        .open(&log)?;
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("serve")
-        .env("OLLAMA_HOST", &addr)
+        .env("OLLAMA_HOST", format!("http://{addr}"))
         .stdin(std::process::Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
@@ -406,10 +491,13 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
             });
         }
     }
-    let served = Served(cmd.spawn()?);
+    let mut served = Served(cmd.spawn()?);
     let began = std::time::Instant::now();
     while began.elapsed() < limit {
         tokio::time::sleep(Duration::from_millis(250)).await;
+        if let Ok(Some(status)) = served.0.try_wait() {
+            anyhow::bail!("ollama serve ended ({status}); see {}", log.display());
+        }
         if answers(root).await {
             return Ok(served);
         }
@@ -430,7 +518,10 @@ async fn answers(root: &str) -> bool {
 fn local_addr(root: &str) -> Option<String> {
     let rest = root.strip_prefix("http://")?;
     let addr = rest.split('/').next()?;
-    let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
+    let host = match addr.strip_prefix('[') {
+        Some(v6) => &addr[..v6.find(']')? + 2],
+        None => addr.rsplit_once(':').map_or(addr, |(h, _)| h),
+    };
     matches!(host, "127.0.0.1" | "localhost" | "[::1]").then(|| addr.to_owned())
 }
 
@@ -566,6 +657,7 @@ mod tests {
         assert_eq!(local_addr("http://127.0.0.1:11434"), Some("127.0.0.1:11434".into()));
         assert_eq!(local_addr("http://localhost:11500"), Some("localhost:11500".into()));
         assert_eq!(local_addr("http://[::1]:11434"), Some("[::1]:11434".into()));
+        assert_eq!(local_addr("http://[::1]"), Some("[::1]".into()));
         assert_eq!(local_addr("http://localhost"), Some("localhost".into()));
         assert_eq!(local_addr("http://192.168.1.5:11434"), None, "another machine");
         assert_eq!(local_addr("https://ollama.example.com"), None);
@@ -575,13 +667,16 @@ mod tests {
     #[tokio::test]
     async fn a_server_already_up_is_left_alone() {
         let root = fake_ollama().await;
-        assert!(ensure_up(&root).await.unwrap().is_none());
+        assert!(!Server::start().ensure(&root).await.unwrap());
+        let e = Server::start().ensure("http://10.255.255.1:9").await.unwrap_err();
+        assert!(format!("{e:#}").contains("not on this computer"), "{e:#}");
     }
 
-    /// A stand-in `ollama` that serves `/api/version` with Python, started and then stopped.
-    #[tokio::test]
-    async fn a_started_server_is_waited_for_and_stopped_with_lma() {
-        let dir = std::env::temp_dir().join(format!("lma-serve-{}", std::process::id()));
+    /// A stand-in `ollama`: Python serving `/api/version`, its pid written next to it.
+    fn fake_serve(dir: &Path) -> Option<(std::path::PathBuf, String)> {
+        if std::process::Command::new("python3").arg("--version").output().is_err() {
+            return None;
+        }
         std::fs::create_dir_all(dir.join("api")).unwrap();
         std::fs::write(dir.join("api/version"), "{}").unwrap();
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -589,30 +684,66 @@ mod tests {
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\ncd {} && exec python3 -m http.server {port} --bind 127.0.0.1\n",
+                "#!/bin/sh\necho $$ > {0}/pid\ncd {0} && exec python3 -m http.server {port} --bind 127.0.0.1\n",
                 dir.display()
             ),
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let root = format!("http://127.0.0.1:{port}");
-        let served = start_at(&root, &exe, Duration::from_secs(10)).await.unwrap();
-        assert!(answers(&root).await);
-        let pid = served.0.id();
-        drop(served);
-        assert!(!Path::new(&format!("/proc/{pid}")).exists(), "stopped and reaped");
-        assert!(!answers(&root).await);
-        let quiet = format!(
-            "http://127.0.0.1:{}",
-            std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-        );
-        let none = dir.join("nothing");
-        std::fs::write(&none, "#!/bin/sh\nsleep 30\n").unwrap();
-        std::fs::set_permissions(&none, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let e = start_at(&quiet, &none, Duration::from_millis(600)).await.err().unwrap();
+        Some((exe, format!("http://127.0.0.1:{port}")))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_server_lma_started_outlives_the_thread_that_asked_and_comes_back_when_it_dies() {
+        let dir = std::env::temp_dir().join(format!("lma-keep-{}", std::process::id()));
+        let Some((exe, root)) = fake_serve(&dir) else { return };
+        let server = Server::start_with(Some(exe));
+        // Asked from a thread that ends at once, as a tokio worker may.
+        let (s, r) = (server.clone(), root.clone());
+        let started = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(s.ensure(&r)).unwrap()
+        })
+        .join()
+        .unwrap();
+        assert!(started);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(answers(&root).await, "still up after the asking thread ended");
+        assert!(!server.ensure(&root).await.unwrap(), "up already: not started twice");
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
+        std::process::Command::new("kill").args(["-KILL", &pid]).status().unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(server.ensure(&root).await.unwrap(), "started again after it died");
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
+        let s = server.clone();
+        tokio::task::spawn_blocking(move || s.stop()).await.unwrap();
+        assert!(!Path::new(&format!("/proc/{pid}")).exists(), "stopped with LMA");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_start_that_never_answers_gives_up_and_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("lma-quiet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("ollama");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let e = start_at(&format!("http://127.0.0.1:{port}"), &exe, Duration::from_millis(600))
+            .await
+            .err()
+            .unwrap();
         assert!(format!("{e:#}").contains("did not answer"), "{e:#}");
-        assert!(start_at("http://10.0.0.1:11434", &exe, Duration::from_millis(100)).await.is_err());
+        let quick = dir.join("quick");
+        std::fs::write(&quick, "#!/bin/sh\nexit 3\n").unwrap();
+        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = start_at(&format!("http://127.0.0.1:{port}"), &quick, Duration::from_secs(5))
+            .await
+            .err()
+            .unwrap();
+        assert!(format!("{e:#}").contains("ended (exit status: 3)"), "{e:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
