@@ -101,7 +101,7 @@ pub async fn run_shortcuts(
         tokio::select! {
             Some(event) = activated.next() => {
                 let Some(cmd) =
-                    shortcuts.iter().find(|s| s.id == event.shortcut_id()).map(|s| s.command)
+                    shortcuts.iter().find(|s| s.id == event.shortcut_id()).map(|s| s.command.clone())
                 else {
                     continue;
                 };

@@ -44,7 +44,7 @@ pub fn window_size(card: Vec2) -> Vec2 {
 }
 
 /// What a click on the panel asks for.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Core(Command),
     Focus,
@@ -1168,7 +1168,7 @@ mod tests {
                 };
                 let _ = ctx.run_ui(raw, |ui| {
                     let drawn = draw(ui, &view);
-                    actions.extend(drawn.actions.iter().copied());
+                    actions.extend(drawn.actions.iter().cloned());
                     last = Some(drawn);
                 });
             }

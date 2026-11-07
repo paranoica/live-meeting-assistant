@@ -150,7 +150,15 @@ async fn core(
         } else {
             None
         };
-        match web::serve((ip, cfg.web.port).into(), hub.clone(), token.clone(), tls.as_ref()).await
+        let commands = Some(cmd_tx.clone());
+        match web::serve(
+            (ip, cfg.web.port).into(),
+            hub.clone(),
+            token.clone(),
+            tls.as_ref(),
+            commands,
+        )
+        .await
         {
             Ok(addr) => {
                 let scheme = if tls.is_some() { "https" } else { "http" };
@@ -267,9 +275,10 @@ async fn core(
     loop {
         tokio::select! {
             Some((cmd, reply)) = req_rx.recv() => {
+                let quit = cmd == Command::Quit;
                 let text = core.handle(cmd);
                 let _ = reply.send(text);
-                if cmd == Command::Quit { break; }
+                if quit { break; }
             }
             Some(cmd) = cmd_rx.recv() => { core.handle(cmd); }
             Some(s) = settings_rx.recv() => core.apply_settings(&s),
@@ -360,6 +369,7 @@ fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
             Command::OpacityDown,
         ),
         s("settings", "Open the settings", &h.settings, Command::Settings),
+        s("question", "Type a question to the model", &h.question, Command::OpenQuestion),
     ]
 }
 
@@ -392,6 +402,14 @@ impl Core {
                 self.ask(AskKind::Solve);
                 "ok solving".into()
             }
+            Command::Question(text) => {
+                self.ask_typed(AskKind::Hint, Some(text));
+                "ok asking".into()
+            }
+            Command::OpenQuestion => match &self.ui {
+                Some(_) => self.to_overlay(UiEvent::OpenQuestion),
+                None => "err no overlay to type in; use `lma question <text>`".into(),
+            },
             Command::Toggle => self.to_overlay(UiEvent::Toggle),
             Command::Focus => self.to_overlay(UiEvent::Focus),
             Command::Record => self.toggle_recording(),
@@ -682,11 +700,16 @@ impl Core {
 
     /// Starts a new answer, cancelling one still streaming.
     fn ask(&mut self, kind: AskKind) {
+        self.ask_typed(kind, None);
+    }
+
+    /// `typed`: a question the participant wrote, asked instead of the one heard last.
+    fn ask_typed(&mut self, kind: AskKind, typed: Option<String>) {
         if let Some(h) = self.asking.take() {
             h.abort();
         }
         // The placeholder recogniser has no words, so there is no question to show.
-        let find_question = kind == AskKind::Hint && auto_available(&self.cfg);
+        let find_question = kind == AskKind::Hint && typed.is_none() && auto_available(&self.cfg);
         let flush = self.audio.as_ref().map(|a| a.flush.clone());
         let left = self.feed.lanes.left.clone();
         let last_id = self.feed.last_id.clone();
@@ -739,6 +762,7 @@ impl Core {
                 budget,
                 fallback,
                 image,
+                typed,
             };
             let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
             if !current() {

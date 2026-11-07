@@ -1096,6 +1096,7 @@ fn keys(
     ui.add_space(8.0);
     let rows = [
         ("ask", t("Подсказка", "Hint")),
+        ("question", t("Вопрос модели текстом", "Type a question to the model")),
         ("solve", t("Решить", "Solve")),
         ("record", t("Запись / пауза", "Record / pause")),
         ("toggle", t("Показать / скрыть", "Show / hide")),

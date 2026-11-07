@@ -7,6 +7,7 @@
 
 mod draw;
 mod prefs;
+mod question;
 mod settings;
 
 use std::collections::BTreeSet;
@@ -48,6 +49,7 @@ pub enum UiEvent {
     /// Back to the configured size, place, zoom and opacity.
     ResetView,
     OpenSettings,
+    OpenQuestion,
     Quit,
 }
 
@@ -130,6 +132,7 @@ pub struct Overlay {
     repaint_at: Option<Instant>,
     link: SettingsLink,
     settings: Option<settings::SettingsWindow>,
+    question: Option<question::QuestionWindow>,
 }
 
 impl Overlay {
@@ -166,6 +169,7 @@ impl Overlay {
             repaint_at: None,
             link,
             settings: None,
+            question: None,
         }
     }
 
@@ -313,6 +317,75 @@ impl Overlay {
         }
     }
 
+    fn open_question(&mut self, el: &ActiveEventLoop) {
+        if let Some(w) = &self.question {
+            w.window.focus_window();
+            return;
+        }
+        let made = (|| -> anyhow::Result<question::QuestionWindow> {
+            let title = if self.lang == Lang::Ru { "LMA — вопрос" } else { "LMA question" };
+            let attrs = Window::default_attributes()
+                .with_title(title)
+                .with_inner_size(winit::dpi::LogicalSize::new(620.0, 110.0))
+                .with_resizable(false);
+            let window = Arc::new(el.create_window(attrs).context("create question window")?);
+            if self.cfg.hide_from_screencast {
+                let _ = XWindow::new(x11_window_id(&window)?, true);
+            }
+            let (gpu, ctx, state) = egui_for(&window)?;
+            window.request_redraw();
+            Ok(question::QuestionWindow::new(window, gpu, ctx, state))
+        })();
+        match made {
+            Ok(w) => self.question = Some(w),
+            Err(e) => tracing::warn!("question window: {e:#}"),
+        }
+    }
+
+    fn question_event(&mut self, event: &WindowEvent) {
+        let Some(w) = self.question.as_mut() else { return };
+        if w.egui_state.on_window_event(&w.window, event).repaint {
+            w.window.request_redraw();
+        }
+        match event {
+            WindowEvent::CloseRequested => self.question = None,
+            WindowEvent::RedrawRequested => self.render_question(),
+            _ => {}
+        }
+    }
+
+    fn render_question(&mut self) {
+        let ru = self.lang == Lang::Ru;
+        let Some(w) = self.question.as_mut() else { return };
+        let raw = w.egui_state.take_egui_input(&w.window);
+        let ctx = w.ctx.clone();
+        let mut done = None;
+        let output = ctx.run_ui(raw, |ui| done = w.draw(ui, ru));
+        w.egui_state.handle_platform_output(&w.window, output.platform_output);
+        let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let window = w.window.clone();
+        present(&mut w.gpu, &window, &jobs, &output.textures_delta, output.pixels_per_point);
+        if output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.repaint_delay.is_zero())
+        {
+            window.request_redraw();
+        }
+        match done {
+            Some(question::Done::Send(text)) => {
+                if let Some(cmd) = Command::question(&text)
+                    && self.commands.try_send(cmd).is_err()
+                {
+                    tracing::warn!("overlay: question dropped, core busy");
+                }
+                self.question = None;
+            }
+            Some(question::Done::Close) => self.question = None,
+            None => {}
+        }
+    }
+
     fn create_settings(&self, el: &ActiveEventLoop) -> anyhow::Result<settings::SettingsWindow> {
         let attrs = Window::default_attributes()
             .with_title(settings_title(self.lang))
@@ -323,18 +396,7 @@ impl Overlay {
             // Marks the window for the patched Mutter, as the overlay is.
             let _ = XWindow::new(x11_window_id(&window)?, true);
         }
-        let gpu = new_gpu(&window)?;
-        let ctx = egui::Context::default();
-        install_fonts(&ctx);
-        ctx.set_visuals(egui::Visuals::dark());
-        let state = egui_winit::State::new(
-            ctx.clone(),
-            ctx.viewport_id(),
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-            Some(gpu.device.limits().max_texture_dimension_2d as usize),
-        );
+        let (gpu, ctx, state) = egui_for(&window)?;
         window.request_redraw();
         Ok(settings::SettingsWindow::new(
             window,
@@ -446,8 +508,9 @@ impl Overlay {
     fn act(&mut self, action: Action) {
         match action {
             Action::Core(cmd) => {
+                let name = cmd.name();
                 if self.commands.try_send(cmd).is_err() {
-                    tracing::warn!("overlay: command {} dropped, core busy", cmd.name());
+                    tracing::warn!("overlay: command {name} dropped, core busy");
                 }
             }
             Action::Focus => self.set_focus(!self.focus),
@@ -597,6 +660,23 @@ fn settings_title(lang: Lang) -> &'static str {
 }
 
 /// A wgpu device and surface for one window, with egui's renderer on it.
+/// A GPU surface and an egui context for one of LMA's ordinary windows.
+fn egui_for(window: &Arc<Window>) -> anyhow::Result<(Gpu, egui::Context, egui_winit::State)> {
+    let gpu = new_gpu(window)?;
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    ctx.set_visuals(egui::Visuals::dark());
+    let state = egui_winit::State::new(
+        ctx.clone(),
+        ctx.viewport_id(),
+        window,
+        Some(window.scale_factor() as f32),
+        None,
+        Some(gpu.device.limits().max_texture_dimension_2d as usize),
+    );
+    Ok((gpu, ctx, state))
+}
+
 fn new_gpu(window: &Arc<Window>) -> anyhow::Result<Gpu> {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -806,6 +886,7 @@ impl ApplicationHandler<UiEvent> for Overlay {
             UiEvent::Opacity(step) => self.act(Action::Opacity(step)),
             UiEvent::ResetView => self.reset_view(),
             UiEvent::OpenSettings => self.open_settings(el),
+            UiEvent::OpenQuestion => self.open_question(el),
             UiEvent::Quit => el.exit(),
         }
     }
@@ -813,6 +894,10 @@ impl ApplicationHandler<UiEvent> for Overlay {
     fn window_event(&mut self, _el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.settings.as_ref().is_some_and(|w| w.window.id() == id) {
             self.settings_event(&event);
+            return;
+        }
+        if self.question.as_ref().is_some_and(|w| w.window.id() == id) {
+            self.question_event(&event);
             return;
         }
         if let (Some(window), Some(st)) = (self.window.as_ref(), self.egui_state.as_mut())

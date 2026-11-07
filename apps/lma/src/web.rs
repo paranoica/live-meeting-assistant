@@ -1,20 +1,21 @@
-//! Read-only page with live subtitles and answers, for a second device on the same network.
-//! It never appears in a screen share because it is not on this screen at all.
+//! A page with live subtitles and answers for a second device on the same network, where a
+//! question can be typed too. It never appears in a screen share: it is not on this screen.
 
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::Stream;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::control::Command;
 use crate::hub::{Hub, Update};
 
 const PAGE: &str = include_str!("web_page.html");
@@ -23,6 +24,8 @@ const PAGE: &str = include_str!("web_page.html");
 struct AppState {
     hub: Hub,
     token: String,
+    /// Where typed questions go; without it the page only reads.
+    commands: Option<tokio::sync::mpsc::Sender<Command>>,
 }
 
 #[derive(Deserialize)]
@@ -114,12 +117,19 @@ fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
         .map(|(_, ip)| ip)
 }
 
-pub fn router(hub: Hub, token: String) -> Router {
+pub fn router(
+    hub: Hub,
+    token: String,
+    commands: Option<tokio::sync::mpsc::Sender<Command>>,
+) -> Router {
     Router::new()
         .route("/", get(page))
         .route("/events", get(events))
+        .route("/ask", post(ask))
         .fallback(|| async { forbidden() })
-        .with_state(AppState { hub, token })
+        // A question is at most 2000 characters; anything far longer is not one.
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .with_state(AppState { hub, token, commands })
 }
 
 /// Binds and serves; returns the address actually bound.
@@ -131,8 +141,9 @@ pub async fn serve(
     hub: Hub,
     token: String,
     tls: Option<&Tls>,
+    commands: Option<tokio::sync::mpsc::Sender<Command>>,
 ) -> anyhow::Result<SocketAddr> {
-    let app = router(hub, token);
+    let app = router(hub, token, commands);
     let Some(tls) = tls else {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         let bound = listener.local_addr()?;
@@ -234,6 +245,21 @@ async fn page(State(st): State<AppState>, Query(auth): Query<Auth>) -> Response 
     harden(Html(PAGE).into_response())
 }
 
+/// A question typed on the page, as the request body.
+async fn ask(State(st): State<AppState>, Query(auth): Query<Auth>, body: String) -> Response {
+    if !st.allowed(&auth) {
+        return forbidden();
+    }
+    let Some(commands) = &st.commands else { return forbidden() };
+    let Some(question) = Command::question(&body) else {
+        return harden((StatusCode::BAD_REQUEST, "no question").into_response());
+    };
+    match commands.try_send(question) {
+        Ok(()) => harden(StatusCode::NO_CONTENT.into_response()),
+        Err(_) => harden((StatusCode::SERVICE_UNAVAILABLE, "busy").into_response()),
+    }
+}
+
 async fn events(State(st): State<AppState>, Query(auth): Query<Auth>) -> Response {
     if !st.allowed(&auth) {
         return forbidden();
@@ -277,8 +303,9 @@ mod tests {
     async fn start() -> (SocketAddr, Hub, String) {
         let hub = Hub::new(3);
         let token = new_token();
-        let addr =
-            serve("127.0.0.1:0".parse().unwrap(), hub.clone(), token.clone(), None).await.unwrap();
+        let addr = serve("127.0.0.1:0".parse().unwrap(), hub.clone(), token.clone(), None, None)
+            .await
+            .unwrap();
         (addr, hub, token)
     }
 
@@ -310,8 +337,9 @@ mod tests {
         let tls = load_or_create_tls(&dir, "127.0.0.1".parse().unwrap()).unwrap();
         let hub = Hub::new(3);
         let token = new_token();
-        let addr =
-            serve("127.0.0.1:0".parse().unwrap(), hub, token.clone(), Some(&tls)).await.unwrap();
+        let addr = serve("127.0.0.1:0".parse().unwrap(), hub, token.clone(), Some(&tls), None)
+            .await
+            .unwrap();
         let cert = reqwest::Certificate::from_pem(&tls.cert_pem).unwrap();
         let client = reqwest::Client::builder().add_root_certificate(cert).build().unwrap();
         let base = format!("https://127.0.0.1:{}", addr.port());
@@ -375,6 +403,35 @@ mod tests {
         assert_eq!(ok.headers()["cache-control"], "no-store");
         assert_eq!(ok.headers()["referrer-policy"], "no-referrer");
         assert!(ok.text().await.unwrap().contains("EventSource"));
+    }
+
+    #[tokio::test]
+    async fn a_question_from_the_page_needs_the_token_and_reaches_the_core_cleaned() {
+        let hub = Hub::new(3);
+        let token = new_token();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let addr = serve("127.0.0.1:0".parse().unwrap(), hub, token.clone(), None, Some(tx))
+            .await
+            .unwrap();
+        let c = reqwest::Client::new();
+        let ask =
+            |t: &str, body: String| c.post(format!("http://{addr}/ask?t={t}")).body(body).send();
+        assert_eq!(ask("", "q".into()).await.unwrap().status(), 403);
+        assert_eq!(ask("wrong", "q".into()).await.unwrap().status(), 403);
+        let get = c.get(format!("http://{addr}/ask?t={token}")).send().await.unwrap();
+        assert!(get.status().is_client_error(), "only POST asks: {}", get.status());
+        assert_eq!(ask(&token, " \n ".into()).await.unwrap().status(), 400);
+        assert_eq!(ask(&token, "x".repeat(20_000)).await.unwrap().status(), 413);
+        assert!(rx.try_recv().is_err(), "nothing refused got through");
+        let ok = ask(&token, "Что такое\nCAP?".into()).await.unwrap();
+        assert_eq!(ok.status(), 204);
+        assert_eq!(ok.headers()["cache-control"], "no-store");
+        assert_eq!(rx.recv().await, Some(Command::Question("Что такое CAP?".into())));
+
+        let (addr, _hub, token) = start().await;
+        let read_only =
+            c.post(format!("http://{addr}/ask?t={token}")).body("q").send().await.unwrap();
+        assert_eq!(read_only.status(), 403, "a server without the core's channel only reads");
     }
 
     #[tokio::test]

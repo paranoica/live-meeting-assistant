@@ -175,6 +175,8 @@ your experience is answered from the CV. A cloud model gets up to 20 000 charact
 lma run                  # start; prints the phone page URL
 lma ask                  # Hint: answer the question just asked, or sum up
 lma solve                # Solve the task on the screen (code, a test question, an error)
+lma question [TEXT]      # ask the model TEXT, or open a window to type it (Ctrl+Alt+Enter);
+                         # the phone page has the same field. The meeting goes along as context
 lma toggle               # hide/show the overlay
 lma focus                # make the overlay clickable and draggable, or click-through again
 lma record               # pause/resume listening; paused, the microphone is released

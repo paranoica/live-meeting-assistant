@@ -55,6 +55,8 @@ pub(super) struct AskJob<'a> {
     pub(super) fallback: Option<Budget>,
     /// Whether a screenshot may go with it.
     pub(super) image: bool,
+    /// A question the participant typed, asked instead of the one heard last.
+    pub(super) typed: Option<String>,
 }
 
 /// How much of each part one ask may send.
@@ -110,6 +112,9 @@ pub(super) struct Said {
 
 impl AskJob<'_> {
     pub(super) fn question(&self, transcript: &Mutex<Transcript>) -> Option<String> {
+        if self.typed.is_some() {
+            return self.typed.clone();
+        }
         let tr = transcript.lock().expect("transcript lock");
         self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten()
     }
@@ -129,15 +134,13 @@ impl AskJob<'_> {
         earlier: &str,
     ) -> (String, String, Said) {
         let llm = self.llm;
-        let task = match self.kind {
-            AskKind::Hint => pointed(
-                &llm.task,
-                asked,
-                self.find_question,
-                &self.recent(transcript),
-                llm.answer_language == crate::config::AnswerLanguage::Auto,
-            ),
-            AskKind::Solve => llm.solve_task.clone(),
+        let auto = llm.answer_language == crate::config::AnswerLanguage::Auto;
+        let task = match (&self.typed, self.kind) {
+            (Some(q), _) => typed_task(q, auto),
+            (None, AskKind::Hint) => {
+                pointed(&llm.task, asked, self.find_question, &self.recent(transcript), auto)
+            }
+            (None, AskKind::Solve) => llm.solve_task.clone(),
         };
         let fixed = task.chars().count()
             + earlier.chars().count()
@@ -427,6 +430,21 @@ pub(super) fn language_of(text: &str) -> Option<&'static str> {
         (ru, other) if ru * 3 >= other => Some("Russian"),
         _ => Some("English"),
     }
+}
+
+/// The task for a question the participant typed: it is theirs, not the other side's, and the
+/// meeting is only context for it.
+pub(super) fn typed_task(question: &str, auto_language: bool) -> String {
+    let mut out = format!(
+        "The participant (Me) asks you directly, not the other side of the call: \"{}\"\n\
+         Answer it for Me, with the meeting so far and Me's documents as context; when they have \
+         nothing to do with it, just answer it.",
+        question.trim()
+    );
+    if auto_language && let Some(lang) = language_of(question) {
+        out.push_str(&format!("\nWrite it in {lang}."));
+    }
+    out
 }
 
 /// The Hint task with what the transcript says about the question: the question itself and its

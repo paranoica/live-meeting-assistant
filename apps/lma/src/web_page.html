@@ -49,6 +49,10 @@
   #err, #notice { color:var(--err); white-space:pre-wrap; }
   #notice { font-size:14px; margin:6px 0; }
   #empty { color:var(--dim); font-size:14px; }
+  #ask { margin-top:10px; flex-wrap:nowrap; }
+  #askq { flex:1; min-width:0; font:inherit; font-size:16px; color:var(--fg); background:var(--bar);
+          border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+  #ask button { font-size:15px; padding:8px 14px; border-radius:10px; color:var(--bright); background:var(--key); }
   @keyframes blink { 50% { opacity:0; } }
 </style>
 </head>
@@ -65,17 +69,20 @@
 <div id="q"></div>
 <div id="card"><div id="title"></div><div id="err"></div><div id="answer" class="md"></div></div>
 <div id="empty"></div>
+<form id="ask" class="row"><input id="askq" maxlength="2000" autocomplete="off" enterkeyhint="send"><button id="asks"></button></form>
 <script>
 (() => {
   const T = {
     ru: { live:"на связи", reconnecting:"переподключение…", connecting:"подключение…", recording:"Запись", paused:"Пауза",
           hint:"Подсказка", solve:"Решение", task:"Задача на экране", empty:"Подсказка или решение появятся здесь",
           conv:"Подсказка по разговору", they:"Собеседник", me:"Я",
-          listening:"слушаю", asking:"думаю" },
+          listening:"слушаю", asking:"думаю", askph:"Свой вопрос модели…", asks:"Спросить",
+          askfail:"Вопрос не отправлен" },
     en: { live:"live", reconnecting:"reconnecting…", connecting:"connecting…", recording:"Recording", paused:"Paused",
           hint:"Hint", solve:"Solution", task:"Task on screen", empty:"A hint or a solution will show up here",
           conv:"Hint on the conversation", they:"They", me:"Me",
-          listening:"listening", asking:"thinking" },
+          listening:"listening", asking:"thinking", askph:"Your own question to the model…", asks:"Ask",
+          askfail:"The question was not sent" },
   };
   const $ = (id) => document.getElementById(id);
   const stored = (() => { try { return localStorage.getItem("lma-lang"); } catch (e) { return null; } })();
@@ -185,6 +192,8 @@
     const has = s.kind || s.answer || s.error;
     $("card").style.display = has ? "block" : "none";
     $("empty").textContent = has ? "" : t.empty;
+    $("askq").placeholder = t.askph;
+    $("asks").textContent = t.asks;
     $("card").classList.toggle("solve", s.kind === "solve");
     $("card").classList.toggle("busy", s.answering);
     $("title").textContent = s.kind === "solve" ? t.solve : t.hint;
@@ -232,6 +241,20 @@
   };
 
   const token = new URLSearchParams(location.search).get("t") || "";
+  $("ask").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $("askq").value.trim();
+    if (!text) return;
+    try {
+      const r = await fetch("/ask?t=" + encodeURIComponent(token), {
+        method: "POST", body: text, headers: { "Content-Type": "text/plain;charset=utf-8" } });
+      if (!r.ok) throw new Error(r.status);
+      $("askq").value = "";
+      $("askq").blur();
+    } catch (err) {
+      $("notice").textContent = T[lang].askfail + " (" + err.message + ")";
+    }
+  };
   const es = new EventSource("/events?t=" + encodeURIComponent(token));
   es.onopen = () => { $("dot").classList.add("on"); conn = "live"; render(); };
   es.onerror = () => { $("dot").classList.remove("on"); conn = "reconnecting"; render(); };

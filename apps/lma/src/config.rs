@@ -364,6 +364,8 @@ pub struct HotkeyConfig {
     pub opacity_up: String,
     pub opacity_down: String,
     pub settings: String,
+    /// Opens a window to type a question to the model in.
+    pub question: String,
 }
 
 impl Default for HotkeyConfig {
@@ -381,6 +383,7 @@ impl Default for HotkeyConfig {
             opacity_up: "<Control><Alt>bracketright".into(),
             opacity_down: "<Control><Alt>bracketleft".into(),
             settings: "<Control><Alt>comma".into(),
+            question: "<Control><Alt>Return".into(),
         }
     }
 }

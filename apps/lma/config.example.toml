@@ -129,3 +129,4 @@ zoom_out = "<Control><Alt>minus"
 opacity_up = "<Control><Alt>bracketright"    # more opaque
 opacity_down = "<Control><Alt>bracketleft"   # more transparent
 settings = "<Control><Alt>comma"
+question = "<Control><Alt>Return"   # type a question to the model; the meeting goes along as context

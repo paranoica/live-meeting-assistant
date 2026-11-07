@@ -8,9 +8,16 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The longest typed question, in characters.
+pub const QUESTION_CHARS: usize = 2000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Ask,
+    /// A question the participant typed, answered with the meeting as context.
+    Question(String),
+    /// Opens the window to type a question in.
+    OpenQuestion,
     Solve,
     Focus,
     Record,
@@ -33,8 +40,12 @@ pub enum Command {
 
 impl Command {
     pub fn parse(s: &str) -> Option<Self> {
+        if let Some(text) = s.trim().strip_prefix("question ") {
+            return Self::question(text);
+        }
         Some(match s.trim() {
             "ask" | "trigger" => Self::Ask,
+            "question" => Self::OpenQuestion,
             "solve" => Self::Solve,
             "focus" => Self::Focus,
             "record" => Self::Record,
@@ -56,9 +67,31 @@ impl Command {
         })
     }
 
-    pub fn name(self) -> &'static str {
+    /// A typed question, on one line, without control characters and cut to
+    /// `QUESTION_CHARS`; `None` when nothing is left.
+    pub fn question(text: &str) -> Option<Self> {
+        let text: String = text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(QUESTION_CHARS)
+            .collect();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!text.is_empty()).then_some(Self::Question(text))
+    }
+
+    /// The command as one line of the socket protocol.
+    pub fn wire(&self) -> String {
+        match self {
+            Self::Question(text) => format!("question {text}"),
+            other => other.name().to_owned(),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Ask => "ask",
+            Self::Question(_) => "question",
+            Self::OpenQuestion => "question",
             Self::Solve => "solve",
             Self::Focus => "focus",
             Self::Record => "record",
@@ -158,7 +191,8 @@ pub async fn serve(listener: UnixListener, tx: mpsc::Sender<Request>) {
 async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Result<()> {
     let (r, mut w) = stream.into_split();
     let mut line = String::new();
-    let mut reader = BufReader::new(r).take(128);
+    // A typed question in UTF-8 is up to four bytes a character.
+    let mut reader = BufReader::new(r).take(QUESTION_CHARS as u64 * 4 + 64);
     reader.read_line(&mut line).await?;
     let reply = match Command::parse(&line) {
         Some(cmd) => {
@@ -184,7 +218,7 @@ pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
     let mut stream = UnixStream::connect(path)
         .await
         .map_err(|e| anyhow::anyhow!("LMA is not running ({}): {e}", path.display()))?;
-    stream.write_all(format!("{}\n", cmd.name()).as_bytes()).await?;
+    stream.write_all(format!("{}\n", cmd.wire()).as_bytes()).await?;
     let mut reply = String::new();
     tokio::time::timeout(Duration::from_secs(10), BufReader::new(stream).read_line(&mut reply))
         .await
@@ -213,13 +247,36 @@ mod tests {
             ("settings", Command::Settings),
             ("reset-view", Command::ResetView),
         ] {
-            assert_eq!(Command::parse(word), Some(cmd));
             assert_eq!(cmd.name(), word);
+            assert_eq!(Command::parse(word), Some(cmd));
         }
         assert_eq!(Command::parse("zoom"), None);
         assert_eq!(Command::parse(""), None);
         assert_eq!(Command::parse("ASK"), None);
         assert_eq!(Command::parse("ask; rm -rf ~"), None);
+    }
+
+    #[test]
+    fn a_typed_question_is_one_clean_line_within_its_limit() {
+        let q = |s: &str| Command::question(s);
+        assert_eq!(q("  как дела? "), Some(Command::Question("как дела?".into())));
+        assert_eq!(
+            q("a\nb\tc\u{7}d"),
+            Some(Command::Question("a b c d".into())),
+            "control characters"
+        );
+        assert_eq!(q(" \n\t "), None);
+        assert_eq!(q(""), None);
+        let long = "я".repeat(QUESTION_CHARS + 50);
+        let Some(Command::Question(cut)) = q(&long) else { panic!() };
+        assert_eq!(cut.chars().count(), QUESTION_CHARS);
+        assert_eq!(Command::parse("question"), Some(Command::OpenQuestion));
+        assert_eq!(Command::parse("question  что такое CAP? "), q("что такое CAP?"));
+        assert_eq!(Command::parse("question "), Some(Command::OpenQuestion), "nothing typed");
+        let wire = Command::Question("что такое CAP?".into()).wire();
+        assert_eq!(wire, "question что такое CAP?");
+        assert_eq!(Command::parse(&wire), q("что такое CAP?"), "the line comes back as it went");
+        assert_eq!(Command::Ask.wire(), "ask");
         assert_eq!(Command::parse("solve"), Some(Command::Solve));
         for c in [
             Command::Ask,

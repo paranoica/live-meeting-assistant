@@ -37,6 +37,7 @@ lma — Linux Meeting Assistant
 USAGE:
     lma run [--config PATH] [--no-overlay] [--no-web]
     lma ask | solve | toggle | focus | record | auto | clear | url | status | quit
+    lma question [TEXT]   ask the model TEXT, or open the window to type it in
     lma zoom-in | zoom-out | opacity-up | opacity-down | settings | reset-view
     lma init-config [--force]
     lma check-config [--config PATH]
@@ -176,6 +177,15 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         }
         "--version" | "-V" => {
             println!("lma {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        "question" if !rest.is_empty() => {
+            let command = Command::question(&rest.join(" "))
+                .ok_or_else(|| anyhow::anyhow!("the question is empty"))?;
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let reply = rt.block_on(control::send(&control::socket_path()?, command))?;
+            println!("{reply}");
+            anyhow::ensure!(!reply.starts_with("err"), "the running instance refused");
             Ok(())
         }
         other => {

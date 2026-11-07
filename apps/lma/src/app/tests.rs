@@ -483,6 +483,60 @@ fn each_provider_in_line_gets_a_prompt_its_window_holds() {
 }
 
 #[test]
+fn a_typed_question_is_the_participants_own_in_its_language() {
+    let t = typed_task("  what is CAP?  ", true);
+    assert!(
+        t.contains("asks you directly, not the other side") && t.contains("\"what is CAP?\""),
+        "{t}"
+    );
+    assert!(t.ends_with("Write it in English."), "{t}");
+    assert!(typed_task("что такое CAP?", true).ends_with("Write it in Russian."));
+    assert!(!typed_task("what is CAP?", false).contains("Write it in"), "a fixed language");
+}
+
+/// What the participant typed replaces the question heard last, in the panel and the prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_question_is_asked_instead_of_the_one_heard() {
+    let (router, got) = llm_server(0).await;
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    transcript.lock().unwrap().confirm(
+        1,
+        Duration::from_secs(1),
+        Some(Speaker::Them),
+        Some("Почему вы ушли с прошлой работы?"),
+    );
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(false)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    let llm = crate::config::LlmConfig::default();
+    let job = AskJob {
+        kind: AskKind::Hint,
+        find_question: false,
+        llm: &llm,
+        started: Instant::now(),
+        upto: 1,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: None,
+        image: false,
+        typed: Some("Как коротко объяснить CAP-теорему?".into()),
+    };
+    answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+    let body = got.lock().unwrap()[0].clone();
+    assert!(
+        body.contains("asks you directly") && body.contains("Как коротко объяснить CAP-теорему?"),
+        "{body}"
+    );
+    assert!(!body.contains("The question to answer now"), "not the heard one: {body}");
+    assert!(body.contains("Почему вы ушли с прошлой работы?"), "the meeting goes along");
+    assert_eq!(hub.snapshot().question.as_deref(), Some("Как коротко объяснить CAP-теорему?"));
+}
+
+#[test]
 fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
     // 4096 tokens less 512 for the answer, at 2.2 characters a token.
     let l = Budget::local(4096);
@@ -563,6 +617,7 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
             budget,
             fallback: None,
             image: true,
+            typed: None,
         };
         answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
         let body: serde_json::Value = serde_json::from_str(&got.lock().unwrap()[0]).unwrap();
@@ -590,6 +645,7 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
         budget: Budget::CLOUD,
         fallback: Some(local),
         image: false,
+        typed: None,
     };
     let (prompt, _) = job.prompt(&transcript, None, &[], None);
     let size = |p: &Prompt| p.system.chars().count() + p.text.chars().count();
@@ -777,6 +833,7 @@ async fn speculate_on(
         budget: Budget::CLOUD,
         fallback: None,
         image: false,
+        typed: None,
     };
     let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
     assert!(result.is_ok(), "{result:?}");
@@ -1108,9 +1165,10 @@ fn every_configured_hotkey_is_a_shortcut() {
         ("opacity_up", Command::OpacityUp, "<Control><Alt>bracketright"),
         ("opacity_down", Command::OpacityDown, "<Control><Alt>bracketleft"),
         ("settings", Command::Settings, "<Control><Alt>comma"),
+        ("question", Command::OpenQuestion, "<Control><Alt>Return"),
     ] {
         let s = list.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("{id} missing"));
-        assert_eq!((s.command, s.trigger.as_str()), (cmd, trigger));
+        assert_eq!((s.command.clone(), s.trigger.as_str()), (cmd, trigger));
     }
     let mut unique = ids.clone();
     unique.sort_unstable();
