@@ -1,0 +1,11 @@
+[package]
+name = "tauri-stealth-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tao = { version = "0.31", features = ["rwh_06"] }
+wry = "0.52"
+x11rb = "0.14"
+raw-window-handle = "0.6"
