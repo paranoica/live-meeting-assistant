@@ -1,0 +1,33 @@
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -6560,6 +6560,11 @@
+ MetaStackLayer
+ meta_window_get_default_layer (MetaWindow *window)
+ {
++  /* LMA: keep our overlay above normal windows (always-on-top). Computed here
++   * during normal stacking, so no manual raise / no gnome-shell crash. */
++  if (window->res_class && strstr (window->res_class, "paranoica"))
++    return META_LAYER_TOP;
++
+   if (window->wm_state_below)
+     return META_LAYER_BOTTOM;
+   else if (window->wm_state_above && !meta_window_is_maximized (window))
+@@ -7654,6 +7659,18 @@
+ {
+   if (g_set_str (&window->res_class, wm_class) || g_set_str (&window->res_name, wm_instance))
+     g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_WM_CLASS]);
++
++  /* LMA: a window whose app_id / WM_CLASS carries our marker is hidden from
++   * screencasts and screenshots. On Wayland xdg_toplevel.set_app_id funnels the
++   * app_id through here, so this reaches Wayland windows that cannot carry the
++   * X11 _LMA_HIDE_FROM_SCREENCAST property. skip_from_window_list keeps the
++   * window out of the Overview, Alt-Tab and taskbar too: a Wayland toplevel is a
++   * managed window, so without it the thumbnail still shows in the Overview. */
++  if (wm_class && strstr (wm_class, "paranoica"))
++    {
++      window->hide_from_screencast = TRUE;
++      window->skip_from_window_list = TRUE;
++    }
+ }
+ 
+ void

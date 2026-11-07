@@ -6,7 +6,7 @@
 pkgname=mutter-lma
 _pkgname=mutter
 pkgver=51.1
-pkgrel=2
+pkgrel=3
 pkgdesc="Window manager and compositor for GNOME (hides windows marked _LMA_HIDE_FROM_SCREENCAST from screencasts and screenshots)"
 url="https://gitlab.gnome.org/GNOME/mutter"
 arch=(x86_64)
@@ -92,16 +92,19 @@ source=(
   "git+https://github.com/GNOME/gvdb.git#commit=b54bc5da25127ef416858a3ad92e57159ff565b3"
   "0001-screencast-hide-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch"
   "0002-screenshot-leave-out-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch"
+  "0003-screencast-hide-windows-by-app-id-marker.patch"
 )
 b2sums=('0064caf6a85d9cb42d9544ad2dab31ef158a957d20d5a99aabe27f40986f128714f97a5cbe970c1aba1cb9c86f0b94f2f279a22072bbfefb9c0c7e715d7a411f'
         'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
         'c2c53b043b0cb265d15cdcbef16113186f53df62c8d168595cf5a3fcf524db9c502ce76e3201a3e4e4d0e4113bff9d4bee0200972150d932afff0ed77e53a182'
-        'e722e9def43c10e341368c3349d394fe72774e7ea04676b970118754ce47ff82da1296f2a1b5bbeaeaae20270a9c9581c38374ccb686b632a6dedc4fa9e19203')
+        'e722e9def43c10e341368c3349d394fe72774e7ea04676b970118754ce47ff82da1296f2a1b5bbeaeaae20270a9c9581c38374ccb686b632a6dedc4fa9e19203'
+        '4e3ae3e6e36f90cd035aff74a4bf46d369a761490e944af6bcac982ac3bc667b6c2b8f28bf9d577bd1bab2e6fe9dd9a8fbd6d682d682d03aa8b3750e803102c4')
 
 prepare() {
   cd $_pkgname
   git apply -3 ../0001-screencast-hide-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch
   git apply -3 ../0002-screenshot-leave-out-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch
+  git apply -3 ../0003-screencast-hide-windows-by-app-id-marker.patch
 }
 
 build() {
