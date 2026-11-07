@@ -42,6 +42,7 @@ USAGE:
     lma ask | solve | toggle | focus | record | auto | clear | url | status | quit
     lma question [TEXT]   ask the model TEXT, or open the window to type it in
     lma summary           sum up the meeting so far, into the session's summary.md too
+    lma retranscribe DIR  re-recognise a session's recording into a clean transcript
     lma zoom-in | zoom-out | opacity-up | opacity-down | settings | reset-view
     lma init-config [--force]
     lma check-config [--config PATH]
@@ -158,6 +159,16 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         "setup" => {
             anyhow::ensure!(rest.is_empty(), "`lma setup` takes no arguments");
             setup()
+        }
+        #[cfg(feature = "whisper")]
+        "retranscribe" => {
+            let dir = rest.first().map(PathBuf::from).ok_or_else(|| {
+                anyhow::anyhow!("which session folder? e.g. ~/.local/share/lma/sessions/<date>")
+            })?;
+            let cfg = config::Config::load(&Flags::parse(&rest[1..], &[])?.config_path())?;
+            session::retranscribe(&dir, &cfg.stt, |p| println!("{:.0}%", p * 100.0))?;
+            println!("done: {}", dir.join("transcript.md").display());
+            Ok(())
         }
         #[cfg(feature = "whisper")]
         "bench-stt" => bench_stt(rest),

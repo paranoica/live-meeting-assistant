@@ -229,7 +229,82 @@ impl Journal {
     }
 }
 
-/// A session as the settings window lists it.
+#[cfg(feature = "whisper")]
+/// Whether `dir` has recorded sound to re-transcribe.
+pub fn has_sound(dir: &Path) -> bool {
+    ["mic.wav", "system.wav"]
+        .iter()
+        .any(|f| std::fs::metadata(dir.join(f)).is_ok_and(|m| m.len() > 44))
+}
+
+#[cfg(feature = "whisper")]
+/// Re-recognises the recorded sound of `dir` with Whisper and rewrites `transcript.md` from it,
+/// keeping the live one as `transcript.live.md`. `progress` gets 0..=1.
+///
+/// # Errors
+/// When there is no recorded sound, the model does not load (a call may be holding the GPU), or
+/// the files cannot be written.
+pub fn retranscribe(
+    dir: &Path,
+    stt: &crate::config::SttConfig,
+    mut progress: impl FnMut(f32),
+) -> anyhow::Result<()> {
+    anyhow::ensure!(has_sound(dir), "no recorded sound in {}", dir.display());
+    // Whisper gives the accurate text; its model comes from the speech settings.
+    let cfg = crate::config::SttConfig { engine: "whisper".into(), ..stt.clone() };
+    let mut engine = crate::stt::engine(&cfg)?;
+    let vad = crate::stt::vad_path(stt);
+    let cut_channel = |name: &str, who: Speaker| -> Vec<(Duration, Speaker, Vec<f32>)> {
+        let Ok(bytes) = std::fs::read(dir.join(name)) else { return Vec::new() };
+        let Ok(audio) = crate::bench::read_wav(&bytes) else { return Vec::new() };
+        let mut cut = crate::audio::Cutter::new(stt.silence_dbfs, vad.as_deref());
+        let mut utts: Vec<_> = audio.chunks(320).flat_map(|c| cut.push(c)).collect();
+        utts.extend(cut.flush());
+        utts.into_iter()
+            .map(|u| {
+                let at = Duration::from_secs_f64(u.start as f64 / f64::from(SAMPLE_RATE));
+                (at, who, u.audio)
+            })
+            .collect()
+    };
+    let mut utts = cut_channel("mic.wav", Speaker::Me);
+    utts.extend(cut_channel("system.wav", Speaker::Them));
+    utts.sort_by_key(|(at, _, _)| *at);
+    let total = utts.len().max(1);
+    let mut lines = Vec::new();
+    for (i, (at, who, audio)) in utts.into_iter().enumerate() {
+        progress(i as f32 / total as f32);
+        let text = engine.hear(&audio).map(|h| h.text).unwrap_or_default();
+        if !text.trim().is_empty() {
+            lines.push((at, who, text));
+        }
+    }
+    progress(1.0);
+    write_clean(dir, &lines)
+}
+
+#[cfg(feature = "whisper")]
+fn write_clean(dir: &Path, lines: &[(Duration, Speaker, String)]) -> anyhow::Result<()> {
+    let live = dir.join("transcript.md");
+    // The live transcript is kept once, the first time, so a re-run does not lose it.
+    if live.exists() && !dir.join("transcript.live.md").exists() {
+        std::fs::rename(&live, dir.join("transcript.live.md"))?;
+    }
+    let mut out = String::from("_Re-transcribed from the recording._\n\n");
+    for (at, who, text) in lines {
+        let who = match who {
+            Speaker::Me => "Me",
+            Speaker::Them => "Them",
+        };
+        out.push_str(&format!("[{}] **{who}:** {}\n\n", clock(*at), text.trim()));
+    }
+    let tmp = dir.join("transcript.md.tmp");
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, live)?;
+    Ok(())
+}
+
+/// A session as the settings window lists it./// A session as the settings window lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Past {
     pub name: String,
@@ -400,6 +475,44 @@ mod tests {
         j.finish();
         assert!(dir.join("system.wav").exists(), "two seconds of the call are kept");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(feature = "whisper")]
+    #[test]
+    fn a_clean_transcript_keeps_the_live_one_and_reads_back_sorted() {
+        let dir = scratch("clean");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("transcript.md"), "[00:00:01] **Them:** живой текст\n\n").unwrap();
+        let lines = vec![
+            (Duration::from_secs(2), Speaker::Them, " Вопрос? ".to_owned()),
+            (Duration::from_secs(1), Speaker::Me, "ответ".to_owned()),
+        ];
+        // The window would sort; write_clean keeps the order it is given.
+        let mut lines = lines;
+        lines.sort_by_key(|(at, _, _)| *at);
+        write_clean(&dir, &lines).unwrap();
+        let clean = std::fs::read_to_string(dir.join("transcript.md")).unwrap();
+        assert!(
+            clean.starts_with("_Re-transcribed from the recording._\n\n[00:00:01] **Me:** ответ"),
+            "{clean}"
+        );
+        assert!(clean.contains("[00:00:02] **Them:** Вопрос?"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("transcript.live.md")).unwrap(),
+            "[00:00:01] **Them:** живой текст\n\n",
+            "the live one is kept"
+        );
+        // A second run does not overwrite the kept live transcript.
+        write_clean(&dir, &lines).unwrap();
+        assert!(
+            std::fs::read_to_string(dir.join("transcript.live.md"))
+                .unwrap()
+                .contains("живой текст")
+        );
+        assert!(!has_sound(&dir));
+        std::fs::write(dir.join("mic.wav"), vec![0u8; 100]).unwrap();
+        assert!(has_sound(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

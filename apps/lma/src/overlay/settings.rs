@@ -74,6 +74,8 @@ pub struct SettingsWindow {
     /// Kept by the overlay, so a download goes on with the window closed.
     downloader: crate::setup::Downloader,
     commands: mpsc::Sender<crate::control::Command>,
+    /// A running `lma retranscribe`: the session name and the child.
+    retranscribing: Option<(String, std::process::Child)>,
     /// How granting the screenshot permission went.
     shot_note: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
     /// The system checks, made when Setup is first drawn.
@@ -132,6 +134,7 @@ impl SettingsWindow {
             shot_note: Default::default(),
             checks: Arc::default(),
             checks_asked: false,
+            retranscribing: None,
         }
     }
 
@@ -901,6 +904,13 @@ impl SettingsWindow {
     fn history(&mut self, ui: &mut egui::Ui, ru: bool) {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         ui.heading(t("История", "History"));
+        // The re-transcription ended since the last frame.
+        if let Some((_, child)) = &mut self.retranscribing
+            && matches!(child.try_wait(), Ok(Some(_)))
+        {
+            self.retranscribing = None;
+            self.past = None;
+        }
         ui.add_space(4.0);
         ui.label(
             RichText::new(t(
@@ -944,6 +954,25 @@ impl SettingsWindow {
                 }
                 if ui.small_button(t("открыть", "open")).clicked() {
                     open_dir(&p.dir);
+                }
+                let redoing = self.retranscribing.as_ref().map(|(n, _)| n.as_str());
+                if redoing == Some(p.name.as_str()) {
+                    ui.label(RichText::new(t("перераспознаю…", "re-transcribing…")).weak());
+                } else if p.sound
+                    && !p.live
+                    && redoing.is_none()
+                    && ui.small_button(t("перераспознать", "re-transcribe")).clicked()
+                {
+                    match std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| {
+                        Ok(std::process::Command::new(exe)
+                            .arg("retranscribe")
+                            .arg(&p.dir)
+                            .stdin(std::process::Stdio::null())
+                            .spawn()?)
+                    }) {
+                        Ok(child) => self.retranscribing = Some((p.name.clone(), child)),
+                        Err(e) => self.error = Some(format!("{e:#}")),
+                    }
                 }
                 if p.live {
                     ui.label(RichText::new(t("идёт запись", "being recorded")).weak());

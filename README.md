@@ -176,7 +176,9 @@ Each meeting is kept in `~/.local/share/lma/sessions/<date_time>/` (`[session] s
 said before it; `hints.md` holds every hint and solution; `lma summary` writes `summary.md`. New
 conversation starts the next folder. With `sound = true` both channels are kept as
 `mic.wav` and `system.wav` (~115 MB an hour each); recording a call needs the other side's
-consent in many countries. The settings window lists the meetings under History.
+consent in many countries. The settings window lists the meetings under History, where a
+recording can be re-transcribed: `lma retranscribe DIR` (or the button) reruns Whisper over the
+saved sound into a cleaner `transcript.md`, keeping the live one as `transcript.live.md`.
 
 ### Kinds of call and profiles
 
@@ -207,6 +209,7 @@ lma run                  # start; prints the phone page URL
 lma ask                  # Hint: answer the question just asked, or sum up
 lma solve                # Solve the task on the screen (code, a test question, an error)
 lma summary              # sum up the meeting so far, also into the session's summary.md
+lma retranscribe DIR     # re-recognise a session's recording into a cleaner transcript
 lma question [TEXT]      # ask the model TEXT, or open a window to type it (Ctrl+Alt+Enter);
                          # the phone page has the same field. The meeting goes along as context
 lma toggle               # hide/show the overlay
