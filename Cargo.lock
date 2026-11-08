@@ -2748,8 +2748,12 @@ dependencies = [
 name = "lma-desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "lma-core",
+ "serde_json",
  "tao",
+ "tokio",
+ "tracing-subscriber",
  "wry",
 ]
 
