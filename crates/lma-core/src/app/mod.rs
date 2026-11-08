@@ -397,6 +397,22 @@ fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
 }
 
 impl Core {
+    /// Stops any running ask and starts fresh; `full` also wipes the live subtitles.
+    fn do_clear(&mut self, full: bool) -> String {
+        if let Some(h) = self.asking.take() {
+            h.abort();
+        }
+        self.ask_gen.fetch_add(1, Ordering::SeqCst);
+        if full {
+            self.hub.reset_all();
+        } else {
+            self.hub.new_conversation();
+        }
+        self.hub.status(self.idle_status());
+        self.restart_journal();
+        "ok".into()
+    }
+
     fn handle(&mut self, cmd: Command) -> String {
         match cmd {
             Command::Ask => {
@@ -434,16 +450,8 @@ impl Core {
                 self.hub.dismiss_question();
                 "ok".into()
             }
-            Command::Clear => {
-                if let Some(h) = self.asking.take() {
-                    h.abort();
-                }
-                self.ask_gen.fetch_add(1, Ordering::SeqCst);
-                self.hub.new_conversation();
-                self.hub.status(self.idle_status());
-                self.restart_journal();
-                "ok".into()
-            }
+            Command::Clear => self.do_clear(false),
+            Command::ClearAll => self.do_clear(true),
             Command::Summary => {
                 // With nothing said, a model makes a meeting up.
                 let said = self

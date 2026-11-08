@@ -63,6 +63,9 @@ pub struct ViewState {
     pub notice: Option<String>,
     /// Recording clock when the current ask began.
     pub asked_ms: u64,
+    /// Monotonic per-ask id; a new ask bumps it. Unlike `asked_ms` it never repeats, so views can
+    /// tell two asks apart even while the recording clock is paused.
+    pub ask_seq: u64,
     pub answer: String,
     pub answering: bool,
     pub provider: Option<String>,
@@ -130,6 +133,20 @@ struct Inner {
 }
 
 const ANSWER_CAP: usize = 64 * 1024;
+
+/// Resets the conversation — the feed, the current answer and the model's context — leaving the
+/// subtitles alone. Shared by `new_conversation` (keeps subtitles) and `reset_all` (clears them).
+fn reset_conversation(s: &mut ViewState) {
+    Arc::make_mut(&mut s.turns).clear();
+    s.answer.clear();
+    s.error = None;
+    s.answering = false;
+    s.provider = None;
+    s.kind = None;
+    s.question = None;
+    s.show_question = false;
+    s.first_token_ms = None;
+}
 
 impl Hub {
     pub fn new(keep_subtitles: usize) -> Self {
@@ -220,16 +237,15 @@ impl Hub {
 
     /// Drops the answer and the whole feed: what the model remembers starts over.
     pub fn new_conversation(&self) {
+        self.apply_snapshot(reset_conversation);
+    }
+
+    /// Full reset: the live subtitles go too, not just the conversation and the model's context.
+    pub fn reset_all(&self) {
         self.apply_snapshot(|s| {
-            Arc::make_mut(&mut s.turns).clear();
-            s.answer.clear();
-            s.error = None;
-            s.answering = false;
-            s.provider = None;
-            s.kind = None;
-            s.question = None;
-            s.show_question = false;
-            s.first_token_ms = None;
+            s.subtitles.clear();
+            s.voices = 0;
+            reset_conversation(s);
         });
     }
 
@@ -260,6 +276,7 @@ impl Hub {
                 turns.drain(..over);
             }
             s.asked_ms = s.stamped().recorded_ms;
+            s.ask_seq += 1;
             s.answer.clear();
             s.error = None;
             s.answering = true;
@@ -625,6 +642,29 @@ mod tests {
     }
 
     #[test]
+    fn reset_all_clears_subtitles_while_new_conversation_keeps_them() {
+        let hub = Hub::new(3);
+        hub.subtitle(Subtitle { voice: Some(2), ..sub(1, "a", false) });
+        hub.subtitle(sub(2, "b", false));
+        answered(&hub, AskKind::Hint, Some("q"), "a");
+        hub.ask_begin(AskKind::Hint, None, true);
+        assert_eq!(hub.snapshot().turns.len(), 1);
+
+        hub.new_conversation();
+        let s = hub.snapshot();
+        assert!(s.turns.is_empty() && s.answer.is_empty() && s.kind.is_none());
+        assert_eq!(s.subtitles.len(), 2, "new_conversation leaves the subtitles");
+        assert_eq!(s.voices, 2);
+
+        answered(&hub, AskKind::Hint, Some("q2"), "a2");
+        hub.ask_begin(AskKind::Hint, None, true);
+        hub.reset_all();
+        let s = hub.snapshot();
+        assert!(s.subtitles.is_empty() && s.turns.is_empty() && s.answer.is_empty() && s.kind.is_none());
+        assert_eq!(s.voices, 0, "the speaker count resets too");
+    }
+
+    #[test]
     fn the_feed_keeps_the_newest_turns() {
         let hub = Hub::new(1);
         for i in 0..=MAX_TURNS + 1 {
@@ -647,6 +687,23 @@ mod tests {
         assert!(asked >= 30, "{asked}");
         hub.ask_begin(AskKind::Hint, None, true);
         assert_eq!(hub.snapshot().turns[0].at_ms, asked);
+    }
+
+    #[test]
+    fn ask_seq_rises_per_ask_and_survives_a_clear() {
+        let hub = Hub::new(1);
+        let s0 = hub.snapshot().ask_seq;
+        hub.ask_begin(AskKind::Hint, None, true);
+        let s1 = hub.snapshot().ask_seq;
+        assert!(s1 > s0, "a new ask bumps the id: {s0} -> {s1}");
+        hub.answer_again(None);
+        assert_eq!(hub.snapshot().ask_seq, s1, "restarting the same ask keeps its id");
+        hub.ask_begin(AskKind::Hint, None, true);
+        let s2 = hub.snapshot().ask_seq;
+        assert!(s2 > s1, "the next ask bumps again: {s1} -> {s2}");
+        hub.reset_all();
+        hub.ask_begin(AskKind::Hint, None, true);
+        assert!(hub.snapshot().ask_seq > s2, "a clear must not reset the id — asks stay distinct");
     }
 
     #[test]
