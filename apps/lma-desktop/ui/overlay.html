@@ -10,8 +10,8 @@
   --fg:#e9edf4; --dim:#9aa4b4; --faint:#6b7585;
   --accent:#5b9dff; --accent-weak:rgba(91,157,255,.14);
   --solve:#f0a24a; --solve-weak:rgba(240,162,74,.14);
-  --rec:#e2574f; --good:#56c08a; --good-weak:rgba(86,192,138,.14); --violet:#c79bff;
-  --s-kw:#c79bff; --s-fn:#f0a24a; --s-str:#7fd19a; --s-num:#e0a06a; --s-bi:#5b9dff; --s-cm:#5c6677; --s-ln:#39424f;
+  --rec:#e2574f; --good:#56c08a; --good-weak:rgba(86,192,138,.14); --violet:#c79bff; --err:#ff8a80;
+  --s-kw:#c79bff; --s-fn:#f0a24a; --s-str:#7fd19a; --s-num:#e0a06a; --s-cm:#5c6677;
   --sans:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   --r:12px; --r-sm:8px;
@@ -20,17 +20,24 @@
 *{box-sizing:border-box;scrollbar-width:none}
 *::-webkit-scrollbar{width:0;height:0;display:none}
 html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-family:var(--sans);line-height:1.5;overflow:hidden}
-#app{position:fixed;top:14px;left:14px;display:flex;flex-direction:column;gap:12px;align-items:flex-start;max-width:calc(100vw - 28px)}
+/* Column: the chat sets the width (wider than the toolbar), the toolbar is centred over it. */
+#app{position:fixed;top:14px;left:14px;display:flex;flex-direction:column;gap:12px;align-items:center;width:700px;max-width:calc(100vw - 28px)}
 .ic{display:inline-flex;align-items:center;justify-content:center}
 .ic svg{width:100%;height:100%}
 
 /* ---------- TOOLBAR ---------- */
-.toolbar{display:inline-flex;align-items:stretch;background:rgba(18,22,30,.92);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.toolbar{display:inline-flex;align-items:stretch;background:rgba(18,22,30,.92);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px);box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden}
 .toolbar.focus{border-color:var(--accent)}
-.seg{display:flex;align-items:center;gap:9px;padding:9px 15px;position:relative}
-.seg+.seg::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:1px;background:var(--line-soft)}
+.seg{display:flex;align-items:center;gap:9px;padding:9px 15px;position:relative;cursor:default}
+.seg[data-cmd]{cursor:pointer}
+.seg>*{position:relative;z-index:1}
+.seg+.seg::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:1px;background:var(--line-soft);z-index:2}
+/* highlight fills the whole segment; separators stay crisp on top; ends reach the rounded corners */
+.seg[data-cmd]::after{content:"";position:absolute;top:0;bottom:0;left:0;right:-1px;background-color:transparent;transition:background-color .16s ease}
+.seg[data-cmd]:hover::after{background-color:rgba(255,255,255,.05)}
 .seg .ic{width:18px;height:18px;flex:none;color:var(--dim)}
-.seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--rec)}
+.seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--rec);transition:background-color .2s}
+.seg.rec.paused .dot{background:var(--faint)}
 .seg.hint .ic{color:var(--accent)} .seg.solve .ic{color:var(--solve)}
 .seg .lab{display:flex;flex-direction:column;line-height:1.15}
 .seg .lab .t{font-size:13.5px;font-weight:500}
@@ -39,48 +46,96 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg .lab .k{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:1px}
 
 /* ---------- CHAT ---------- */
-.overlay{width:min(540px,100%)}
-.who{flex:none;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:11px;font-weight:600;font-family:var(--mono)}
+.overlay{width:100%}
+.who{flex:none;width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;line-height:1;font-size:11px;font-weight:600;font-family:var(--mono)}
+.who>span{transform:translateY(-.5px)} /* optical nudge up so digits/caps don't sit low */
 .who.me{background:var(--good-weak);color:var(--good)}.who.v1{background:var(--accent-weak);color:var(--accent)}.who.v2{background:rgba(201,138,255,.16);color:var(--violet)}
-.badge{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px}
-.badge.hint{background:var(--accent-weak);color:var(--accent)}.badge.solve{background:var(--solve-weak);color:var(--solve)}.badge .ic{width:13px;height:13px}
-.meta{font-family:var(--mono);font-size:11px;color:var(--faint)}
+/* icon-only badge */
+.badge{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:7px}
+.badge.hint{background:var(--accent-weak);color:var(--accent)}.badge.solve{background:var(--solve-weak);color:var(--solve)}
+.badge .ic{width:14px;height:14px}
+.meta{flex:none;font-family:var(--mono);font-size:11px;color:var(--faint)}
 .chev{width:15px;height:15px;color:var(--faint);transition:transform .15s}
-.chat{display:flex;flex-direction:column;gap:9px;background:rgba(16,20,28,.72);border:1px solid var(--line-soft);border-radius:var(--r);padding:11px 12px 12px;backdrop-filter:blur(7px)}
-.chat-top{display:flex;align-items:center;justify-content:space-between;height:22px;margin-bottom:2px}
+/* the blur/background sits in a backing pseudo-element, not on the content box, so the text is not
+   inside a backdrop-filter layer — otherwise a hover repaint re-rasters it and it jumps a sub-pixel. */
+.chat{position:relative;display:flex;flex-direction:column;gap:9px;border:1px solid var(--line-soft);border-radius:var(--r);padding:11px 12px 12px}
+.chat::before{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(16,20,28,.72);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);z-index:-1}
+.chat-top{display:flex;align-items:center;justify-content:space-between;height:22px}
 .mark{font-family:var(--mono);font-size:11px;line-height:1;letter-spacing:.16em;color:var(--faint)}
 .clear{display:inline-flex;align-items:center;gap:7px;line-height:1;font-size:11px;color:var(--faint);background:none;border:0;border-radius:6px;padding:4px 6px;cursor:pointer;font-family:var(--sans)}
 .clear:hover{color:var(--dim);background:rgba(255,255,255,.03)}
-.clear .ic{width:12px;height:12px}.clear .k{font-family:var(--mono);font-size:10px;opacity:.75}
-.bubble{display:flex;gap:9px;align-items:flex-start}
-.bubble .txt{font-size:13px;color:#cfd6e2;background:var(--panel2);border-radius:10px;border-top-left-radius:3px;padding:7px 11px;min-width:0}
+.clear:active{background:rgba(255,255,255,.07)}
+.clear .ic{width:12px;height:12px;transition:transform .15s ease}
+.clear:active .ic{transform:scale(.78)}
+/* two matching clears (icon + word): "Очистить" (answers) and "Сброс" (full) */
+.clears{display:flex;align-items:center;gap:2px}
+/* the live transcription stays pinned (always visible); only the answers below it scroll */
+#subs{display:flex;flex-direction:column;gap:9px}
+#subs:empty{display:none}
+.bubble{display:flex;gap:9px;align-items:flex-start;position:relative}
+/* line-height 20 (not 19.5) keeps every bubble a whole pixel tall, so all rows share one sub-pixel
+   phase and identical glyphs (e.g. two "1"s) render the same instead of one crisp, one soft. */
+.bubble .txt{font-size:13px;line-height:20px;color:#cfd6e2;background:var(--panel2);border-radius:10px;border-top-left-radius:3px;padding:7px 11px;min-width:0;overflow-wrap:anywhere}
+.bubble.nowho .txt{border-top-left-radius:10px}
 .bubble.draft .txt{color:var(--faint);font-style:italic}
-.answers{display:flex;flex-direction:column;gap:7px;margin-top:3px}
-.ans{background:var(--panel);border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:0 var(--r) var(--r) 0;overflow:hidden}
+
+/* the action lane is always reserved to the right of the text (even while the icons are invisible),
+   so the text wraps to leave room for it and hovering only fades the icons in — the text itself
+   never reflows. Short/medium lines have room to spare; only a full-width line wraps a touch early. */
+.acts{display:inline-flex;gap:2px;flex:none;align-self:center;width:50px;opacity:0;pointer-events:none;transition:opacity .16s ease}
+.bubble:hover .acts{opacity:1;pointer-events:auto}
+/* a big (3+ line) message gives the icons no sensible spot to its right, so they move inside the
+   bottom-right corner; the text reserves a notch at its end so they never sit over a word. */
+.bubble.boxed{position:relative}
+/* reserve a right column inside the text: no line reaches the right edge, so the corner icons
+   never meet a word — whatever the last line's length — and nothing is added below the text. */
+.bubble.boxed .txt{flex:1;padding-right:64px}
+.bubble.boxed .acts{position:absolute;right:11px;bottom:8px;width:auto}
+.act{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:transparent;border:0;color:var(--faint);cursor:pointer;transition:background-color .16s ease,color .16s ease,transform .12s ease}
+.act .ic{display:flex;width:14px;height:14px}.act .ic svg{display:block;width:14px;height:14px}
+.act:hover{background:rgba(255,255,255,.06)}
+.act.hint:hover{color:var(--accent)}.act.solve:hover{color:var(--solve)}
+.act:active{transform:scale(.86)}
+
+/* answers scroll under the pinned transcription; past this height the oldest scroll off, newest stay */
+#answers{display:flex;flex-direction:column;gap:7px;max-height:min(58vh,520px);overflow-y:auto;overflow-x:hidden}
+#answers:empty{display:none}
+#answers>.ans{flex:none} /* cards keep their height and overflow (scroll), not shrink to fit the cap */
+.ans{background:var(--panel);border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:0 var(--r) var(--r) 0;overflow:hidden;transition:background-color .18s ease}
 .ans.solvek{border-left-color:var(--solve)}.ans.hero{box-shadow:0 6px 20px rgba(0,0,0,.35)}
 .ans .bar{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;user-select:none}
-.ans .bar:hover{background:rgba(255,255,255,.02)}
-.ans .q{flex:1;min-width:0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* every answer card collapses (including the live one), so the whole header is clickable */
+.ans{cursor:pointer}
+.ans:hover{background-color:#191f2b}
+/* truncated question scrolls left-right on hover so the whole of it can be read */
+.ans .q{flex:1;min-width:0;font-size:13px;color:var(--dim);overflow:hidden}
+.ans .q .qt{display:inline-block;white-space:nowrap;transition:transform .25s ease}
 .ans .body{padding:0 13px 13px;font-size:13px;line-height:1.6}
-.ans .body p{margin:0 0 9px}.ans .body p:last-child{margin:0}
-.ans .body .ask{color:var(--fg);font-weight:500;margin:1px 0 10px;font-size:13px}
-.ans .body h4{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);margin:14px 0 7px}
-.ans.collapsed .body{display:none}.ans.open .chev{transform:rotate(180deg)}
-.ans.solo .chev{display:none}.ans.solo .bar{cursor:default}.ans.solo .bar:hover{background:none}
+/* smooth collapse via grid rows (0fr <-> 1fr); the inner wrapper has no padding so it hits 0 */
+.ans .bwrap{display:grid;grid-template-rows:1fr;transition:grid-template-rows .24s ease}
+.ans.collapsed .bwrap{grid-template-rows:0fr}
+.ans .bwrap>.bwin{overflow:hidden;min-height:0}
+.ans.open .chev{transform:rotate(180deg)}
+/* an error reads as a tinted alert box with an icon, not bare red text */
+.ans .err{display:flex;gap:9px;align-items:flex-start;color:var(--err);font-size:12.5px;line-height:1.45;
+  background:rgba(255,138,128,.08);border:1px solid rgba(255,138,128,.22);border-radius:9px;padding:9px 11px;margin:1px 0 2px;white-space:pre-wrap}
+.ans .err .ic{width:15px;height:15px;flex:none;margin-top:1px;color:var(--err)}
+.ans .err .etxt{min-width:0;overflow-wrap:anywhere}
+/* generating: quiet dots, no word, no blinking circle */
+.thinking{display:flex;gap:4px;padding:5px 0 3px}
+.thinking i{width:5px;height:5px;border-radius:50%;background:var(--faint);animation:bob 1.3s ease-in-out infinite}
+.thinking i:nth-child(2){animation-delay:.18s}.thinking i:nth-child(3){animation-delay:.36s}
 
-/* IDE code — wraps, no horizontal scroll */
-.editor{background:var(--code);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:3px 0}
-.ebar{display:flex;align-items:center;gap:10px;padding:5px 9px 5px 11px;background:var(--code-bar);border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:11px;flex-wrap:wrap}
-.langtabs{display:flex;gap:2px}
-.langtabs button{font-family:var(--mono);font-size:11px;color:var(--faint);background:none;border:0;border-radius:6px;padding:3px 9px;cursor:pointer}
-.langtabs button:hover{color:var(--dim)}
-.langtabs button[aria-pressed="true"]{color:var(--solve);background:var(--solve-weak)}
-.ebar .file{margin-left:auto;color:var(--faint);letter-spacing:0}
-.editor-code{padding:9px 0}.editor-code[hidden]{display:none}
-.crow{display:grid;grid-template-columns:38px 1fr;align-items:start}
-.crow .num{color:var(--s-ln);text-align:right;padding:0 11px 0 10px;font-family:var(--mono);font-size:12.5px;line-height:1.7;user-select:none}
-.crow .cd{font-family:var(--mono);font-size:12.5px;line-height:1.7;color:#cdd6e4;white-space:pre-wrap;overflow-wrap:anywhere;padding-right:14px}
-.kw{color:var(--s-kw)}.fn{color:var(--s-fn)}.st{color:var(--s-str)}.nu{color:var(--s-num)}.bi{color:var(--s-bi)}.cm{color:var(--s-cm);font-style:italic}
+/* markdown body of an answer */
+.md p{margin:0 0 9px}.md p:last-child{margin:0}
+.md h1,.md h2,.md h3{font-size:13.5px;font-weight:600;color:var(--fg);margin:12px 0 6px}
+.md ul,.md ol{margin:0 0 9px;padding-left:20px}.md li{margin:2px 0}
+.md strong{color:var(--fg);font-weight:600}
+.md em{font-style:italic}
+.md code{font-family:var(--mono);font-size:12px;color:var(--accent);background:var(--code-bar);border-radius:4px;padding:1px 4px}
+.md pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin:3px 0 9px;overflow:hidden}
+.md pre code{display:block;color:#cdd6e4;background:none;padding:0;font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.md pre code .kw{color:var(--s-kw)}.md pre code .fn{color:var(--s-fn)}.md pre code .st{color:var(--s-str)}.md pre code .nu{color:var(--s-num)}.md pre code .cm{color:var(--s-cm);font-style:italic}
 
 /* question pill (shown on demand) */
 .qpill{display:none;align-items:center;gap:10px;background:rgba(18,22,30,.95);border:1px solid var(--line);border-radius:999px;padding:9px 16px;width:min(460px,100%);box-shadow:0 10px 30px rgba(0,0,0,.5)}
@@ -90,51 +145,38 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .qpill input::placeholder{color:var(--faint)}.qpill .ret{font-family:var(--mono);font-size:11px;color:var(--faint)}
 .qpill:focus-within{border-color:var(--accent)}
 
-/* motion — every action animated, smooth */
-.clear,.seg,.ans,.ans .bar,.badge,.bubble .txt,.chev,.langtabs button,.qpill,.toolbar{transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .18s ease,transform .16s ease,opacity .16s ease}
-.clear:active,.langtabs button:active{transform:scale(.97)}
-@keyframes bubblein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-.bubble,.ans{animation:bubblein .18s ease}
+/* motion */
+.clear,.badge,.bubble .txt,.chev,.qpill,.toolbar{transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .18s ease,opacity .16s ease}
+/* new lines/cards grow in (height + fade) via JS so the layout opens smoothly, not with a jump */
+@keyframes bob{0%,70%,100%{transform:translateY(0);opacity:.3}35%{transform:translateY(-3px);opacity:.85}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
 </style>
 </head>
 <body>
 <div id="app">
-  <div class="toolbar" data-tb></div>
+  <div class="toolbar" id="toolbar"></div>
 
   <div class="overlay"><div class="chat">
     <div class="chat-top">
       <span class="mark">LMA</span>
-      <button class="clear" data-cmd="clear"><span class="ic" data-i="x"></span>Очистить<span class="k">Ctrl+Alt+C</span></button>
-    </div>
-    <div class="bubble"><span class="who me">Я</span><span class="txt">А что по шардированию, если ключ неравномерный и один шард горячее остальных?</span></div>
-    <div class="bubble"><span class="who v1">1</span><span class="txt">Тогда составной ключ или консистентное хеширование с виртуальными узлами.</span></div>
-    <div class="bubble draft"><span class="who v2">2</span><span class="txt">да, и горячий диапазон можно вынести…</span></div>
-    <div class="answers">
-      <div class="ans hero open solo">
-        <div class="bar">
-          <span class="badge hint"><span class="ic" data-i="light"></span>Подсказка</span>
-          <span class="q">Как бороться с горячим шардом?</span>
-          <span class="meta">ollama · 5,9 с</span>
-          <span class="chev ic" data-i="chev"></span>
-        </div>
-        <div class="body">
-          <p>Составной или хешированный ключ вместо «сырого», консистентное хеширование с виртуальными узлами — ключи ложатся ровнее.</p>
-          <p>Греет один диапазон — выносят в отдельный шард или кешируют на чтение. Крайний случай — сплит по времени.</p>
-        </div>
+      <div class="clears">
+        <button class="clear" data-cmd="clear" title="Очистить ответы (Ctrl+Alt+C) — эфир остаётся"><span class="ic" data-i="x"></span>Очистить</button>
+        <button class="clear" data-cmd="clear-all" title="Полный сброс: эфир, ответы и контекст"><span class="ic" data-i="reset"></span>Сброс</button>
       </div>
     </div>
+    <div id="subs"></div>
+    <div class="answers" id="answers"></div>
   </div></div>
 
-  <div class="qpill">
+  <div class="qpill" id="qpill">
     <span class="ic" data-i="light"></span>
-    <input placeholder="Спросить модель…  (контекст — разговор и документы)">
+    <input id="qinput" placeholder="Спросить модель…  (контекст — разговор и документы)">
     <span class="ret">↵</span>
   </div>
 </div>
 
 <template id="tb">
-  <div class="seg rec"><span class="dot"></span><span class="lab"><span class="t">01:40</span><span class="k">Ctrl+Alt+R</span></span></div>
+  <div class="seg rec" data-cmd="record"><span class="dot"></span><span class="lab"><span class="t">00:00</span><span class="k">Ctrl+Alt+R</span></span></div>
   <div class="seg hint" data-cmd="ask"><span class="ic" data-i="light"></span><span class="lab"><span class="t">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
   <div class="seg solve" data-cmd="solve"><span class="ic" data-i="code"></span><span class="lab"><span class="t">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
   <div class="seg" data-cmd="focus"><span class="ic" data-i="focus"></span><span class="lab"><span class="t">Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
@@ -148,10 +190,13 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
   <g id="i-gear"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 7l1.9 1.1M17.9 15.9l1.9 1.1M4.2 17l1.9-1.1M17.9 8.1l1.9-1.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
   <g id="i-chev"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-x"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
+  <g id="i-alert"><path d="M12 3.5 1.8 21h20.4L12 3.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.05" fill="currentColor"/></g>
+  <g id="i-reset"><path d="M19 12a7 7 0 1 1-2.05-4.95" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M19 3.8V8h-4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
 </defs></svg>
 
 <script>
 (function () {
+  "use strict";
   var ns = "http://www.w3.org/2000/svg";
   function mksvg(id) {
     var s = document.createElementNS(ns, "svg");
@@ -161,40 +206,518 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     s.appendChild(u);
     return s;
   }
-  // No right-click context menu on the overlay.
+  function el(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
+  function $(id) { return document.getElementById(id); }
+  function send(cmd) { if (window.ipc) window.ipc.postMessage(cmd); }
+
+  // ---- toolbar + icons ----
+  $("toolbar").appendChild($("tb").content.cloneNode(true));
+  document.querySelectorAll("[data-i]").forEach(function (e) { if (!e.querySelector("svg")) e.appendChild(mksvg(e.getAttribute("data-i"))); });
   document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
-  // Fill the toolbar from its template.
-  var tpl = document.getElementById("tb");
-  document.querySelectorAll("[data-tb]").forEach(function (t) { t.appendChild(tpl.content.cloneNode(true)); });
-  // Inject inline SVG icons.
-  document.querySelectorAll("[data-i]").forEach(function (el) {
-    if (el.querySelector("svg")) return;
-    el.appendChild(mksvg(el.getAttribute("data-i")));
+
+  // ---- commands out (webview -> Rust) ----
+  document.querySelectorAll("[data-cmd]").forEach(function (b) {
+    b.addEventListener("click", function () { send(b.getAttribute("data-cmd")); });
   });
-  // Expand / collapse an answer (solo answers stay open).
-  document.querySelectorAll(".ans:not(.solo) .bar").forEach(function (bar) {
-    bar.addEventListener("click", function () {
-      var ans = bar.closest(".ans");
-      var open = ans.classList.toggle("open");
-      ans.classList.toggle("collapsed", !open);
+  var qinput = $("qinput");
+  qinput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { var t = qinput.value.trim(); if (t) send("question " + t); qinput.value = ""; qinput.blur(); }
+    else if (e.key === "Escape") { qinput.value = ""; qinput.blur(); }
+  });
+
+  // ---- state (mirrors lma-core hub ViewState) ----
+  var s = null, recBase = 0, recAt = 0;
+  var keep = 4;
+  var openTurns = new Set();
+  var subEls = new Map(); // utterance id -> bubble element, so unchanged lines are not rebuilt
+  var turnEls = new Map(); // turn id -> card element, so history cards survive snapshots unscathed
+  var curCard = null;     // the in-progress answer card, updated in place while it streams
+  var curAsked = null;    // asked_ms of the live card, so a mid-stream snapshot reuses it
+  var curStreamNode = null; // prose text node the streaming answer appends into (no body rebuild)
+  var curCodeEl = null;   // the open code block's <code>, re-highlighted in place as code streams
+  var curCodeText = "";   // its accumulated source
+  var streamFences = 0;   // count of ``` seen so far, to detect when a code block opens/closes
+  var liveOpen = true;    // whether the current (live) answer card is expanded; a new ask re-opens it
+
+  // Final text replaces the draft of the same utterance, never the other way; order by id.
+  function withSubtitle(subs, u) {
+    var line = { id: u.id, who: u.who, text: u.text, draft: u.draft, voice: u.voice };
+    var old = subs.findIndex(function (x) { return x.id === u.id; });
+    if (old >= 0) {
+      if (!subs[old].draft && u.draft) return subs;
+      return subs.map(function (x, i) { return i === old ? line : x; });
+    }
+    var at = subs.findIndex(function (x) { return x.id > u.id; });
+    var out = subs.slice();
+    out.splice(at < 0 ? out.length : at, 0, line);
+    return out.slice(-keep);
+  }
+
+  // ---- safe inline markdown -> DOM (text only via textContent) ----
+  var common = "`[^`]+`|\\*\\*[^*\\s](?:[^*]*[^*\\s])?\\*\\*|__[^_\\s](?:[^_]*[^_\\s])?__|\\*[^*\\s](?:[^*]*[^*\\s])?\\*";
+  var re = (function () {
+    try { return new RegExp("(" + common + "|(?<![\\p{L}\\p{N}])_[^_\\s](?:[^_]*[^_\\s])?_(?![\\p{L}\\p{N}]))", "u"); }
+    catch (e) { return new RegExp("(" + common + ")", "u"); }
+  })();
+  function inline(parent, src) {
+    var rest = src;
+    while (rest) {
+      var m = rest.match(re);
+      if (!m) { parent.append(rest); break; }
+      parent.append(rest.slice(0, m.index));
+      var tok = m[0];
+      if (tok[0] === "`") { var c = el("code"); c.textContent = tok.slice(1, -1); parent.append(c); }
+      else if (tok.startsWith("**") || tok.startsWith("__")) { var b = el("strong"); inline(b, tok.slice(2, -2)); parent.append(b); }
+      else { var i = el("em"); inline(i, tok.slice(1, -1)); parent.append(i); }
+      rest = rest.slice(m.index + tok.length);
+    }
+  }
+  // Tiny language-agnostic highlighter: comments, strings, numbers, keywords, call names.
+  var KW = new Set(("def return if elif else for while in import from class lambda try except finally with as and or not is None True False async await yield pass break continue raise global nonlocal del assert function const let var new typeof instanceof delete void this null undefined func package type struct interface map range go defer chan select case switch default fn impl match pub mut use mod self Self where enum trait loop move ref dyn unsafe extern crate super static int str bool float").split(" "));
+  function highlight(src) {
+    var frag = document.createDocumentFragment();
+    var reTok = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
+    var last = 0, m;
+    function raw(t) { if (t) frag.append(t); }
+    function span(t, c) { var n = el("span", c); n.textContent = t; frag.append(n); }
+    while ((m = reTok.exec(src))) {
+      raw(src.slice(last, m.index));
+      if (m[1]) span(m[1], "cm");
+      else if (m[2]) span(m[2], "st");
+      else if (m[3]) span(m[3], "nu");
+      else { var w = m[4]; if (KW.has(w)) span(w, "kw"); else if (src[reTok.lastIndex] === "(") span(w, "fn"); else raw(w); }
+      last = reTok.lastIndex;
+    }
+    raw(src.slice(last));
+    return frag;
+  }
+
+  function markdown(src) {
+    var root = document.createDocumentFragment();
+    var para = [], list = null, code = null, codeBuf = null;
+    function flushPara() { if (para.length) { var p = el("p"); inline(p, para.join(" ")); root.append(p); para = []; } }
+    (src || "").split("\n").forEach(function (line) {
+      if (code) {
+        if (line.trimStart().startsWith("```")) { code.replaceChildren(highlight(codeBuf.join("\n"))); code = null; codeBuf = null; }
+        else codeBuf.push(line);
+        return;
+      }
+      var t = line.trim(), m;
+      if (t.startsWith("```")) { flushPara(); list = null; var pre = el("pre"); code = el("code"); codeBuf = []; pre.append(code); root.append(pre); }
+      else if (!t) { flushPara(); list = null; }
+      else if (/^([-*_])(\s*\1){2,}$/.test(t)) { flushPara(); list = null; root.append(el("hr")); }
+      else if ((m = t.match(/^(#{1,6}) (.*)$/))) { flushPara(); list = null; var h = el("h" + Math.min(3, m[1].length)); inline(h, m[2]); root.append(h); }
+      else if ((m = t.match(/^(?:([-*+])|(\d{1,3})[.)]) (.*)$/))) {
+        flushPara();
+        var tag = m[1] ? "ul" : "ol";
+        if (!list || list.tagName.toLowerCase() !== tag) { list = el(tag); if (m[2]) list.start = Number(m[2]); root.append(list); }
+        var li = el("li"); inline(li, m[3]); list.append(li);
+      } else { list = null; para.push(t); }
     });
-  });
-  // Language tabs inside a code block.
-  document.querySelectorAll("[data-editor]").forEach(function (ed) {
-    var file = ed.querySelector("[data-file]");
-    var names = { py: "solution.py", js: "solution.js", go: "solution.go" };
-    ed.querySelectorAll(".langtabs button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        ed.querySelectorAll(".langtabs button").forEach(function (x) { x.setAttribute("aria-pressed", "false"); });
-        b.setAttribute("aria-pressed", "true");
-        var l = b.getAttribute("data-l");
-        ed.querySelectorAll(".editor-code").forEach(function (c) { c.hidden = c.getAttribute("data-code") !== l; });
-        if (file && names[l]) file.textContent = names[l];
-      });
+    flushPara();
+    if (code && codeBuf) code.replaceChildren(highlight(codeBuf.join("\n"))); // code block still open while streaming
+    return root;
+  }
+
+  function clock(ms) {
+    var tt = Math.floor(ms / 1000), h = Math.floor(tt / 3600), m = Math.floor(tt / 60) % 60, sec = tt % 60;
+    function p(n) { return String(n).padStart(2, "0"); }
+    return h ? h + ":" + p(m) + ":" + p(sec) : p(m) + ":" + p(sec);
+  }
+  function tick() {
+    if (!s) return;
+    var seg = document.querySelector(".seg.rec .t");
+    if (seg) seg.textContent = clock(recBase + (s.recording ? Date.now() - recAt : 0));
+  }
+
+  function qOf(kind, q) { return q || (kind === "solve" ? "Задача на экране" : "Подсказка по разговору"); }
+  function metaOf(provider, firstMs) {
+    var lat = firstMs != null ? " · " + (firstMs / 1000).toFixed(1) + " с" : "";
+    return (provider || "") + lat;
+  }
+
+  // ---- subtitles ----
+  function actBtn(kind) {
+    var b = el("button", "act " + kind);
+    b.title = (kind === "hint" ? "Подсказка" : "Решить") + " по этой реплике";
+    var ic = el("span", "ic"); ic.append(mksvg(kind === "hint" ? "light" : "code"));
+    b.append(ic);
+    return b;
+  }
+  function newBubble(x) {
+    var b = el("div");
+    b.dataset.id = x.id;
+    var w = el("span"), wl = el("span"), t = el("span", "txt"), a = el("span", "acts");
+    w.append(wl); // the label is an inner span so it can be optically nudged within the avatar
+    var hint = actBtn("hint"), solve = actBtn("solve");
+    a.append(hint, solve);
+    b.append(w, t, a); // actions are a separate sibling, not inside .txt — the boxed layout relies on it
+    b._who = w; b._wl = wl; b._txt = t;
+    // ask the model about this line specifically
+    hint.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
+    solve.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
+    fillBubble(b, x);
+    return b;
+  }
+  // What a rendered bubble depends on; renderSubs re-fills only when this changes.
+  function sigOf(x) {
+    return x.id + "|" + (x.draft ? 1 : 0) + "|" + (x.who || "") + "|" + (x.voice || 0) + "|" + (s.voices || 0) + "|" + x.text;
+  }
+  function fillBubble(b, x) {
+    b._text = x.text; b._sig = sigOf(x);
+    b.className = "bubble" + (x.draft ? " draft" : "") + (x.who ? "" : " nowho");
+    b._txt.textContent = x.text;
+    var w = b._who;
+    if (x.who) {
+      w.style.display = "";
+      if (x.who === "me") { w.className = "who me"; b._wl.textContent = "Я"; }
+      else { var n = x.voice || 0; w.className = "who " + (n ? "v" + Math.min(n, 2) : "v1"); b._wl.textContent = (n && s.voices > 1) ? String(n) : "С"; }
+    } else w.style.display = "none";
+  }
+  function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
+  // A line of 3+ wrapped rows has no room for icons to its right, so it is marked ".boxed" and the
+  // icons move into its corner. Measured in the default (reserved-lane) layout and synchronously, so
+  // the class only ever changes (no flash); re-run on every render and whenever the width changes.
+  function classifyBubbles() {
+    var list = [];
+    subEls.forEach(function (b) { b.classList.remove("boxed"); list.push(b); });
+    list.forEach(function (b) {
+      var cs = getComputedStyle(b._txt);
+      var lh = parseFloat(cs.lineHeight) || 19.5;
+      var pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      if (Math.round((b._txt.offsetHeight - pad) / lh) >= 3) b.classList.add("boxed");
     });
-  });
-  // Smoke-test the JS -> Rust channel; real command routing arrives in the IPC bridge.
-  if (window.ipc) window.ipc.postMessage("hello-from-overlay");
+  }
+  var reduceMotion = false;
+  try { reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+  // A freshly inserted line/card opens from zero height so the content below slides down smoothly
+  // instead of jumping; the gap above it is folded in with a matching negative margin.
+  function animateIn(elm) {
+    if (reduceMotion || !elm.animate) return;
+    var h = elm.scrollHeight;
+    if (!h) return;
+    var ov = elm.style.overflow;
+    elm.style.overflow = "hidden";
+    // unfold by height at full opacity from the element's own top — no negative margin (that pulled
+    // the top edge under the previous row and hid the top border until the very end).
+    var a = elm.animate(
+      [{ height: "0px" },
+       { height: h + "px" }],
+      { duration: 230, easing: "cubic-bezier(.22,.61,.36,1)" }
+    );
+    elm._inAnim = a;
+    a.onfinish = a.oncancel = function () { elm.style.overflow = ov; elm._inAnim = null; };
+  }
+  // Only new or changed lines touch the DOM: an unchanged bubble is left exactly as it is (same
+  // element, same text node), so a fresh line never re-renders the ones already on screen.
+  function renderSubs() {
+    var subs = (s.subtitles || []).slice(-keep);
+    var box = $("subs"), seen = new Set(), prev = null;
+    var fresh = [];
+    subs.forEach(function (x) {
+      seen.add(x.id);
+      var b = subEls.get(x.id);
+      if (b) { if (b._sig !== sigOf(x)) fillBubble(b, x); }
+      else { b = newBubble(x); subEls.set(x.id, b); fresh.push(b); }
+      var inPlace = prev ? b.previousSibling === prev : b === box.firstChild;
+      if (!inPlace) box.insertBefore(b, prev ? prev.nextSibling : box.firstChild);
+      prev = b;
+    });
+    subEls.forEach(function (b, id) { if (!seen.has(id)) { b.remove(); subEls.delete(id); } });
+    classifyBubbles();
+    if (fresh.length <= 2) fresh.forEach(animateIn); // a bulk load appears at once, only live arrivals grow in
+  }
+
+  // ---- answers ----
+  function setOpen(ans, open) { ans.classList.toggle("open", open); ans.classList.toggle("collapsed", !open); }
+  function turnToggle(ans, id) {
+    return function () { var now = !ans.classList.contains("open"); setOpen(ans, now); if (now) openTurns.add(id); else openTurns.delete(id); };
+  }
+  function liveToggle(ans) {
+    return function () { liveOpen = !ans.classList.contains("open"); setOpen(ans, liveOpen); };
+  }
+  function card(o) {
+    var ans = el("div");
+    ans._kind = o.kind; // so a reused live card is rebuilt if the kind (hint/solve) changed
+    ans.className = "ans" + (o.kind === "solve" ? " solvek" : "") + (o.hero ? " hero" : "") +
+      (o.open ? " open" : " collapsed");
+    var bar = el("div", "bar");
+    var badge = el("span", "badge " + (o.kind === "solve" ? "solve" : "hint"));
+    var bi = el("span", "ic"); bi.append(mksvg(o.kind === "solve" ? "code" : "light"));
+    badge.append(bi);
+    var q = el("span", "q"), qt = el("span", "qt"); qt.textContent = o.question || ""; q.append(qt);
+    var m = el("span", "meta"); m.textContent = o.meta || "";
+    var chev = el("span", "chev ic"); chev.append(mksvg("chev"));
+    bar.append(badge, q, m, chev);
+    var bwrap = el("div", "bwrap"), bwin = el("div", "bwin"), body = el("div", "body md");
+    bwin.append(body); bwrap.append(bwin);
+    ans.append(bar, bwrap);
+    fillBody(ans, o);
+    // one click handler; what it does (toggle a turn, or the live card) is held in ans._toggle,
+    // so the card can be re-wired when the live answer becomes a turn without stacking listeners.
+    if (o.id != null) ans._toggle = turnToggle(ans, o.id);
+    else if (o.live) ans._toggle = liveToggle(ans);
+    bar.addEventListener("click", function () { if (ans._toggle) ans._toggle(); });
+    // a truncated question scrolls to reveal its tail while the header row is hovered
+    bar.addEventListener("mouseenter", function () {
+      var over = qt.scrollWidth - q.clientWidth;
+      if (over > 4) { qt.style.transitionDuration = Math.max(1, over / 55) + "s"; qt.style.transform = "translateX(" + (-over - 6) + "px)"; }
+    });
+    bar.addEventListener("mouseleave", function () { qt.style.transitionDuration = ".25s"; qt.style.transform = "translateX(0)"; });
+    return ans;
+  }
+  function errBox(msg) {
+    var e = el("div", "err"), ei = el("span", "ic"); ei.append(mksvg("alert"));
+    var et = el("span", "etxt"); et.textContent = msg;
+    e.append(ei, et); return e;
+  }
+  function fenceCount(t) { return ((t || "").match(/```/g) || []).length; }
+  function lastTextNode(elm) {
+    var w = document.createTreeWalker(elm, NodeFilter.SHOW_TEXT), last = null;
+    while (w.nextNode()) last = w.currentNode;
+    return last;
+  }
+  // Builds a card's body + meta. While an answer streams (busy with text) it is shown as plain,
+  // appended text in one node (curStreamNode), so a token only grows that node instead of
+  // rebuilding the body; the rich markdown + code highlighting runs once when the answer settles.
+  function fillBody(ans, o) {
+    setText(ans.querySelector(".meta"), o.meta);
+    var body = ans.querySelector(".body");
+    body.replaceChildren();
+    if (ans === curCard) { curStreamNode = null; curCodeEl = null; curCodeText = ""; streamFences = 0; }
+    if (o.error) { body.append(errBox(o.error)); return; }
+    if (o.busy && !(o.answer || "").length) {
+      var th = el("div", "thinking"); th.append(el("i"), el("i"), el("i")); body.append(th); return;
+    }
+    if (o.busy) {
+      // full markdown (code already highlighted, no ``` on screen); grab the handles to stream into
+      body.append(markdown(o.answer || ""));
+      if (ans === curCard) grabStreamHandles(body, o.answer || "");
+      return;
+    }
+    body.append(markdown(o.answer || ""));
+  }
+  // After a (re)render of the streaming body, remember where the next tokens go: the open code
+  // block's <code> (re-highlighted in place), or the trailing prose text node.
+  function grabStreamHandles(body, a) {
+    streamFences = fenceCount(a);
+    if (streamFences % 2 === 1) {
+      var codes = body.querySelectorAll("pre code");
+      curCodeEl = codes.length ? codes[codes.length - 1] : null;
+      curCodeText = curCodeEl ? curCodeEl.textContent : "";
+      curStreamNode = null;
+    } else {
+      curCodeEl = null; curCodeText = "";
+      // only append into a trailing PROSE node; if the body ends inside a code block or an inline
+      // span (code/em/strong), start fresh so later prose never inherits that styling.
+      var last = lastTextNode(body);
+      curStreamNode = (last && last.parentElement && !last.parentElement.closest("pre,code,em,strong")) ? last : null;
+      // markdown trims the paragraph's trailing space; restore it so the next token keeps the gap
+      // (otherwise "Лишние " + "закрывающие" streams as "Лишниезакрывающие").
+      if (curStreamNode) { var sp = (a.match(/[^\S\n]+$/) || [""])[0]; if (sp) curStreamNode.data += sp; }
+    }
+  }
+  function setText(elm, t) { if (elm && elm.textContent !== (t || "")) elm.textContent = t || ""; }
+  // Turns the live card into the finished turn `tn` in place: final body, re-wired toggle, and a
+  // smooth collapse (the grid transition) instead of destroying it and dropping in a fresh card.
+  function toTurn(c, tn) {
+    if (c._inAnim) c._inAnim.cancel(); // a grow-in still in flight would fight the collapse
+    c.classList.remove("hero");
+    setText(c.querySelector(".qt"), qOf(tn.kind, tn.question));
+    setText(c.querySelector(".meta"), metaOf(tn.provider, tn.first_token_ms));
+    var body = c.querySelector(".body"); body.replaceChildren();
+    if (tn.error) body.append(errBox(tn.error));
+    else body.append(markdown(tn.answer || ""));
+    c._toggle = turnToggle(c, tn.id);
+    setOpen(c, openTurns.has(tn.id)); // collapses (animated) unless the user had kept it open
+  }
+  // Snapshots arrive mid-stream (ask_begin, first_token). Nothing is rebuilt that has not changed:
+  // a finished turn is left untouched, the live card keeps its element, and while it streams a
+  // snapshot only syncs the growing text node instead of rebuilding the body (no flash per token).
+  function renderAnswers() {
+    var box = $("answers"), turns = s.turns || [], seen = new Set(), prev = null;
+
+    // A new ask has moved the old live answer into the last turn: reuse that very card so it
+    // collapses in place (animated) rather than vanishing and being replaced — that jump is the jerk.
+    if (curCard && curAsked !== s.ask_seq) {
+      var last = turns.length ? turns[turns.length - 1] : null;
+      if (last && !turnEls.has(last.id)) { turnEls.set(last.id, curCard); toTurn(curCard, last); }
+      else curCard.remove();
+      curCard = null; curAsked = null; curStreamNode = null;
+    }
+
+    var fresh = [];
+    turns.forEach(function (tn) {
+      seen.add(tn.id);
+      var c = turnEls.get(tn.id);
+      if (!c) {
+        c = card({ id: tn.id, kind: tn.kind, question: qOf(tn.kind, tn.question),
+          answer: tn.answer, error: tn.error, meta: metaOf(tn.provider, tn.first_token_ms),
+          open: openTurns.has(tn.id) });
+        turnEls.set(tn.id, c); fresh.push(c); // a finished turn's content never changes, built once
+      }
+      var inPlace = prev ? c.previousSibling === prev : c === box.firstChild;
+      if (!inPlace) box.insertBefore(c, prev ? prev.nextSibling : box.firstChild);
+      prev = c;
+    });
+    turnEls.forEach(function (c, id) { if (!seen.has(id)) { c.remove(); turnEls.delete(id); openTurns.delete(id); } });
+
+    if (s.kind && (s.answering || s.answer || s.error)) {
+      var o = { kind: s.kind, hero: true, live: true, open: liveOpen, busy: s.answering,
+        question: qOf(s.kind, s.question), answer: s.answer, error: s.error,
+        meta: metaOf(s.provider, s.first_token_ms) };
+      if (curCard && curAsked === s.ask_seq && curCard._kind === o.kind) {
+        setText(curCard.querySelector(".qt"), o.question);
+        setText(curCard.querySelector(".meta"), o.meta);
+        var body = curCard.querySelector(".body"), sn = curStreamNode, p = sn && sn.parentNode;
+        // fast path only when the stream node IS the whole answer (a single prose <p>); for a
+        // multi-block answer the node is just the last block, so overwriting it duplicates the
+        // earlier blocks — rebuild instead.
+        var whole = o.busy && sn && sn.isConnected && p && p.tagName === "P" &&
+          p.parentNode === body && body.childNodes.length === 1 && p.childNodes.length === 1;
+        if (whole) { if (sn.data !== (o.answer || "")) sn.data = o.answer || ""; }
+        else fillBody(curCard, o);
+      } else {
+        liveOpen = true; o.open = true; // a new answer always opens
+        curCard = card(o); curAsked = s.ask_seq; fresh.push(curCard);
+      }
+      if (curCard !== box.lastChild) box.appendChild(curCard);
+    } else if (curCard) { curCard.remove(); curCard = null; curAsked = null; curStreamNode = null; }
+    if (fresh.length <= 2) fresh.forEach(animateIn); // a bulk history load appears at once
+    scrollAns();
+  }
+  function renderAnswerBody() {
+    if (!curCard) { renderAnswers(); return; }
+    fillBody(curCard, { busy: s.answering, answer: s.answer, error: s.error, meta: metaOf(s.provider, s.first_token_ms) });
+    scrollAns();
+  }
+  // Streaming without rebuilding the whole body each token: inside a code block, only that block's
+  // <code> is re-highlighted (so syntax shows live); in prose, the text node just grows; a fence
+  // opening/closing or a new prose block re-renders the structure once.
+  function streamDelta(text) {
+    if (!curCard) { renderAnswerBody(); return; }
+    var a = s.answer || "", fences = fenceCount(a), inCode = (fences % 2) === 1;
+    var body = curCard.querySelector(".body");
+    if (fences !== streamFences) {
+      body.replaceChildren(markdown(a)); grabStreamHandles(body, a);
+    } else if (inCode && curCodeEl) {
+      curCodeText += text; curCodeEl.replaceChildren(highlight(curCodeText));
+    } else if (curStreamNode && curStreamNode.isConnected && text.indexOf("\n") < 0) {
+      curStreamNode.appendData(text);
+    } else {
+      body.replaceChildren(markdown(a)); grabStreamHandles(body, a);
+    }
+    setText(curCard.querySelector(".meta"), metaOf(s.provider, s.first_token_ms));
+    scrollAns();
+  }
+  // Nothing to show yet -> hide the whole chat panel (just the toolbar stays), not an empty box.
+  // When the first content arrives the panel fades/eases in, mirroring the clear-out (no abrupt pop).
+  var overlayShown = false;
+  function updateEmpty() {
+    var empty = $("subs").childElementCount === 0 && $("answers").childElementCount === 0;
+    var ov = document.querySelector(".overlay");
+    if (empty) { ov.style.display = "none"; overlayShown = false; return; }
+    ov.style.display = "";
+    if (!overlayShown) {
+      overlayShown = true;
+      if (!reduceMotion && ov.animate) {
+        var a = ov.animate(
+          [{ opacity: 0, transform: "translateY(-5px) scale(.99)" }, { opacity: 1, transform: "none" }],
+          { duration: 200, easing: "cubic-bezier(.22,.61,.36,1)" }
+        );
+        a.onfinish = a.oncancel = function () { ov.style.opacity = ""; ov.style.transform = ""; };
+      }
+    }
+  }
+  function fullRender() {
+    if (!s) return;
+    document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
+    renderSubs(); renderAnswers(); updateEmpty(); tick();
+  }
+
+  function emptyState(st) {
+    return !(st.subtitles || []).length && !(st.turns || []).length && !st.kind && !st.answer && !st.error;
+  }
+  function animateOut(elm, drop, done) {
+    if (reduceMotion || !elm.animate || !elm.childElementCount) { done(); return; }
+    var a = elm.animate(
+      [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-" + drop + "px)" }],
+      { duration: 210, easing: "cubic-bezier(.4,0,1,1)" }
+    );
+    a.onfinish = a.oncancel = function () { elm.style.opacity = ""; elm.style.transform = ""; done(); };
+  }
+  // Full clear (эфир + ответы + контекст): the whole panel fades and lifts away, then hides.
+  function clearOut() { animateOut(document.querySelector(".overlay"), 6, fullRender); }
+  // Clear answers only: collapse the answers' height (and fold its gap) so the panel's bottom edge
+  // eases up to the new size instead of teleporting; the pinned transcription stays put.
+  function clearAnswersOut() {
+    var el2 = $("answers");
+    if (reduceMotion || !el2.animate || !el2.childElementCount) { fullRender(); return; }
+    var cur = el2.getBoundingClientRect().height, ov = el2.style.overflow, done = false;
+    el2.style.overflow = "hidden";
+    var a = el2.animate(
+      [{ height: cur + "px", marginTop: "0px", opacity: 1 },
+       { height: "0px", marginTop: "-9px", opacity: 0 }],
+      { duration: 270, easing: "cubic-bezier(.42,0,.58,1)", fill: "forwards" }
+    );
+    function finish() {
+      if (done) return;
+      done = true;
+      // hold the collapsed height inline across the render so nothing can flash back to auto height
+      el2.style.height = "0px"; el2.style.overflow = ov;
+      try { a.cancel(); } catch (e) {}
+      fullRender();
+      el2.style.height = ""; // answers is now empty (hidden); restore for future content
+    }
+    a.onfinish = finish; a.oncancel = finish;
+  }
+
+  // ---- updates in (Rust -> webview), same shape as the hub's SSE stream ----
+  function apply(u) {
+    if (typeof u === "string") u = JSON.parse(u);
+    switch (u.type) {
+      case "snapshot":
+        var hadAns = $("answers").childElementCount;
+        var wipeAll = emptyState(u.state) && ($("subs").childElementCount || hadAns);
+        var wipeAns = !wipeAll && hadAns && !(u.state.turns || []).length &&
+          !u.state.kind && !u.state.answer && !u.state.error && (u.state.subtitles || []).length;
+        s = u.state; recBase = s.recorded_ms || 0; recAt = Date.now();
+        if (!(s.turns || []).length) openTurns.clear();
+        if (wipeAll) { clearOut(); return; }
+        if (wipeAns) { clearAnswersOut(); return; }
+        fullRender();
+        return;
+      case "subtitle":
+        if (!s) return;
+        s.subtitles = withSubtitle(s.subtitles || [], u); s.voices = Math.max(s.voices || 0, u.voice || 0);
+        renderSubs(); updateEmpty();
+        return;
+      case "answer_start":
+        if (!s) return;
+        s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; s.first_token_ms = null;
+        renderAnswerBody(); updateEmpty();
+        return;
+      case "answer_delta": if (s) { s.answer += u.text; streamDelta(u.text); } return;
+      case "answer_end": if (s) { s.answering = false; renderAnswerBody(); } return;
+      case "status": if (s) s.status = u.text; return;
+      case "error": if (s) { s.error = u.text; s.answering = false; renderAnswerBody(); } return;
+    }
+  }
+  window.__lma = { apply: apply };
+  updateEmpty(); // start hidden until there is something to show
+
+  // The overlay can be resized: when the chat width changes, lines re-wrap, so re-decide which
+  // bubbles are boxed. Width only — height changes (new lines) are already handled on render.
+  try {
+    var lastW = 0;
+    new ResizeObserver(function () {
+      var w = $("subs").clientWidth;
+      if (w && w !== lastW) { lastW = w; if (s && subEls.size) classifyBubbles(); }
+    }).observe($("subs"));
+  } catch (e) {}
+
+  setInterval(tick, 1000);
+  if (window.ipc) window.ipc.postMessage("ready");
 })();
 </script>
 </body>
