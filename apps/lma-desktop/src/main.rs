@@ -22,11 +22,14 @@ use lma_core::control::Command;
 use lma_core::hub::{Hub, Update};
 use lma_core::settings::Settings;
 
+mod settings_bridge;
+
 /// Reverse-DNS app id. The Mutter patch matches the "paranoica" substring in the Wayland app_id
 /// to hide the window from screencast, keep it above, and drop it from the overview and alt-tab.
 const APP_ID: &str = "io.github.paranoica.Lma";
 
 const OVERLAY_HTML: &str = include_str!("../ui/overlay.html");
+const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
 
 /// What the backend threads hand to the UI thread (the one that owns the webview).
 enum UserEvent {
@@ -36,6 +39,10 @@ enum UserEvent {
     Backend(String),
     /// A toolkit-free window request from the backend.
     Shell(ShellEvent),
+    /// The settings page is loaded and wants its current values.
+    SettingsReady,
+    /// The settings page sends changed values as JSON.
+    SettingsSave(String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -48,6 +55,39 @@ fn to_json(u: &Update) -> String {
     } else {
         json
     }
+}
+
+/// A separate, ordinary window for the settings page. Opened on demand from the overlay.
+fn open_settings(
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+) -> anyhow::Result<(tao::window::Window, wry::WebView)> {
+    use tao::dpi::LogicalSize;
+    let window = WindowBuilder::new()
+        .with_title("Настройки LMA")
+        .with_inner_size(LogicalSize::new(920.0, 680.0))
+        .with_min_inner_size(LogicalSize::new(720.0, 520.0))
+        .build(target)?;
+    // The page posts "ready" once, then "settings {json}" on every change.
+    let ipc = move |req: Request<String>| {
+        let body = req.body().as_str();
+        if body == "ready" {
+            let _ = proxy.send_event(UserEvent::SettingsReady);
+        } else if let Some(json) = body.strip_prefix("settings ") {
+            let _ = proxy.send_event(UserEvent::SettingsSave(json.to_owned()));
+        }
+    };
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window.default_vbox().ok_or_else(|| anyhow::anyhow!("no gtk vbox"))?;
+        WebViewBuilder::new().with_ipc_handler(ipc).with_html(SETTINGS_HTML).build_gtk(vbox)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let webview =
+        WebViewBuilder::new().with_ipc_handler(ipc).with_html(SETTINGS_HTML).build(&window)?;
+    Ok((window, webview))
 }
 
 fn main() -> anyhow::Result<()> {
@@ -100,7 +140,6 @@ fn main() -> anyhow::Result<()> {
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
     let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
-    drop(settings_tx); // no settings window on this shell yet
 
     #[cfg(target_os = "linux")]
     let event_loop = {
@@ -151,6 +190,9 @@ fn main() -> anyhow::Result<()> {
 
     // The backend itself.
     let ipc_cmd = cmd_tx.clone();
+    // The settings window reads effective values from the config with settings laid over, and
+    // writes changes back; it needs the base config and where settings.toml lives.
+    let base_ui = base.clone();
     {
         let hub = hub.clone();
         let opts = Options { config, base, config_path, overlay: true, web: false };
@@ -216,7 +258,11 @@ fn main() -> anyhow::Result<()> {
         let _ = wv.evaluate_script(&format!("window.__lma.apply({json})"));
     };
 
-    event_loop.run(move |event, _, control_flow| {
+    // The settings window and its webview, kept alive while open; None when closed.
+    let mut settings: Option<(tao::window::Window, wry::WebView)> = None;
+    let main_id = window.id();
+
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(UserEvent::Ready) => {
@@ -230,6 +276,20 @@ fn main() -> anyhow::Result<()> {
                     apply(&webview, &json);
                 } else {
                     pending.push(json);
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsReady) => {
+                if let Some((_, wv)) = &settings {
+                    let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsSave(json)) => {
+                match settings_bridge::save_general(&base_ui, &settings_path, &json) {
+                    Ok(s) => {
+                        let _ = settings_tx.try_send(s);
+                    }
+                    Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
@@ -261,12 +321,26 @@ fn main() -> anyhow::Result<()> {
                         "document.querySelector('.toolbar').classList.remove('focus')"
                     });
                 }
-                // Zoom, opacity, settings and setup land with the overlay-model and settings
-                // work; the backend tolerates a shell that ignores them.
+                ShellEvent::OpenSettings => match &settings {
+                    Some((w, _)) => {
+                        w.set_visible(true);
+                        w.set_focus();
+                    }
+                    None => match open_settings(target, proxy.clone()) {
+                        Ok(pair) => settings = Some(pair),
+                        Err(e) => eprintln!("lma-desktop: settings window: {e:#}"),
+                    },
+                },
+                // Zoom, opacity and setup land with the overlay-model work; the backend
+                // tolerates a shell that ignores them.
                 other => eprintln!("lma-desktop: shell event not handled yet: {other:?}"),
             },
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                *control_flow = ControlFlow::Exit;
+            Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
+                if window_id == main_id {
+                    *control_flow = ControlFlow::Exit;
+                } else if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) {
+                    settings = None;
+                }
             }
             _ => {}
         }
