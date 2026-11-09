@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Live Meeting Assistant">
+  <rect width="512" height="512" rx="114" fill="#0e1116"/>
+  <g>
+    <path d="M160 150
+             h192
+             a44 44 0 0 1 44 44
+             v88
+             a44 44 0 0 1 -44 44
+             h-150
+             l-46 46
+             v-46
+             h4
+             a44 44 0 0 1 -44 -44
+             v-88
+             a44 44 0 0 1 44 -44 z"
+          fill="#6ea0f0"/>
+    <g stroke="#e7ebf1" stroke-width="22" stroke-linecap="round">
+      <line x1="156" y1="196" x2="360" y2="196"/>
+      <line x1="156" y1="238" x2="330" y2="238"/>
+      <line x1="156" y1="280" x2="292" y2="280"/>
+    </g>
+  </g>
+</svg>
