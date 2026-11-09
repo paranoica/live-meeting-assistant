@@ -371,7 +371,7 @@ impl Default for OverlayConfig {
             font_size: 14.0,
             subtitle_lines: 0,
             hide_from_screencast: true,
-            language: "ru".into(),
+            language: "en".into(),
         }
     }
 }
