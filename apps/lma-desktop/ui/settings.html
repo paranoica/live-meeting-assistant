@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Настройки LMA</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5.4' fill='%230e1116'/%3E%3Cpath d='M7.5 7.03h9a2.06 2.06 0 0 1 2.06 2.06v4.13a2.06 2.06 0 0 1-2.06 2.06h-7.03l-2.16 2.16v-2.16h0.19a2.06 2.06 0 0 1-2.06-2.06v-4.13a2.06 2.06 0 0 1 2.06-2.06z' fill='%236ea0f0'/%3E%3Cg stroke='%23e7ebf1' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M7.6 9.6H16.4'/%3E%3Cpath d='M7.6 11.9H14.3'/%3E%3Cpath d='M7.6 14.2H12.4'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --board:#0e1116; --side:#151b23; --panel:#0e1116;
+  --group:#171c23; --row-hov:#1b212a; --inset:#1d232c; --menu:#161b22;
+  --line:#242b34; --line-soft:#1e242c;
+  --fg:#e7ebf1; --dim:#8c96a4; --faint:#79838f; --mute:#464f5b;
+  --accent:#6ea0f0; --accent-weak:rgba(110,160,240,.12); --accent-line:rgba(110,160,240,.3);
+  --rec:#e06a63; --rec-weak:rgba(224,106,99,.13); --good:#57c08a; --good-weak:rgba(87,192,138,.13);
+  --sans:"Inter",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{width:0;height:0;display:none}
+html,body{height:100%}
+body{margin:0;background:var(--board);color:var(--fg);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;font-size:14px;letter-spacing:-.005em}
+.ic{display:inline-flex;align-items:center;justify-content:center}.ic svg{display:block}
+
+.app{display:flex;height:100vh;overflow:hidden}
+.side{flex:none;width:216px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px 12px}
+.brand{display:flex;flex-direction:column;align-items:center;gap:9px;padding:12px 10px 16px;margin-bottom:6px;border-bottom:1px solid var(--line-soft);text-align:center}
+.brand .nm{font-size:14px;font-weight:600;line-height:1.15;color:var(--text)}
+.nav{display:flex;flex-direction:column;gap:1px;overflow:auto}
+.nav button{display:flex;align-items:center;gap:10px;text-align:left;font:500 13px var(--sans);color:var(--dim);background:none;border:0;border-radius:7px;padding:7px 10px;cursor:pointer;width:100%;transition:background-color .14s,color .14s}
+.nav button:hover{background:var(--row-hov);color:var(--fg)}
+.nav button[aria-selected=true]{background:var(--inset);color:var(--fg)}
+.nav button .ic{width:16px;height:16px;flex:none;color:var(--faint)}.nav button[aria-selected=true] .ic{color:var(--accent)}.nav button .ic svg{width:16px;height:16px}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--panel)}
+.head{display:none}
+.body{flex:1;min-height:0;overflow:auto;padding:22px 26px 36px}
+.pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.pane[hidden]{display:none}
+@keyframes pin{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.pane:not([hidden]){animation:pin .2s ease}
+
+/* grouped list */
+.grp{margin-bottom:20px;max-width:660px}
+.gq{display:inline-grid;place-items:center;vertical-align:middle;width:17px;height:17px;cursor:help;margin:0 0 7px 3px}
+.list{background:var(--group);border:1px solid var(--line);border-radius:10px}
+.li{display:flex;align-items:center;gap:14px;padding:9px 14px;border-top:1px solid var(--line-soft);min-height:44px}
+.li:first-child{border-top:0}
+.li:first-child,.pick label:first-child,.srow:first-child{border-top-left-radius:10px;border-top-right-radius:10px}
+.li:last-child,.pick label:last-child,.srow:last-child{border-bottom-left-radius:10px;border-bottom-right-radius:10px}
+.li.tap{cursor:pointer;transition:background-color .12s}.li.tap:hover{background:var(--row-hov)}
+.li.tap.disabled{cursor:default}.li.tap.disabled:hover{background:transparent}.li.disabled .sw{cursor:default}
+.li .ld{flex:1;min-width:0}
+.li .ld .t{font-size:13px;color:var(--fg);display:flex;align-items:center;gap:6px;line-height:1.3}
+.li .ld .s{font-size:11.5px;color:var(--faint);margin-top:1px;line-height:1.4}
+.li .ct{flex:none;display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.li.stack{flex-direction:column;align-items:stretch;gap:9px;padding:12px 14px}
+.li.disabled .ld{opacity:.45}
+.li.disabled .help{pointer-events:none}
+
+.help{display:inline-grid;place-items:center;vertical-align:middle;width:16px;height:16px;cursor:help;flex:none}
+.help svg,.gq svg{width:100%;height:100%;display:block;overflow:visible}
+.help svg circle,.gq svg circle{fill:none;stroke:var(--line);stroke-width:1}
+.help svg text,.gq svg text{fill:var(--faint);font:700 11px/1 var(--sans)}
+.help:hover svg circle,.gq:hover svg circle{stroke:var(--accent-line)}
+.help:hover svg text,.gq:hover svg text{fill:var(--accent)}
+.tip{position:fixed;max-width:240px;background:var(--menu);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:12px/1.4 var(--sans);color:var(--fg);z-index:90;box-shadow:0 12px 30px rgba(0,0,0,.6);opacity:0;pointer-events:none;transform:translateY(3px);transition:opacity .14s ease,transform .14s ease}
+.tip.show{opacity:1;transform:none}
+
+.sw{position:relative;display:inline-flex;flex:none;width:36px;height:20px;cursor:pointer}
+.sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.sw .tr{position:absolute;inset:0;border-radius:999px;background:var(--inset);border:1px solid var(--line);transition:background-color .18s,border-color .18s}
+.sw .kn{position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:50%;background:var(--faint);transition:transform .2s cubic-bezier(.4,0,.2,1),background-color .18s}
+.sw input:checked~.tr{background:var(--accent);border-color:var(--accent)}
+.sw input:checked~.kn{transform:translateX(16px);background:#fff}
+.sw input:disabled~.tr,.sw input:disabled~.kn{opacity:.5}
+
+.seg{position:relative;display:inline-flex;background:var(--inset);border:1px solid var(--line);border-radius:7px;padding:2px}
+.seg .ind{position:absolute;left:2px;top:2px;width:0;height:0;border-radius:5px;background:var(--accent);opacity:0;z-index:0;transition:left .2s cubic-bezier(.4,0,.2,1),width .2s cubic-bezier(.4,0,.2,1),top .2s,height .2s}
+.seg button{position:relative;z-index:1;font:13px var(--sans);color:var(--dim);background:none;border:0;border-radius:5px;padding:4px 13px;cursor:pointer;white-space:nowrap;transition:color .16s}
+.seg button[aria-pressed=true]{color:#0b1220;font-weight:500}
+
+.ddwrap{position:relative;width:190px}.ddwrap.wide{width:240px}.ddwrap.mdl{width:150px}
+.dd-btn{display:flex;align-items:center;gap:8px;width:100%;background:var(--inset);border:1px solid var(--line);border-radius:7px;color:var(--fg);font:13px var(--sans);padding:7px 10px;cursor:pointer;text-align:left}
+.dd-btn:hover{border-color:#333c47}
+.dd-btn .v{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd-btn .ic{width:12px;height:12px;color:var(--faint);transition:transform .18s}
+.ddwrap.open .dd-btn{border-color:var(--accent)}.ddwrap.open .dd-btn .ic{transform:rotate(180deg)}
+.dd-menu{position:fixed;background:var(--menu);border:1px solid var(--line);border-radius:8px;padding:4px;z-index:80;box-shadow:0 14px 34px rgba(0,0,0,.6);max-height:240px;overflow:auto;opacity:0;transform:translateY(-5px);visibility:hidden;pointer-events:none;transition:opacity .15s,transform .15s,visibility 0s linear .15s}
+.ddwrap.open .dd-menu{opacity:1;transform:none;visibility:visible;pointer-events:auto;transition:opacity .15s,transform .15s}
+.dd-opt{display:block;width:100%;text-align:left;background:none;border:0;border-radius:5px;color:var(--dim);font:13px var(--sans);padding:7px 9px;cursor:pointer}
+.dd-opt:hover{background:var(--row-hov);color:var(--fg)}.dd-opt[aria-selected=true]{color:var(--accent)}
+
+.inp{background:var(--inset);border:1px solid var(--line);border-radius:7px;color:var(--fg);font:13px var(--sans);padding:7px 10px;width:190px;transition:border-color .15s,box-shadow .15s}
+.inp:not(:disabled):hover{border-color:#333c47}
+.inp:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-weak)}.inp::placeholder{color:#6b7580}
+textarea.inp{width:100%;resize:none;min-height:80px;line-height:1.5}
+textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
+.btn{display:inline-flex;align-items:center;gap:6px;font:500 12.5px var(--sans);border-radius:7px;padding:6px 12px;cursor:pointer;border:1px solid var(--line);background:var(--inset);color:var(--fg);transition:background-color .15s,border-color .15s}
+.btn:hover{border-color:#333c47;background:var(--row-hov)}.btn .ic{width:13px;height:13px}.btn:active{transform:scale(.98)}
+.btn.danger:hover{border-color:var(--rec);color:var(--rec);background:var(--rec-weak)}
+.btn-link{background:none;border:0;color:var(--good);font:12px var(--sans);cursor:pointer;padding:4px}.btn-link:hover{color:var(--fg)}
+.val{font-family:var(--mono);font-size:12px;color:var(--dim)}
+.toolbar{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px}
+
+.chips{display:flex;gap:6px}
+.chip{position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border-radius:7px;font-size:12px;color:var(--dim);background:var(--inset);border:1px solid var(--line);cursor:pointer;transition:all .14s}
+.chip input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.chip:hover{color:var(--fg);border-color:#333c47}
+.chip:has(input:checked){background:var(--accent-weak);border-color:var(--accent-line);color:var(--accent)}
+.chip .tk{width:11px;height:11px;opacity:0;max-width:0;margin-left:-5px;overflow:hidden;color:var(--accent);transition:opacity .14s,max-width .14s,margin-left .14s}
+.chip:has(input:checked) .tk{opacity:1;max-width:12px;margin-left:0}
+
+.pick label{display:flex;gap:11px;align-items:center;padding:10px 14px;border-top:1px solid var(--line-soft);cursor:pointer;transition:background-color .12s}
+.pick label:first-child{border-top:0}.pick label:hover{background:var(--row-hov)}
+.pick label:has(input:checked){background:var(--accent-weak)}
+.pick input{appearance:none;width:17px;height:17px;border:1.5px solid var(--line);border-radius:50%;background:var(--inset);flex:none;position:relative;cursor:pointer;transition:border-color .16s}
+.pick input:checked{border-color:var(--accent)}
+.pick input::after{content:"";position:absolute;inset:0;margin:auto;width:7px;height:7px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .18s cubic-bezier(.34,1.5,.6,1)}
+.pick input:checked::after{transform:scale(1)}
+.pick label>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pick .pt{font-size:13px;color:var(--fg)}.pick .ps{font-size:11.5px;color:var(--faint)}
+.pickhead{padding:11px 14px 9px}.pickhead .t{font-size:13px;color:var(--fg)}.pickhead .s{font-size:11.5px;color:var(--faint);margin-top:1px;line-height:1.4}
+.pickhead+label{border-top:1px solid var(--line)}
+
+/* profiles */
+.profiles{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pchip{display:inline-flex;align-items:center;height:30px;padding:0 12px;font-size:12.5px;color:var(--dim);background:var(--inset);border:1px solid var(--line);border-radius:7px;cursor:pointer;overflow:hidden;transition:all .15s}
+.pchip:hover{color:var(--fg);border-color:#333c47}
+.pchip.active{border-color:var(--accent-line);color:var(--accent);background:var(--accent-weak)}
+.pchip .pdel{display:inline-grid;place-items:center;width:0;height:14px;color:var(--faint);cursor:pointer;opacity:0;margin-left:0;transition:width .16s,opacity .16s,margin-left .16s}
+.pchip:hover .pdel,.pchip.active .pdel{width:14px;opacity:.8;margin-left:6px}
+.pchip .pdel:hover{color:var(--rec);opacity:1}.pchip .pdel .ic{width:10px;height:10px}
+.padd{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:7px;background:none;border:1px dashed var(--line);color:var(--dim);cursor:pointer;font:13px var(--sans);transition:all .15s}
+.padd:hover{border-color:var(--accent-line);color:var(--accent);border-style:solid;background:var(--accent-weak)}.padd .ic{width:12px;height:12px}
+
+/* models */
+.prov .ct{gap:7px;flex-wrap:nowrap}.prov .mdl{width:168px}
+.prov .key{width:150px;flex:1;min-width:0}
+.custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
+.iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;border:1px solid var(--line);background:var(--inset);color:var(--faint);cursor:pointer;flex:none;transition:background-color .15s,border-color .15s,color .15s}
+.iconbtn:hover{border-color:#333c47;color:var(--fg);background:var(--row-hov)}.iconbtn:active{transform:scale(.94)}
+.iconbtn .ic{width:15px;height:15px}.iconbtn .ic svg{width:15px;height:15px}
+.iconbtn.ok{color:var(--good);border-color:var(--good-weak);background:var(--good-weak)}
+.iconbtn.bad{color:var(--rec);border-color:var(--rec-weak);background:var(--rec-weak)}
+.iconbtn:disabled{cursor:default}
+.fstat{width:18px;height:18px}.fstat.ok{color:var(--good)}.fstat.no{color:var(--mute)}.fstat svg{width:18px;height:18px}
+.addrow{display:flex;gap:7px;align-items:center;padding:10px 14px;border-top:1px solid var(--line-soft)}.addrow .inp{flex:1;min-width:0;width:auto}
+
+.keygrp{display:inline-flex;align-items:center;gap:4px;border-radius:7px;padding:2px;cursor:pointer;transition:background-color .14s,box-shadow .14s}
+.keygrp:hover{background:var(--inset)}
+.keygrp.capturing{box-shadow:0 0 0 1px var(--accent-line)}
+.kbd.cap{color:var(--accent);border-color:var(--accent-line);border-style:solid;border-bottom-width:1px}
+.kbd.cap.bad{color:var(--rec);border-color:var(--rec)}
+@keyframes cappulse{50%{opacity:.55}}.keygrp.capturing .kbd.cap{animation:cappulse 1.1s ease-in-out infinite}
+.kbd.kcap-ic{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
+.kbd .kcap{width:13px;height:13px;display:inline-flex}.kbd .kcap svg{width:13px;height:13px;display:block}
+
+.kbd{font-family:var(--mono);font-size:11.5px;color:var(--fg);background:var(--inset);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 7px;white-space:nowrap}
+.about{font-size:13px;color:var(--dim);line-height:1.6;padding:12px 14px}
+
+/* setup */
+.dot{flex:none;width:8px;height:8px;border-radius:50%}.dot.ok{background:var(--good);box-shadow:0 0 0 3px var(--good-weak)}.dot.no{background:var(--rec);box-shadow:0 0 0 3px var(--rec-weak)}
+.srow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line-soft);min-height:46px}.srow:first-child{border-top:0}
+.srow .btn{padding:3px 11px}
+.srow .nm{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
+.srow .size{font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+.srow .dl{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;color:var(--accent);background:none;border:0;cursor:pointer}.srow .dl:hover{background:var(--accent-weak)}.srow .dl .ic{width:15px;height:15px}
+.prog{display:flex;align-items:center;gap:8px;width:130px}.prog .bar{flex:1;height:4px;border-radius:2px;background:var(--inset);overflow:hidden}.prog .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .18s linear}.prog .pct{font-family:var(--mono);font-size:11px;color:var(--dim);width:32px;text-align:right}
+@keyframes spin{to{transform:rotate(360deg)}}.spinner{width:11px;height:11px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
+.setup2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:740px}
+.setup2>.grp{max-width:none;margin-bottom:0;min-width:0}
+
+@media(max-width:1000px){.setup2{grid-template-columns:1fr;max-width:470px}}
+@media(max-width:600px){
+  .app{flex-direction:column}
+  .side{width:auto;flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 10px}
+  .brand{display:none}.nav{flex-direction:row}.nav button .lab{display:none}
+  .head{padding:14px 16px 12px}.body{padding:14px 16px 30px}
+  .li{flex-wrap:wrap}.ddwrap,.ddwrap.wide,.ddwrap.mdl{width:100%}.prov .ct{flex-wrap:wrap;width:100%}.prov .key{flex:1 1 120px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="nm">Live Meeting Assistant</span></div>
+    <nav class="nav" role="tablist">
+      <button role="tab" aria-selected="true" data-s="general"><span class="ic" data-i="sliders"></span><span class="lab">Основное</span></button>
+      <button role="tab" aria-selected="false" data-s="answers"><span class="ic" data-i="chat"></span><span class="lab">Ответы и промпты</span></button>
+      <button role="tab" aria-selected="false" data-s="models"><span class="ic" data-i="box"></span><span class="lab">Модели</span></button>
+      <button role="tab" aria-selected="false" data-s="speech"><span class="ic" data-i="mic"></span><span class="lab">Распознавание</span></button>
+      <button role="tab" aria-selected="false" data-s="keys"><span class="ic" data-i="key"></span><span class="lab">Горячие клавиши</span></button>
+      <button role="tab" aria-selected="false" data-s="setup"><span class="ic" data-i="download"></span><span class="lab">Установка</span></button>
+      <button role="tab" aria-selected="false" data-s="history"><span class="ic" data-i="clock"></span><span class="lab">История</span></button>
+      <button role="tab" aria-selected="false" data-s="info"><span class="ic" data-i="info"></span><span class="lab">Информация</span></button>
+    </nav>
+  </aside>
+  <main class="main">
+    <!-- GENERAL -->
+    <section class="pane" data-pane="general">
+      <div class="head"><h2>Основное</h2></div>
+      <div class="body">
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Язык интерфейса</div></div><div class="ct"><div class="seg seg-lang"><button aria-pressed="true">Русский</button><button aria-pressed="false">English</button></div></div></div>
+          <div class="li"><div class="ld"><div class="t">Строк субтитров<span class="help" data-tip="Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.">?</span></div></div><div class="ct"><div class="seg"><button aria-pressed="false">0</button><button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">3</button><button aria-pressed="false">4</button></div></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Глубина контекста<span class="help" data-tip="Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.">?</span></div></div><div class="ct"><select class="sel"><option>Весь созвон</option><option>Последняя минута</option><option>Последние 5 минут</option></select></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li tap" data-sw><div class="ld"><div class="t">Сохранять историю созвонов<span class="help" data-tip="Транскрипт, ответы и итог каждого созвона сохраняются в папку на диске.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-parent="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li tap disabled" data-sw><div class="ld"><div class="t">Записывать звук созвона<span class="help" data-tip="Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" disabled data-child="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Положение и размер</div><div class="s">Вернуть окно в угол и сбросить размер.</div></div><div class="ct"><button class="btn"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Сбросить все настройки</div><div class="s">Вернуть все параметры к значениям по умолчанию.</div></div><div class="ct"><button class="btn danger"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- ANSWERS -->
+    <section class="pane" data-pane="answers" hidden>
+      <div class="head"><h2>Ответы и промпты</h2></div>
+      <div class="body">
+        <div class="grp"><div class="list">
+          <div class="li stack"><div class="ld"><div class="t">Профиль</div><div class="s">Отдельный набор настроек под конкретный разговор. Переключайтесь между профилями или создайте новый.</div></div><div class="profiles">
+            <span class="pchip active">Основной</span>
+            <span class="pchip">yandex backend<span class="pdel" data-i="x" title="Удалить"></span></span>
+            <button class="padd" title="Новый профиль"><span class="ic" data-i="plus"></span>Профиль</button>
+          </div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Тип звонка<span class="help" data-tip="Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.">?</span></div></div><div class="ct"><select class="sel wide"><option>Продажи</option><option>Live-coding</option><option>System design</option><option>Рабочая встреча</option><option>Разговор по-английски</option><option>Поведенческое интервью</option><option selected>Техническое собеседование</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Язык ответов</div></div><div class="ct"><select class="sel"><option>English</option><option>Русский</option><option selected>Как в разговоре</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Формат ответа<span class="help" data-tip="Как ИИ оформляет ответ: тезисы, подробно или живой речью, будто вы отвечаете вслух.">?</span></div></div><div class="ct"><select class="sel"><option>Развернуто</option><option selected>Краткие тезисы</option><option>По-человечески</option></select></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Источник промпта<span class="help" data-tip="Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.">?</span></div></div><div class="ct"><div class="seg" data-prompt><button aria-pressed="true">Системный</button><button aria-pressed="false">Свой</button></div></div></div>
+          <div class="li stack"><textarea class="inp" data-promptbox disabled placeholder="Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную."></textarea><div class="ct" style="justify-content:space-between;width:100%"><span style="display:inline-flex;align-items:center;gap:7px"><button class="btn"><span class="ic" data-i="user"></span>О себе…</button><span class="help" data-tip="Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.">?</span></span><span class="val">0 / 10000</span></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat ok" data-i="check" title="Файл загружен"></span><button class="btn">Выбрать файл…</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Компания и продукт<span class="help" data-tip="Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.">?</span></div></div><div class="ct"><span class="ic fstat no" data-i="x" title="Файл не выбран"></span><button class="btn">Выбрать файл…</button></div></div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- MODELS -->
+    <section class="pane" data-pane="models" hidden>
+      <div class="head"><h2>Модели</h2></div>
+      <div class="body">
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Основная модель<span class="help" data-tip="Главная модель, которая отвечает на запросы.">?</span></div></div><div class="ct"><select class="sel wide" data-custom><option selected>claude-opus-5-5</option><option>claude-sonnet-5-5</option><option>gpt-5</option><option>gemini-2.5-pro</option><option>deepseek-reasoner</option><option>grok-4</option><option>Своя модель…</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Резервная модель<span class="help" data-tip="Подключается, если основная недоступна или вернула ошибку.">?</span></div></div><div class="ct"><select class="sel wide" data-custom><option>Нет</option><option selected>gpt-5</option><option>claude-sonnet-5-5</option><option>gemini-2.5-flash</option><option>deepseek-chat</option><option>Своя модель…</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Локальная резервная<span class="help" data-tip="Запускается офлайн, если нет интернета или облачные модели недоступны.">?</span></div></div><div class="ct"><select class="sel wide"><option>Нет</option><option selected>gemma3:4b</option><option>qwen2.5:7b</option><option>llama3.1:8b</option></select></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li prov"><div class="ld"><div class="t">claude</div></div><div class="ct"><select class="sel mdl" data-custom><option>claude-opus-5-5</option><option>claude-sonnet-5-5</option><option>claude-haiku-5-5</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
+          <div class="li prov" data-saved><div class="ld"><div class="t">openai</div></div><div class="ct"><select class="sel mdl" data-custom><option>gpt-5</option><option>gpt-5-mini</option><option>gpt-5-nano</option><option>o4-mini</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
+          <div class="li prov"><div class="ld"><div class="t">gemini</div></div><div class="ct"><select class="sel mdl" data-custom><option>gemini-2.5-pro</option><option>gemini-2.5-flash</option><option>gemini-2.0-flash</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
+          <div class="li prov"><div class="ld"><div class="t">deepseek</div></div><div class="ct"><select class="sel mdl" data-custom><option>deepseek-reasoner</option><option>deepseek-chat</option><option>deepseek-v3.2</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
+          <div class="li prov"><div class="ld"><div class="t">grok</div></div><div class="ct"><select class="sel mdl" data-custom><option>grok-4</option><option>grok-4-mini</option><option>grok-3</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Движок локальных моделей<span class="help" data-tip="Чем запускать модели на вашем компьютере: Ollama тянет по имени, llama.cpp и LM Studio берут свой файл .gguf.">?</span></div></div><div class="ct"><select class="sel"><option>Ollama</option><option>llama.cpp</option><option>LM Studio</option></select></div></div>
+          <div class="srow"><span class="dot ok"></span><span class="nm">gemma3:4b</span><span class="size">3.3 ГБ</span><button class="iconbtn" data-test title="Проверить"><span class="ic" data-i="plug"></span></button></div>
+          <div class="srow"><span class="dot ok"></span><span class="nm">qwen2.5:7b</span><span class="size">4.7 ГБ</span><button class="iconbtn" data-test title="Проверить"><span class="ic" data-i="plug"></span></button></div>
+          <div class="srow"><span class="dot no"></span><span class="nm">llama3.1:8b</span><button class="dl" data-size="4.9 ГБ"><span class="ic" data-i="download"></span></button></div>
+          <div class="srow"><span class="dot no"></span><span class="nm">phi4</span><button class="dl" data-size="9.1 ГБ"><span class="ic" data-i="download"></span></button></div>
+          <div class="addrow"><input class="inp" placeholder="Имя модели или тег, напр. qwen3:8b"><button class="btn" data-addmdl><span class="ic" data-i="plus"></span>Добавить</button><button class="btn" data-addfile><span class="ic" data-i="folder"></span>Файл…</button></div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- SPEECH -->
+    <section class="pane" data-pane="speech" hidden>
+      <div class="head"><h2>Распознавание</h2></div>
+      <div class="body">
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Движок распознавания<span class="help" data-tip="Гибрид: быстрый черновик на процессоре, затем точный текст на видеокарте.">?</span></div></div><div class="ct"><select class="sel"><option>Гибрид</option><option>Только Whisper</option><option>Только Parakeet</option></select></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Показывать черновик в субтитрах<span class="help" data-tip="Показывать быстрый черновик, пока готовится точный текст. Иначе строка появится только финальной.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+        </div></div>
+        <div class="grp"><div class="list pick">
+          <div class="pickhead"><div class="t">Когда отвечать на запрос</div><div class="s">Что ИИ берет за основу ответа: быстрый черновик или уже уточненный точный текст.</div></div>
+          <label><input type="radio" name="strat" checked><span><span class="pt">Точный ответ</span><span class="ps">Ждет финальный текст с видеокарты, без ошибок распознавания, но на ~секунду позже.</span></span></label>
+          <label><input type="radio" name="strat"><span><span class="pt">Быстрый ответ</span><span class="ps">Отвечает сразу по черновику с процессора, быстрее всех, но возможны ошибки в терминах.</span></span></label>
+          <label><input type="radio" name="strat"><span><span class="pt">Быстрый, потом уточнить</span><span class="ps">Сначала быстрый ответ по черновику, затем он уточняется по точному тексту.</span></span></label>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Язык речи<span class="help" data-tip="«Авто» определяет русский или английский в каждой фразе.">?</span></div></div><div class="ct"><select class="sel"><option>Авто</option><option>Русский</option><option>English</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Словари терминов<span class="help" data-tip="Подсказывают распознаванию термины выбранных тем, меньше ошибок в словах.">?</span></div></div><div class="ct"><div class="chips"><label class="chip"><input type="checkbox" checked><span class="tk ic" data-i="check"></span>IT</label><label class="chip"><input type="checkbox"><span class="tk ic" data-i="check"></span>Медицина</label></div></div></div>
+          <div class="li stack"><div class="ld"><div class="t">Свои слова<span class="help" data-tip="Проекты, фамилии и аббревиатуры через запятую.">?</span></div></div><textarea class="inp" placeholder="Проекты, фамилии и аббревиатуры через запятую"></textarea></div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- KEYS -->
+    <section class="pane" data-pane="keys" hidden>
+      <div class="head"><h2>Горячие клавиши</h2></div>
+      <div class="body">
+        <!-- TEMP: превью клавиш под разные ОС, убрать перед вайрингом -->
+        <div class="toolbar" data-ostemp style="margin-bottom:14px"><div class="seg seg-os"><button aria-pressed="true">Linux</button><button aria-pressed="false">macOS</button><button aria-pressed="false">Windows</button></div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Ответ по разговору</div></div><div class="ct" data-keys="Ctrl+Alt+Space"></div></div>
+          <div class="li"><div class="ld"><div class="t">Ввести вопрос</div></div><div class="ct" data-keys="Ctrl+Alt+Return"></div></div>
+          <div class="li"><div class="ld"><div class="t">Решить с экрана</div></div><div class="ct" data-keys="Ctrl+Alt+S"></div></div>
+          <div class="li"><div class="ld"><div class="t">Запись / пауза</div></div><div class="ct" data-keys="Ctrl+Alt+R"></div></div>
+          <div class="li"><div class="ld"><div class="t">Показать / скрыть</div></div><div class="ct" data-keys="Ctrl+Alt+H"></div></div>
+          <div class="li"><div class="ld"><div class="t">Фокус на окно</div></div><div class="ct" data-keys="Ctrl+Alt+F"></div></div>
+          <div class="li"><div class="ld"><div class="t">Новый разговор</div></div><div class="ct" data-keys="Ctrl+Alt+C"></div></div>
+          <div class="li"><div class="ld"><div class="t">Настройки</div></div><div class="ct" data-keys="Ctrl+Alt+,"></div></div>
+          <div class="li"><div class="ld"><div class="t">Масштаб ±</div></div><div class="ct" data-keys="Ctrl+Alt+=|Ctrl+Alt+−"></div></div>
+          <div class="li"><div class="ld"><div class="t">Плотнее / прозрачнее</div></div><div class="ct" data-keys="Ctrl+Alt+]|Ctrl+Alt+["></div></div>
+        </div></div>
+        <div class="toolbar" data-gnome style="margin-top:12px;margin-bottom:0"><button class="btn"><span class="ic" data-i="ext"></span>Открыть сочетания в GNOME</button></div>
+      </div>
+    </section>
+
+    <!-- SETUP -->
+    <section class="pane" data-pane="setup" hidden>
+      <div class="head"><h2>Установка</h2></div>
+      <div class="body">
+        <div class="setup2">
+          <div class="grp"><div class="list">
+            <div class="srow"><span class="dot ok"></span><span class="nm">Whisper large-v3-turbo<span class="help" data-tip="Точное распознавание речи на видеокарте. Основной движок.">?</span></span><span class="size">547 МБ</span></div>
+            <div class="srow"><span class="dot ok"></span><span class="nm">Parakeet v3<span class="help" data-tip="Быстрый черновик на процессоре, пока готовится точный текст.">?</span></span><span class="size">464 МБ</span></div>
+            <div class="srow"><span class="dot ok"></span><span class="nm">Silero VAD<span class="help" data-tip="Находит начало и конец фраз в потоке речи.">?</span></span><span class="size">629 КБ</span></div>
+            <div class="srow"><span class="dot ok"></span><span class="nm">Whisper small<span class="help" data-tip="Определяет язык фразы: русский или английский.">?</span></span><span class="size">181 МБ</span></div>
+            <div class="srow"><span class="dot no"></span><span class="nm">TitaNet<span class="help" data-tip="Различает голоса, чтобы помечать говорящих в субтитрах.">?</span></span><button class="dl" data-size="38 МБ"><span class="ic" data-i="download"></span></button></div>
+          </div></div>
+          <div class="grp"><div class="list">
+            <div class="srow"><span class="dot ok"></span><span class="nm">PipeWire<span class="help" data-tip="Звуковой сервер: захват микрофона и звука звонка.">?</span></span></div>
+            <div class="srow"><span class="dot ok"></span><span class="nm">GPU для Whisper<span class="help" data-tip="Ускорение распознавания через Vulkan.">?</span></span></div>
+            <div class="srow"><span class="dot ok"></span><span class="nm">Ollama<span class="help" data-tip="Запускает локальные модели без интернета.">?</span></span></div>
+            <div class="srow"><span class="dot ok"></span><span class="nm">Портал рабочего стола<span class="help" data-tip="Доступ GNOME к скриншотам и горячим клавишам.">?</span></span></div>
+            <div class="srow" data-perm><span class="dot no"></span><span class="nm">Разрешение на скриншоты<span class="help" data-tip="Разрешите снимать экран один раз, чтобы не подтверждать каждый раз.">?</span></span><button class="btn" data-grant>Разрешить</button></div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section class="pane" data-pane="history" hidden>
+      <div class="head"><h2>История</h2></div>
+      <div class="body">
+        <div class="grp">
+          <div class="toolbar"><button class="btn"><span class="ic" data-i="retr"></span>Обновить</button><button class="btn"><span class="ic" data-i="folder"></span>Открыть папку</button></div>
+          <div class="list" data-hist>
+            <div class="li"><div class="ld"><div class="t">Собеседование · Яндекс</div><div class="s">2026-11-07 13:40 · 31 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+            <div class="li"><div class="ld"><div class="t">System design · Avito</div><div class="s">2026-11-06 18:05 · 52 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+            <div class="li"><div class="ld"><div class="t">Рабочая встреча</div><div class="s">2026-11-05 11:02 · 48 мин · без звука</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+            <div class="li"><div class="ld"><div class="t">Поведенческое интервью · Ozon</div><div class="s">2026-11-04 10:15 · 44 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+            <div class="li"><div class="ld"><div class="t">Live-coding · стартап</div><div class="s">2026-11-02 16:30 · 1 ч 12 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+            <div class="li"><div class="ld"><div class="t">Разговор по-английски</div><div class="s">2026-10-31 20:00 · 26 мин · без звука</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+            <div class="li"><div class="ld"><div class="t">Продажи · демо</div><div class="s">2026-10-29 14:20 · 38 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INFO -->
+    <section class="pane" data-pane="info" hidden>
+      <div class="head"><h2>Информация</h2></div>
+      <div class="body">
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Версия</div></div><div class="ct"><span class="val">0.1.0</span><button class="iconbtn" data-updcheck title="Проверить обновления"><span class="ic" data-i="refresh"></span></button></div></div>
+          <div class="li"><div class="ld"><div class="t">Репозиторий</div></div><div class="ct"><span class="val">github.com/paranoica/live-meeting-assistant</span><button class="iconbtn" data-openlog title="Открыть лог"><span class="ic" data-i="ext"></span></button></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li"><div class="ld"><div class="t">Платформа</div></div><div class="ct"><span class="val">GNOME / Wayland</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Операционная система</div></div><div class="ct"><span class="val">Arch Linux</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Процессор</div></div><div class="ct"><span class="val">AMD Ryzen 7 5800X · 8 ядер</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Видеокарта</div></div><div class="ct"><span class="val">NVIDIA RTX 3060 · 12 ГБ</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Оперативная память</div></div><div class="ct"><span class="val">32 ГБ</span></div></div>
+        </div></div>
+      </div>
+    </section>
+  </main>
+</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <g id="i-chev"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-x"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
+  <g id="i-retr"><path d="M3 12a9 9 0 1 0 2.6-6.3M3 4v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-refresh"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-sliders"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M18 17h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="currentColor"/><circle cx="10" cy="12" r="2" fill="currentColor"/><circle cx="16" cy="17" r="2" fill="currentColor"/></g>
+  <g id="i-chat"><path d="M4 5h16v11H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></g>
+  <g id="i-box"><path d="M4 8l8-4 8 4-8 4-8-4zM4 8v8l8 4 8-4V8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></g>
+  <g id="i-mic"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></g>
+  <g id="i-key"><path d="M14 7a4 4 0 1 1-4 4l-6 6M9 16l2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-clock"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></g>
+  <g id="i-info"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></g>
+  <g id="i-plus"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></g>
+  <g id="i-check"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-grip"><circle cx="9" cy="6" r="1.4" fill="currentColor"/><circle cx="15" cy="6" r="1.4" fill="currentColor"/><circle cx="9" cy="12" r="1.4" fill="currentColor"/><circle cx="15" cy="12" r="1.4" fill="currentColor"/><circle cx="9" cy="18" r="1.4" fill="currentColor"/><circle cx="15" cy="18" r="1.4" fill="currentColor"/></g>
+  <g id="i-download"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-folder"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></g>
+  <g id="i-ext"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18V8a1.5 1.5 0 0 1 1.5-1.5H10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-user"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 20a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></g>
+  <g id="i-save"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h9L19 7.5V18.5A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 4v4h6V4" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="8" y="12" width="8" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></g>
+  <g id="i-plug"><path d="M9 3v4M15 3v4M7 7h10v3a5 5 0 0 1-10 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 15v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></g>
+  <g id="i-dash"><path d="M6 12h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></g>
+  <g id="i-trash"><path d="M5 7h14M10 7V5h4v2M7 7l1 12a1.5 1.5 0 0 0 1.5 1.4h5A1.5 1.5 0 0 0 16 19l1-12M10.5 10.5v6M13.5 10.5v6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-back"><path d="M14 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-ctrl"><path d="M6.5 13.5l5.5-5.5 5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-opt"><path d="M3 5h6l6 14h6M14 5h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-shift"><path d="M12 4.5l6.7 7.2H15v6.3H9v-6.3H5.3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></g>
+  <g id="i-cmd"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></g>
+</defs></svg>
+<script>
+(function(){"use strict";var ns="http://www.w3.org/2000/svg";
+function mk(id){var s=document.createElementNS(ns,"svg");s.setAttribute("viewBox","0 0 24 24");s.setAttribute("width","100%");s.setAttribute("height","100%");var u=document.createElementNS(ns,"use");u.setAttribute("href","#i-"+id);s.appendChild(u);return s;}
+document.querySelectorAll("[data-i]").forEach(function(e){if(!e.querySelector("svg"))e.appendChild(mk(e.getAttribute("data-i")));});
+var qmark='<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.5"/><text x="8" y="8" text-anchor="middle" dominant-baseline="central">?</text></svg>';
+document.querySelectorAll(".help,.gq").forEach(function(h){h.innerHTML=qmark;});
+/* tooltips: a single fixed-positioned element so they never clip inside scroll areas */
+var tipEl=document.createElement("div");tipEl.className="tip";document.body.appendChild(tipEl);
+function showTip(el){var tx=el.getAttribute("data-tip");if(!tx)return;tipEl.textContent=tx;var r=el.getBoundingClientRect();var tw=tipEl.offsetWidth,th=tipEl.offsetHeight;var left=r.left+r.width/2-tw/2;left=Math.max(8,Math.min(left,window.innerWidth-tw-8));var top=r.top-th-8;if(top<8)top=r.bottom+8;tipEl.style.left=left+"px";tipEl.style.top=top+"px";tipEl.classList.add("show");}
+function hideTip(){tipEl.classList.remove("show");}
+document.querySelectorAll(".help,.gq").forEach(function(el){el.addEventListener("mouseenter",function(){showTip(el);});el.addEventListener("mouseleave",hideTip);});
+
+/* ---- i18n dictionary (RU -> EN). Strings absent here (model names, versions, paths) stay as-is. ---- */
+var DICT={
+  "Основное":"General","Ответы и промпты":"Answers & prompts","Модели":"Models","Распознавание":"Recognition",
+  "Горячие клавиши":"Hotkeys","Установка":"Setup","История":"History","Информация":"About",
+  "Интерфейс":"Interface","Разговор":"Conversation","История созвонов":"Call history","Окно ответов":"Answer window",
+  "Профиль":"Profile","Ответ":"Answer","Промпт":"Prompt","Документы":"Documents","Провайдеры":"Providers",
+  "Локальные модели":"Local models","Движок":"Engine","Когда запрашивать ответ":"When to request an answer",
+  "Язык и словарь":"Language & dictionary","Сочетания":"Shortcuts","Модели распознавания":"Recognition models",
+  "Система":"System","Сборка":"Build",
+  "наборы настроек под разные звонки":"saved setups for different calls",
+  "передаются ИИ как контекст":"shared with the AI as context",
+  "перетащите, чтобы изменить приоритет":"drag to reorder by priority",
+  "больше 4B не помещаются в 6 ГБ рядом с Whisper":"over 4B won't fit in 6 GB next to Whisper",
+  "Язык интерфейса":"Interface language","Строк субтитров":"Subtitle lines","Источник звука":"Audio source",
+  "Глубина контекста":"Context depth","Помнить предыдущие вопросы":"Remember previous questions",
+  "Прикладывать скриншот экрана":"Attach a screenshot","Сохранять историю созвонов":"Save call history",
+  "Записывать звук созвона":"Record call audio","Положение и размер":"Position & size","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
+  "Язык ответов":"Answer language","Формат ответа":"Answer format","Источник промпта":"Prompt source",
+  "Резюме":"Résumé","Компания и продукт":"Company & product",
+  "Движок распознавания":"Recognition engine","Показывать черновик в субтитрах":"Show draft in subtitles",
+  "Язык речи":"Speech language","Словари терминов":"Term dictionaries","Свои слова":"Custom words",
+  "Ответ по разговору":"Answer from the call","Ввести вопрос":"Type a question","Решить с экрана":"Solve from screen","Запись / пауза":"Record / pause",
+  "Показать / скрыть":"Show / hide","Фокус на окно":"Focus window","Новый разговор":"New conversation","Настройки":"Settings",
+  "Масштаб ±":"Scale ±","Плотнее / прозрачнее":"More / less opaque","Версия":"Version",
+  "Репозиторий":"Repository","Платформа":"Platform",
+  "Разрешение на скриншоты":"Screenshot permission","Портал рабочего стола":"Desktop portal","GPU для Whisper":"GPU for Whisper",
+  "Вернуть окно в угол и сбросить размер.":"Move the window back to the corner and reset its size.",
+  "Отдельный набор настроек под конкретный разговор. Переключайтесь между профилями или создайте новый.":"A separate set of settings for a specific conversation. Switch between profiles or create a new one.",
+  "Собеседование · Яндекс":"Interview · Yandex","Рабочая встреча":"Work meeting",
+  "2026-11-07 13:40 · 31 мин · со звуком":"2026-11-07 13:40 · 31 min · with audio",
+  "2026-11-05 11:02 · 48 мин · без звука":"2026-11-05 11:02 · 48 min · no audio",
+  "Сбросить":"Reset","О себе…":"About me…","Выбрать файл…":"Choose file…","Добавить":"Add",
+  "Открыть сочетания в GNOME":"Open shortcuts in GNOME","Обновить":"Refresh","Открыть папку":"Open folder",
+  "Распознать заново":"Re-transcribe","Проверить обновления":"Check for updates","Открыть лог":"Open log",
+  "Основной":"Default","Медицина":"Medicine",
+  "Системный":"System","Свой":"Custom",
+  "Когда отвечать на запрос":"When to answer","Что ИИ берет за основу ответа: быстрый черновик или уже уточненный точный текст.":"What the AI bases its answer on: the fast draft or the refined accurate text.",
+  "Точный ответ":"Accurate answer","Ждет финальный текст с видеокарты, без ошибок распознавания, но на ~секунду позже.":"Waits for the final GPU text, with no recognition errors, but about a second later.",
+  "Быстрый ответ":"Fast answer","Отвечает сразу по черновику с процессора, быстрее всех, но возможны ошибки в терминах.":"Answers right away from the CPU draft, quickest, but terms may be misheard.",
+  "Быстрый, потом уточнить":"Fast, then refine","Сначала быстрый ответ по черновику, затем он уточняется по точному тексту.":"A fast answer first, then refined from the accurate text.",
+  "547 МБ":"547 MB","464 МБ":"464 MB","629 КБ":"629 KB","181 МБ":"181 MB",
+  "Только звук созвона":"Call audio only","Созвон и микрофон":"Call & mic","Только микрофон":"Mic only",
+  "Весь созвон":"Whole call","Последние 5 минут":"Last 5 minutes","Последняя минута":"Last minute",
+  "Техническое собеседование":"Technical interview","Поведенческое интервью":"Behavioral interview",
+  "Разговор по-английски":"English conversation","Продажи":"Sales",
+  "Как в разговоре":"As in the call","Русский":"Russian",
+  "Краткие тезисы":"Brief points","Развернуто":"Detailed","По-человечески":"Natural speech",
+  "Гибрид":"Hybrid","Только Whisper":"Whisper only","Только Parakeet":"Parakeet only","Авто":"Auto",
+  "Основная модель":"Primary model","Резервная модель":"Fallback model","Локальная резервная":"Local fallback",
+  "Движок локальных моделей":"Local model runtime","Файл…":"File…",
+  "Своя модель…":"Custom model…","Нет":"None",
+  "Операционная система":"Operating system","Процессор":"Processor","Видеокарта":"Graphics card","Оперативная память":"Memory",
+  "AMD Ryzen 7 5800X · 8 ядер":"AMD Ryzen 7 5800X · 8 cores","NVIDIA RTX 3060 · 12 ГБ":"NVIDIA RTX 3060 · 12 GB","32 ГБ":"32 GB",
+  "3.3 ГБ":"3.3 GB","4.7 ГБ":"4.7 GB","4.9 ГБ":"4.9 GB","9.1 ГБ":"9.1 GB",
+  "Поведенческое интервью · Ozon":"Behavioral interview · Ozon","Live-coding · стартап":"Live-coding · startup","Продажи · демо":"Sales · demo",
+  "2026-11-06 18:05 · 52 мин · со звуком":"2026-11-06 18:05 · 52 min · with audio",
+  "2026-11-04 10:15 · 44 мин · со звуком":"2026-11-04 10:15 · 44 min · with audio",
+  "2026-11-02 16:30 · 1 ч 12 мин · со звуком":"2026-11-02 16:30 · 1 h 12 min · with audio",
+  "2026-10-31 20:00 · 26 мин · без звука":"2026-10-31 20:00 · 26 min · no audio",
+  "2026-10-29 14:20 · 38 мин · со звуком":"2026-10-29 14:20 · 38 min · with audio"
+};
+var TIP={
+  "Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.":"Tunes the AI for a specific kind of conversation: interview, sales, a work meeting, and so on.",
+  "Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.":"The system prompt is built automatically. With Custom you write it yourself.",
+  "Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.":"Your résumé in PDF. The AI draws on its experience and projects in answers on your behalf.",
+  "Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.":"A document about the company and product in PDF. The AI relies on it for related questions.",
+  "Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.":"How many lines of recognized speech to keep on screen. 0 hides subtitles.",
+  "Что распознавать: звук собеседника, ваш микрофон или оба.":"Which audio to transcribe: the call, your mic, or both.",
+  "Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.":"How much recent conversation goes to the AI with each request. Less is faster and cheaper.",
+  "Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.":"Past questions and answers stay in context until you start a new conversation.",
+  "ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.":"The AI also sees a screenshot of your screen, useful for coding tasks.",
+  "Транскрипт, ответы и итог каждого созвона сохраняются в папку на диске.":"Each call's transcript, answers and summary are saved to a folder on disk.",
+  "Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.":"Also saves mic.wav and system.wav, about 115 MB per hour.",
+  "Проекты, фамилии и аббревиатуры через запятую.":"Projects, surnames and abbreviations, comma-separated.",
+  "Точное распознавание речи на видеокарте. Основной движок.":"Accurate speech-to-text on the GPU. The main engine.",
+  "Быстрый черновик на процессоре, пока готовится точный текст.":"A fast draft on the CPU while the accurate text is prepared.",
+  "Находит начало и конец фраз в потоке речи.":"Finds where phrases begin and end in the audio.",
+  "Определяет язык фразы: русский или английский.":"Detects each phrase's language: Russian or English.",
+  "Различает голоса, чтобы помечать говорящих в субтитрах.":"Tells voices apart to label speakers in subtitles.",
+  "Звуковой сервер: захват микрофона и звука звонка.":"Audio server: captures the mic and call audio.",
+  "Ускорение распознавания через Vulkan.":"GPU acceleration via Vulkan.",
+  "Запускает локальные модели без интернета.":"Runs local models offline.",
+  "Доступ GNOME к скриншотам и горячим клавишам.":"GNOME access for screenshots and global hotkeys.",
+  "Разрешите снимать экран один раз, чтобы не подтверждать каждый раз.":"Grant screen capture once so it isn't asked every time.",
+  "Как ИИ оформляет ответ: тезисы, подробно или живой речью, будто вы отвечаете вслух.":"How the AI shapes the answer: points, detailed, or natural speech as if you were saying it aloud.",
+  "Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.":"A short bio: name, experience, key projects. The AI uses it to answer in your voice.",
+  "Главная модель, которая отвечает на запросы.":"The main model that answers your requests.",
+  "Подключается, если основная недоступна или вернула ошибку.":"Steps in if the primary model is unavailable or returns an error.",
+  "Запускается офлайн, если нет интернета или облачные модели недоступны.":"Runs offline when there is no internet or cloud models are unavailable.",
+  "Гибрид: быстрый черновик на процессоре, затем точный текст на видеокарте.":"Hybrid: a fast draft on the CPU, then accurate text on the GPU.",
+  "Показывать быстрый черновик, пока готовится точный текст. Иначе строка появится только финальной.":"Show the fast draft while the accurate text is prepared. Otherwise the line appears only when final.",
+  "«Авто» определяет русский или английский в каждой фразе.":"Auto detects Russian or English in each phrase.",
+  "Подсказывают распознаванию термины выбранных тем, меньше ошибок в словах.":"Give the recognizer terms from the chosen topics, fewer word errors.",
+  "Чем запускать модели на вашем компьютере: Ollama тянет по имени, llama.cpp и LM Studio берут свой файл .gguf.":"What runs models on your machine: Ollama pulls by name, llama.cpp and LM Studio load your own .gguf file."
+};
+var PH={
+  "API-ключ":"API key",
+  "Имя модели или тег, напр. qwen3:8b":"Model name or tag, e.g. qwen3:8b",
+  "Проекты, фамилии и аббревиатуры через запятую":"Projects, surnames and abbreviations, comma-separated",
+  "Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную.":"The system prompt is built automatically from the call type, languages and your About me. Choose Custom to write your own."
+};
+
+function firstText(el){for(var n=el.firstChild;n;n=n.nextSibling){if(n.nodeType===3&&n.nodeValue.trim())return n;}return null;}
+var TXT=[],TIPS=[],PHS=[],OPTS=[],RELABEL=[];
+function regText(el){if(el.closest(".seg-lang"))return;if(el.hasAttribute&&el.hasAttribute("data-grant"))return;var n=firstText(el);if(!n)return;var k=n.nodeValue.trim();if(DICT[k]!=null)TXT.push({node:n,ru:n.nodeValue,en:DICT[k]});}
+[".nav .lab",".li .t",".li .s",".pickhead .t",".pickhead .s",".pick .pt",".pick .ps",".btn",".padd",".pchip",".chip",".about",".val",".srow .nm",".srow .size",".seg button"].forEach(function(sel){document.querySelectorAll(sel).forEach(regText);});
+document.querySelectorAll("[data-tip]").forEach(function(el){var k=el.getAttribute("data-tip");if(TIP[k]!=null)TIPS.push({el:el,ru:k,en:TIP[k]});});
+document.querySelectorAll("[placeholder]").forEach(function(el){var k=el.getAttribute("placeholder");if(PH[k]!=null)PHS.push({el:el,ru:k,en:PH[k]});});
+
+/* custom dropdowns (menu is position:fixed so it escapes list/body overflow) */
+function placeMenu(btn,menu){var r=btn.getBoundingClientRect();menu.style.width=r.width+"px";menu.style.left=r.left+"px";var below=window.innerHeight-r.bottom;if(below<250&&r.top>below){menu.style.top="auto";menu.style.bottom=(window.innerHeight-r.top+5)+"px";menu.style.transformOrigin="bottom center";}else{menu.style.bottom="auto";menu.style.top=(r.bottom+5)+"px";menu.style.transformOrigin="top center";}}
+document.querySelectorAll("select.sel").forEach(function(sel){var w=document.createElement("div");w.className="ddwrap";if(sel.classList.contains("wide"))w.classList.add("wide");if(sel.classList.contains("mdl"))w.classList.add("mdl");var b=document.createElement("button");b.type="button";b.className="dd-btn";var v=document.createElement("span");v.className="v";v.textContent=sel.options[sel.selectedIndex].textContent;var ic=document.createElement("span");ic.className="ic";ic.appendChild(mk("chev"));b.append(v,ic);var m=document.createElement("div");m.className="dd-menu";var opts=[];Array.prototype.forEach.call(sel.options,function(o,i){var ob=document.createElement("button");ob.type="button";ob.className="dd-opt";ob.textContent=o.textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");ob.addEventListener("click",function(){sel.selectedIndex=i;v.textContent=o.textContent;m.querySelectorAll(".dd-opt").forEach(function(x){x.removeAttribute("aria-selected")});ob.setAttribute("aria-selected","true");w.classList.remove("open");});m.appendChild(ob);opts.push(ob);
+  if(sel.hasAttribute("data-custom")&&o.textContent.trim().indexOf("Своя модель")===0){ob.addEventListener("click",function(){enterCustom(w,sel,v);});}
+  var tn=o.firstChild;var kk=o.textContent.trim();if(DICT[kk]!=null)OPTS.push({node:tn,ru:tn?tn.nodeValue:o.textContent,en:DICT[kk]});});
+b.addEventListener("click",function(e){e.stopPropagation();var op=!w.classList.contains("open");closeDD();if(op){placeMenu(b,m);w.classList.add("open");}});sel.parentNode.insertBefore(w,sel);w.append(b,m);sel.style.display="none";w.appendChild(sel);
+RELABEL.push(function(){v.textContent=sel.options[sel.selectedIndex].textContent;opts.forEach(function(ob,i){ob.textContent=sel.options[i].textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");else ob.removeAttribute("aria-selected");});});});
+function closeDD(){document.querySelectorAll(".ddwrap.open").forEach(function(w){w.classList.remove("open")});}
+document.addEventListener("click",closeDD);
+document.querySelectorAll(".body").forEach(function(b){b.addEventListener("scroll",function(){closeDD();hideTip();});});
+window.addEventListener("resize",function(){closeDD();hideTip();});
+
+/* tabs */
+var tabs=document.querySelectorAll(".nav button[data-s]");tabs.forEach(function(b){b.addEventListener("click",function(){tabs.forEach(function(x){x.setAttribute("aria-selected","false")});b.setAttribute("aria-selected","true");var s=b.getAttribute("data-s");closeDD();document.querySelectorAll(".pane").forEach(function(p){p.hidden=p.getAttribute("data-pane")!==s;});document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true)});});});
+
+/* segmented */
+function seg(g,i){var ind=g.querySelector(".ind"),a=g.querySelector('button[aria-pressed=true]')||g.querySelector("button");if(!ind||!a||!a.offsetWidth)return;if(i)ind.style.transition="none";ind.style.left=a.offsetLeft+"px";ind.style.top=a.offsetTop+"px";ind.style.width=a.offsetWidth+"px";ind.style.height=a.offsetHeight+"px";ind.style.opacity="1";if(i){void ind.offsetWidth;ind.style.transition="";}}
+document.querySelectorAll(".seg").forEach(function(g){var ind=document.createElement("span");ind.className="ind";g.insertBefore(ind,g.firstChild);g.querySelectorAll("button").forEach(function(b,i){b.addEventListener("click",function(){g.querySelectorAll("button").forEach(function(x){x.setAttribute("aria-pressed","false")});b.setAttribute("aria-pressed","true");seg(g);if(g.classList.contains("seg-lang"))setLang(i===1?"en":"ru");if(g.classList.contains("seg-os"))renderKeys(["linux","mac","win"][i]);});});seg(g,true);});
+window.addEventListener("resize",function(){document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true)})});
+
+/* toggle whole row */
+document.querySelectorAll(".li.tap[data-sw]").forEach(function(r){var i=r.querySelector(".sw input");if(!i)return;r.addEventListener("click",function(e){if(e.target.closest(".help")||e.target.closest(".sw")||i.disabled)return;i.checked=!i.checked;i.dispatchEvent(new Event("change",{bubbles:true}));});});
+var pg=document.querySelector("[data-prompt]");if(pg){var box=document.querySelector("[data-promptbox]");pg.querySelectorAll("button").forEach(function(b,i){b.addEventListener("click",function(){if(box)box.disabled=(i===0);});});}
+document.querySelectorAll(".profiles .pchip").forEach(function(ch){ch.addEventListener("click",function(e){if(e.target.closest(".pdel"))return;document.querySelectorAll(".profiles .pchip").forEach(function(x){x.classList.remove("active")});ch.classList.add("active");});});
+var rp=document.querySelector('[data-parent=rec]'),rc=document.querySelector('[data-child=rec]');if(rp&&rc)rp.addEventListener("change",function(){var on=rp.checked;rc.disabled=!on;rc.closest(".li").classList.toggle("disabled",!on);if(!on)rc.checked=false;});
+
+/* language switch */
+var lang="ru";var STR={ru:{allow:"Разрешить",allowed:"разрешено",requesting:" Запрашиваю…"},en:{allow:"Allow",allowed:"allowed",requesting:" Requesting…"}};
+function sizeL(s){return lang==="en"?s.replace("МБ","MB").replace("КБ","KB").replace("ГБ","GB"):s;}
+function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
+  TXT.forEach(function(it){it.node.nodeValue=en?it.en:it.ru;});
+  OPTS.forEach(function(it){if(it.node)it.node.nodeValue=en?it.en:it.ru;});
+  TIPS.forEach(function(it){it.el.setAttribute("data-tip",en?it.en:it.ru);});
+  PHS.forEach(function(it){it.el.placeholder=en?it.en:it.ru;});
+  RELABEL.forEach(function(f){f();});
+  var pb=document.querySelector("[data-grant]");
+  if(pb&&!pb.disabled){if(pb.className==="btn")pb.textContent=STR[l].allow;else if(pb.className==="btn-link")pb.textContent=STR[l].allowed;}
+  document.documentElement.lang=l;
+  document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true);});
+}
+
+/* setup sims */
+function swap(row,cls){row.querySelector(".dot").className="dot "+cls;}
+function wireDL(btn){btn.addEventListener("click",function(){var row=btn.closest(".srow"),size=btn.getAttribute("data-size")||"";var pr=document.createElement("div");pr.className="prog";var bar=document.createElement("div");bar.className="bar";var f=document.createElement("i");bar.appendChild(f);var pct=document.createElement("span");pct.className="pct";pct.textContent="0%";pr.append(bar,pct);btn.replaceWith(pr);var p=0,t=setInterval(function(){p=Math.min(100,p+Math.random()*11+4);f.style.width=p+"%";pct.textContent=Math.round(p)+"%";if(p>=100){clearInterval(t);setTimeout(function(){swap(row,"ok");var s=document.createElement("span");s.className="size";s.textContent=sizeL(size);pr.replaceWith(s);},240);}},170);});}
+document.querySelectorAll(".srow .dl").forEach(wireDL);
+var perm=document.querySelector("[data-perm]");if(perm){var pgb=perm.querySelector("[data-grant]");if(pgb)pgb.addEventListener("click",function(){var ld=document.createElement("span");ld.className="spinner";ld.style.width="16px";ld.style.height="16px";ld.style.color="var(--accent)";pgb.replaceWith(ld);setTimeout(function(){swap(perm,"ok");ld.remove();},1500);});}
+
+/* ---- shared icon/button helpers ---- */
+function iconEl(id){var s=document.createElement("span");s.className="ic";s.appendChild(mk(id));return s;}
+function spinEl(){var s=document.createElement("span");s.className="spinner";return s;}
+function setBusy(btn){btn.disabled=true;btn.classList.remove("ok","bad");btn.replaceChildren(spinEl());}
+function setRes(btn,id,cls){btn.disabled=false;btn.classList.remove("ok","bad");if(cls)btn.classList.add(cls);btn.replaceChildren(iconEl(id));}
+
+/* ---- models: custom model entry ---- */
+function enterCustom(w,sel,v){if(w.style.display==="none")return;var box=document.createElement("div");box.className="custbox";box.style.width=w.offsetWidth+"px";var inp=document.createElement("input");inp.className="inp cust";inp.placeholder=lang==="en"?"Custom model id":"Свой id модели";var back=document.createElement("button");back.type="button";back.className="iconbtn";back.title=lang==="en"?"Back":"Назад";back.appendChild(iconEl("back"));box.append(inp,back);w.style.display="none";w.parentNode.insertBefore(box,w);inp.focus();back.addEventListener("click",function(){box.remove();w.style.display="";sel.selectedIndex=0;v.textContent=sel.options[0].textContent;});}
+
+/* ---- models: save key + test connection (mock) ---- */
+document.querySelectorAll("[data-save]").forEach(function(btn){btn.addEventListener("click",function(){setBusy(btn);setTimeout(function(){setRes(btn,"check","ok");},800);});});
+document.querySelectorAll(".prov[data-saved]").forEach(function(row){var sb=row.querySelector("[data-save]");if(sb)setRes(sb,"check","ok");var ki=row.querySelector(".key");if(ki){ki.value="";ki.placeholder="••••••••••••";}});
+function wireTest(btn){btn.addEventListener("click",function(){setBusy(btn);setTimeout(function(){var good=Math.random()>0.25;setRes(btn,good?"check":"x",good?"ok":"bad");setTimeout(function(){setRes(btn,"plug");},1500);},1100);});}
+document.querySelectorAll("[data-test]").forEach(wireTest);
+document.querySelectorAll("[data-addfile]").forEach(function(btn){btn.addEventListener("click",function(){var add=btn.closest(".addrow"),list=add.parentNode;var names=["mistral-7b.Q4_K_M.gguf","phi-4.Q5_K_M.gguf","qwen2.5-14b.Q4_K_M.gguf","llama-3.1-8b.Q6_K.gguf"];var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot ok";var nm=document.createElement("span");nm.className="nm";nm.textContent=names[Math.floor(Math.random()*names.length)];var sz=document.createElement("span");sz.className="size";sz.textContent="GGUF";var t=document.createElement("button");t.className="iconbtn";t.setAttribute("data-test","");t.title=lang==="en"?"Check":"Проверить";t.appendChild(iconEl("plug"));row.append(dot,nm,sz,t);list.insertBefore(row,add);wireTest(t);});});
+
+/* ---- local models: add custom ---- */
+document.querySelectorAll("[data-addmdl]").forEach(function(btn){btn.addEventListener("click",function(){var inp=btn.parentNode.querySelector(".inp");var name=(inp.value||"").trim();if(!name)return;var add=btn.closest(".addrow"),list=add.parentNode;var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot no";var nm=document.createElement("span");nm.className="nm";nm.textContent=name;var dl=document.createElement("button");dl.className="dl";dl.setAttribute("data-size","4.2 ГБ");dl.appendChild(iconEl("download"));row.append(dot,nm,dl);list.insertBefore(row,add);wireDL(dl);inp.value="";inp.focus();});});
+
+/* ---- history row actions (mock) ---- */
+document.querySelectorAll("[data-histdel]").forEach(function(b){b.addEventListener("click",function(){var li=b.closest(".li");li.style.transition="opacity .18s";li.style.opacity="0";setTimeout(function(){li.remove();},180);});});
+document.querySelectorAll("[data-histredo]").forEach(function(b){b.addEventListener("click",function(){if(b.disabled)return;setBusy(b);setTimeout(function(){setRes(b,"retr");},1400);});});
+
+/* ---- info: check updates (mock) ---- */
+var uc=document.querySelector("[data-updcheck]");if(uc)uc.addEventListener("click",function(){setBusy(uc);setTimeout(function(){setRes(uc,"check","ok");uc.title=lang==="en"?"Up to date":"Актуально";},1200);});
+
+/* ---- hotkeys: keycaps per OS (TEMP preview, remove before wiring) ---- */
+var MACTXT={Alt:"Opt",Meta:"Cmd"};
+var MACICON={Ctrl:"ctrl",Alt:"opt",Shift:"shift",Meta:"cmd"};
+var curOS="linux",capturing=null;
+function dispTok(t){return (curOS==="mac"&&MACTXT[t])?MACTXT[t]:t;}
+function kcap(tok){var k=document.createElement("span");k.className="kbd";if(curOS==="mac"&&MACICON[tok]){k.classList.add("kcap-ic");k.title=tok;var ic=document.createElement("span");ic.className="kcap";ic.appendChild(mk(MACICON[tok]));k.appendChild(ic);}else{k.textContent=tok;}return k;}
+function renderKeys(os){curOS=os;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.replaceChildren();ct.getAttribute("data-keys").split("|").forEach(function(combo,ci){var g=document.createElement("span");g.className="keygrp";g.setAttribute("data-ci",ci);g.title=lang==="en"?"Click to rebind":"Изменить сочетание";combo.split("+").forEach(function(tok){g.appendChild(kcap(tok));});g.addEventListener("click",function(e){e.stopPropagation();startCapture(ct,g);});ct.appendChild(g);});});var gt=document.querySelector("[data-gnome]");if(gt)gt.style.display=(os==="linux")?"":"none";}
+function normKey(e){var c=e.code||"";var m=/^Key([A-Z])$/.exec(c);if(m)return m[1];m=/^Digit(\d)$/.exec(c);if(m)return m[1];if(/^F\d{1,2}$/.test(c))return c;var M={Space:"Space",Enter:"Return",ArrowUp:"Up",ArrowDown:"Down",ArrowLeft:"Left",ArrowRight:"Right",Comma:",",Period:".",Equal:"=",Minus:"−",BracketLeft:"[",BracketRight:"]",Slash:"/",Backslash:"\\",Semicolon:";",Quote:"'",Backquote:"`"};if(M[c])return M[c];var k=e.key;if(k===" ")return"Space";if(k==="Enter")return"Return";if(k&&k.length===1)return k.toUpperCase();return k||c;}
+function startCapture(ct,g){if(capturing)cancelCapture();capturing={ct:ct,ci:+g.getAttribute("data-ci"),g:g};g.classList.add("capturing");g.replaceChildren();var p=document.createElement("span");p.className="kbd cap";p.textContent=lang==="en"?"Press…":"Нажмите…";g.appendChild(p);capturing.p=p;document.addEventListener("keydown",onCapKey,true);document.addEventListener("click",capOff,true);}
+function capOff(e){if(capturing&&!capturing.g.contains(e.target))cancelCapture();}
+function fillGroup(ct,g){g.classList.remove("capturing");g.replaceChildren();var combo=ct.getAttribute("data-keys").split("|")[+g.getAttribute("data-ci")];combo.split("+").forEach(function(tok){g.appendChild(kcap(tok));});}
+function cancelCapture(){if(!capturing)return;document.removeEventListener("keydown",onCapKey,true);document.removeEventListener("click",capOff,true);var cap=capturing;capturing=null;fillGroup(cap.ct,cap.g);}
+function onCapKey(e){if(!capturing)return;e.preventDefault();e.stopPropagation();if(e.key==="Escape"){cancelCapture();return;}var mods=[];if(e.ctrlKey)mods.push("Ctrl");if(e.altKey)mods.push("Alt");if(e.shiftKey)mods.push("Shift");if(e.metaKey)mods.push("Meta");var isMod=(e.key==="Control"||e.key==="Alt"||e.key==="Shift"||e.key==="Meta"||e.key==="OS");if(isMod){capturing.p.classList.remove("bad");capturing.p.textContent=mods.map(dispTok).join(curOS==="mac"?"":"+")||(lang==="en"?"Press…":"Нажмите…");return;}var key=normKey(e);if(!mods.length&&!/^F\d{1,2}$/.test(key)){capturing.p.classList.add("bad");capturing.p.textContent=lang==="en"?"Add Ctrl / Alt / Shift / ⌘":"Добавьте Ctrl / Alt / Shift / ⌘";return;}finishCapture(mods.concat([key]).join("+"));}
+function finishCapture(combo){var conflict=null;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.getAttribute("data-keys").split("|").forEach(function(c,ci){if(ct===capturing.ct&&ci===capturing.ci)return;if(c.toLowerCase()===combo.toLowerCase()){var t=ct.closest(".li").querySelector(".t");conflict=t?t.textContent:"?";}});});if(conflict){capturing.p.classList.add("bad");capturing.p.textContent=(lang==="en"?"Used: ":"Занято: ")+conflict;var cap=capturing;setTimeout(function(){if(capturing===cap)cancelCapture();},1700);return;}var parts=capturing.ct.getAttribute("data-keys").split("|");parts[capturing.ci]=combo;capturing.ct.setAttribute("data-keys",parts.join("|"));document.removeEventListener("keydown",onCapKey,true);document.removeEventListener("click",capOff,true);var cap=capturing;capturing=null;fillGroup(cap.ct,cap.g);}
+renderKeys("linux");
+})();
+</script>
+</body>
+</html>
