@@ -206,17 +206,17 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="body">
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Язык интерфейса</div></div><div class="ct"><div class="seg seg-lang"><button aria-pressed="true">Русский</button><button aria-pressed="false">English</button></div></div></div>
-          <div class="li"><div class="ld"><div class="t">Строк субтитров<span class="help" data-tip="Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.">?</span></div></div><div class="ct"><div class="seg"><button aria-pressed="false">0</button><button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">3</button><button aria-pressed="false">4</button></div></div></div>
+          <div class="li"><div class="ld"><div class="t">Строк субтитров<span class="help" data-tip="Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.">?</span></div></div><div class="ct"><div class="seg" data-set="subtitle_lines"><button aria-pressed="false">0</button><button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">3</button><button aria-pressed="false">4</button></div></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Глубина контекста<span class="help" data-tip="Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.">?</span></div></div><div class="ct"><select class="sel"><option>Весь созвон</option><option>Последняя минута</option><option>Последние 5 минут</option></select></div></div>
-          <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" checked><span class="tr"></span><span class="kn"></span></label></div></div>
-          <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel" data-set="source"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Глубина контекста<span class="help" data-tip="Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.">?</span></div></div><div class="ct"><select class="sel" data-set="context_secs"><option>Весь созвон</option><option>Последняя минута</option><option>Последние 5 минут</option></select></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="remember" checked><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li tap" data-sw><div class="ld"><div class="t">Сохранять историю созвонов<span class="help" data-tip="Транскрипт, ответы и итог каждого созвона сохраняются в папку на диске.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-parent="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
-          <div class="li tap disabled" data-sw><div class="ld"><div class="t">Записывать звук созвона<span class="help" data-tip="Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" disabled data-child="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Сохранять историю созвонов<span class="help" data-tip="Транскрипт, ответы и итог каждого созвона сохраняются в папку на диске.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="save_sessions" data-parent="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li tap disabled" data-sw><div class="ld"><div class="t">Записывать звук созвона<span class="help" data-tip="Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="record_sound" disabled data-child="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Положение и размер</div><div class="s">Вернуть окно в угол и сбросить размер.</div></div><div class="ct"><button class="btn"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
@@ -305,8 +305,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
     <section class="pane" data-pane="keys" hidden>
       <div class="head"><h2>Горячие клавиши</h2></div>
       <div class="body">
-        <!-- TEMP: превью клавиш под разные ОС, убрать перед вайрингом -->
-        <div class="toolbar" data-ostemp style="margin-bottom:14px"><div class="seg seg-os"><button aria-pressed="true">Linux</button><button aria-pressed="false">macOS</button><button aria-pressed="false">Windows</button></div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Ответ по разговору</div></div><div class="ct" data-keys="Ctrl+Alt+Space"></div></div>
           <div class="li"><div class="ld"><div class="t">Ввести вопрос</div></div><div class="ct" data-keys="Ctrl+Alt+Return"></div></div>
@@ -551,7 +549,7 @@ var tabs=document.querySelectorAll(".nav button[data-s]");tabs.forEach(function(
 
 /* segmented */
 function seg(g,i){var ind=g.querySelector(".ind"),a=g.querySelector('button[aria-pressed=true]')||g.querySelector("button");if(!ind||!a||!a.offsetWidth)return;if(i)ind.style.transition="none";ind.style.left=a.offsetLeft+"px";ind.style.top=a.offsetTop+"px";ind.style.width=a.offsetWidth+"px";ind.style.height=a.offsetHeight+"px";ind.style.opacity="1";if(i){void ind.offsetWidth;ind.style.transition="";}}
-document.querySelectorAll(".seg").forEach(function(g){var ind=document.createElement("span");ind.className="ind";g.insertBefore(ind,g.firstChild);g.querySelectorAll("button").forEach(function(b,i){b.addEventListener("click",function(){g.querySelectorAll("button").forEach(function(x){x.setAttribute("aria-pressed","false")});b.setAttribute("aria-pressed","true");seg(g);if(g.classList.contains("seg-lang"))setLang(i===1?"en":"ru");if(g.classList.contains("seg-os"))renderKeys(["linux","mac","win"][i]);});});seg(g,true);});
+document.querySelectorAll(".seg").forEach(function(g){var ind=document.createElement("span");ind.className="ind";g.insertBefore(ind,g.firstChild);g.querySelectorAll("button").forEach(function(b,i){b.addEventListener("click",function(){g.querySelectorAll("button").forEach(function(x){x.setAttribute("aria-pressed","false")});b.setAttribute("aria-pressed","true");seg(g);if(g.classList.contains("seg-lang"))setLang(i===1?"en":"ru");});});seg(g,true);});
 window.addEventListener("resize",function(){document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true)})});
 
 /* toggle whole row */
@@ -607,7 +605,7 @@ document.querySelectorAll("[data-histredo]").forEach(function(b){b.addEventListe
 /* ---- info: check updates (mock) ---- */
 var uc=document.querySelector("[data-updcheck]");if(uc)uc.addEventListener("click",function(){setBusy(uc);setTimeout(function(){setRes(uc,"check","ok");uc.title=lang==="en"?"Up to date":"Актуально";},1200);});
 
-/* ---- hotkeys: keycaps per OS (TEMP preview, remove before wiring) ---- */
+/* ---- hotkeys: keycaps + rebind ---- */
 var MACTXT={Alt:"Opt",Meta:"Cmd"};
 var MACICON={Ctrl:"ctrl",Alt:"opt",Shift:"shift",Meta:"cmd"};
 var curOS="linux",capturing=null;
@@ -622,6 +620,46 @@ function cancelCapture(){if(!capturing)return;document.removeEventListener("keyd
 function onCapKey(e){if(!capturing)return;e.preventDefault();e.stopPropagation();if(e.key==="Escape"){cancelCapture();return;}var mods=[];if(e.ctrlKey)mods.push("Ctrl");if(e.altKey)mods.push("Alt");if(e.shiftKey)mods.push("Shift");if(e.metaKey)mods.push("Meta");var isMod=(e.key==="Control"||e.key==="Alt"||e.key==="Shift"||e.key==="Meta"||e.key==="OS");if(isMod){capturing.p.classList.remove("bad");capturing.p.textContent=mods.map(dispTok).join(curOS==="mac"?"":"+")||(lang==="en"?"Press…":"Нажмите…");return;}var key=normKey(e);if(!mods.length&&!/^F\d{1,2}$/.test(key)){capturing.p.classList.add("bad");capturing.p.textContent=lang==="en"?"Add Ctrl / Alt / Shift / ⌘":"Добавьте Ctrl / Alt / Shift / ⌘";return;}finishCapture(mods.concat([key]).join("+"));}
 function finishCapture(combo){var conflict=null;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.getAttribute("data-keys").split("|").forEach(function(c,ci){if(ct===capturing.ct&&ci===capturing.ci)return;if(c.toLowerCase()===combo.toLowerCase()){var t=ct.closest(".li").querySelector(".t");conflict=t?t.textContent:"?";}});});if(conflict){capturing.p.classList.add("bad");capturing.p.textContent=(lang==="en"?"Used: ":"Занято: ")+conflict;var cap=capturing;setTimeout(function(){if(capturing===cap)cancelCapture();},1700);return;}var parts=capturing.ct.getAttribute("data-keys").split("|");parts[capturing.ci]=combo;capturing.ct.setAttribute("data-keys",parts.join("|"));document.removeEventListener("keydown",onCapKey,true);document.removeEventListener("click",capOff,true);var cap=capturing;capturing=null;fillGroup(cap.ct,cap.g);}
 renderKeys("linux");
+
+/* ---- settings <-> backend bridge (General pane) ---- */
+(function(){
+  var post=(window.ipc&&window.ipc.postMessage)?function(m){window.ipc.postMessage(m);}:null;
+  var SRC_IDX={mic:0,both:1,system:2}, IDX_SRC=["mic","both","system"];
+  var CTX_IDX={0:0,60:1,300:2}, IDX_CTX=[0,60,300];
+  var loading=false, touched={};
+  function q(s){return document.querySelector(s);}
+  function setSeg(g,i){if(!g)return;g.querySelectorAll("button").forEach(function(b,idx){b.setAttribute("aria-pressed",idx===i?"true":"false");});if(typeof seg==="function")seg(g);}
+  function segIdx(g){var bs=[].slice.call(g.querySelectorAll("button"));return bs.findIndex(function(b){return b.getAttribute("aria-pressed")==="true";});}
+  function setDrop(sel,i){if(!sel||i<0||i>=sel.options.length)return;sel.selectedIndex=i;var w=sel.closest(".ddwrap");if(!w)return;var v=w.querySelector(".dd-btn .v");if(v)v.textContent=sel.options[i].textContent;w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o,idx){if(idx===i)o.setAttribute("aria-selected","true");else o.removeAttribute("aria-selected");});}
+  function applyGeneral(d){
+    loading=true; touched={};
+    var ls=q(".seg-lang"); if(ls&&d.language!=null){var li=(d.language==="ru")?0:1; setSeg(ls,li); if(typeof setLang==="function")setLang(li===0?"ru":"en");}
+    var ss=q('[data-set=subtitle_lines]'); if(ss&&d.subtitle_lines!=null){setSeg(ss,Math.max(0,Math.min(4,d.subtitle_lines|0)));}
+    var src=q('[data-set=source]'); if(src&&d.source!=null){setDrop(src,SRC_IDX[d.source]!=null?SRC_IDX[d.source]:1);}
+    var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
+    ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    loading=false;
+  }
+  // Only fields the user actually changed are sent, so a value the UI cannot represent
+  // (language "auto", a context depth or subtitle count outside the offered options) is left
+  // untouched in settings.toml instead of being normalised to a nearest choice on save.
+  function gather(){
+    var o={};
+    if(touched.language){var ls=q(".seg-lang"); if(ls)o.language=(segIdx(ls)===0?"ru":"en");}
+    if(touched.subtitle_lines){var ss=q('[data-set=subtitle_lines]'); if(ss)o.subtitle_lines=Math.max(0,segIdx(ss));}
+    if(touched.source){var src=q('[data-set=source]'); if(src&&src.selectedIndex>=0)o.source=IDX_SRC[src.selectedIndex];}
+    if(touched.context_secs){var ctx=q('[data-set=context_secs]'); if(ctx&&ctx.selectedIndex>=0)o.context_secs=IDX_CTX[ctx.selectedIndex];}
+    ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    return o;
+  }
+  var timer=null;
+  function push(){ if(!post||loading)return; clearTimeout(timer); timer=setTimeout(function(){post("settings "+JSON.stringify(gather()));},140); }
+  window.__lmaSettings={load:applyGeneral};
+  ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
+  [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  if(post)post("ready");
+})();
 })();
 </script>
 </body>
