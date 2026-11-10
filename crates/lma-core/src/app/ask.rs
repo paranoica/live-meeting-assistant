@@ -1,9 +1,5 @@
-//! One ask: what goes into the prompt, within which budget, and how the answer streams in.
-
 use super::*;
 
-/// What the first provider that would answer may be sent, and what a local model that takes
-/// over from it may, when one can: the smallest window among them, to be safe.
 pub(super) fn budgets(
     cfg: &Config,
     windows: &std::collections::HashMap<String, usize>,
@@ -28,7 +24,6 @@ pub(super) fn budgets(
     (first, after)
 }
 
-/// Ollama's address and the model, when a local model is the first provider that would answer.
 pub fn local_model(cfg: &Config) -> Option<(String, String)> {
     let usable = cfg
         .ordered_providers()
@@ -39,56 +34,50 @@ pub fn local_model(cfg: &Config) -> Option<(String, String)> {
         .flatten()
 }
 
-/// One ask, once the words said before it are in.
 pub(super) struct AskJob<'a> {
     pub(super) kind: AskKind,
     pub(super) find_question: bool,
     pub(super) llm: &'a crate::config::LlmConfig,
-    /// The meeting clock's start.
+
     pub(super) started: Instant,
-    /// The newest utterance said before the ask.
+
     pub(super) upto: u64,
-    /// When the ask was made.
+
     pub(super) began: Instant,
     pub(super) budget: Budget,
-    /// For a local model that takes over, when one can.
+
     pub(super) fallback: Option<Budget>,
-    /// Whether a screenshot may go with it.
+
     pub(super) image: bool,
-    /// A question the participant typed, asked instead of the one heard last.
+
     pub(super) typed: Option<String>,
-    /// Where the current session began on the meeting clock; nothing before it is read.
+
     pub(super) from: Duration,
-    /// The whole session, whatever `context_secs` says: a summary.
+
     pub(super) whole: bool,
-    /// Set when the transcript had to be cut to fit.
+
     pub(super) cut: Arc<AtomicBool>,
 }
 
-/// How much of each part one ask may send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
-    /// Of each document.
     pub docs: usize,
-    /// Of earlier answers.
+
     pub(super) history: usize,
-    /// Of the whole prompt; the transcript gets what is left.
+
     pub(super) total: Option<usize>,
-    /// The transcript always gets this much, however long the rest is.
+
     pub(super) floor: usize,
 }
 
 impl Budget {
     pub(super) const CLOUD: Self =
         Self { docs: crate::config::DOC_CHARS, history: HISTORY_CHARS, total: None, floor: 0 };
-    /// A screenshot counts as this much text: Gemma 3 takes 256 tokens per image.
+
     pub(super) const IMAGE: usize = 600;
-    /// The headings and notes `build_prompt` puts around the parts.
+
     pub(super) const FRAME: usize = 300;
 
-    /// For a local model with a window of `tokens`. Ollama drops the middle of a longer prompt,
-    /// system prompt and question with it. Russian, English and transcripts measured 2.2 to 3
-    /// characters a token on Gemma 3 and Qwen 2.5.
     pub fn local(tokens: usize) -> Self {
         let total = tokens.saturating_sub(crate::local::ANSWER_TOKENS as usize) * 22 / 10;
         Self {
@@ -99,7 +88,6 @@ impl Budget {
         }
     }
 
-    /// How long the transcript may be when the rest of the prompt takes `used` characters.
     pub(super) fn transcript(&self, used: usize, max: usize) -> usize {
         match self.total {
             None => max,
@@ -108,11 +96,10 @@ impl Budget {
     }
 }
 
-/// What an ask sends from the transcript.
 pub(super) struct Said {
     pub(super) question: Option<String>,
     pub(super) text: String,
-    /// Utterances that went in as drafts, with their draft text.
+
     pub(super) drafts: Vec<(u64, String)>,
 }
 
@@ -125,13 +112,10 @@ impl AskJob<'_> {
         self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten()
     }
 
-    /// The last few lines, to tell the language of the meeting now.
     pub(super) fn recent(&self, transcript: &Mutex<Transcript>) -> String {
         transcript.lock().expect("transcript lock").last_words(3)
     }
 
-    /// The system prompt, the task and the transcript for this ask, as the transcript is now,
-    /// within the budget: documents give way before the transcript drops below its floor.
     pub(super) fn compose(
         &self,
         budget: Budget,
@@ -160,15 +144,13 @@ impl AskJob<'_> {
             if over == 0 || docs == 0 {
                 break (system, used);
             }
-            // Two documents share the cut.
+
             docs = docs.saturating_sub(over.div_ceil(2));
         };
         let said = self.read(transcript, budget.transcript(used, llm.max_transcript_chars));
         (system, task, said)
     }
 
-    /// The prompt for the first provider, with its local variant when a local model may take
-    /// over, and what went into it.
     pub(super) fn prompt(
         &self,
         transcript: &Mutex<Transcript>,
@@ -208,9 +190,6 @@ impl AskJob<'_> {
     }
 }
 
-/// Asks and streams the answer into the hub. With `wait_for = "speculate"` it asks with the
-/// drafts at once; if the accurate text then changes a term in them before any answer text has
-/// come, that request is dropped and the question asked again, once, with the accurate text.
 pub(super) async fn answer(
     job: AskJob<'_>,
     hub: &Hub,
@@ -233,7 +212,7 @@ pub(super) async fn answer(
             return false;
         }
         let tr = transcript.lock().expect("transcript lock");
-        // Together, so a one-word filler does not count as a fifth of what was said.
+
         let draft: Vec<&str> = said.drafts.iter().map(|(_, d)| d.as_str()).collect();
         let now: Vec<&str> =
             said.drafts.iter().map(|(id, d)| tr.text_of(*id).unwrap_or(d)).collect();
@@ -242,7 +221,6 @@ pub(super) async fn answer(
     match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
         Some(result) => result,
         None => {
-            // The question itself may be one of the words that changed.
             let asked = job.question(transcript);
             let (prompt, again) = job.prompt(transcript, asked.as_deref(), &history, image);
             tracing::info!("the accurate text changed a term; asking again");
@@ -253,8 +231,6 @@ pub(super) async fn answer(
     }
 }
 
-/// Streams one request into the hub. `None` when `restart` said yes before any answer text
-/// came; the request is dropped then.
 pub(super) async fn stream(
     router: &Router,
     prompt: &crate::llm::Prompt,
@@ -263,8 +239,6 @@ pub(super) async fn stream(
     current: &(dyn Fn() -> bool + Sync),
     restart: Option<impl std::future::Future<Output = bool>>,
 ) -> Option<Result<(), crate::llm::LlmError>> {
-    // Consumed in this same task: aborting a superseded ask must also drop its queued
-    // deltas, or they would land in the next answer.
     let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
     let ask = router.ask(prompt, tx);
     tokio::pin!(ask);
@@ -278,7 +252,7 @@ pub(super) async fn stream(
     let (mut result, mut texted, mut watching) = (None, false, true);
     loop {
         tokio::select! {
-            // Events first: a delta already sent means the answer has begun.
+
             biased;
             ev = rx.recv() => {
                 let Some(ev) = ev else { break };
@@ -317,8 +291,6 @@ pub(super) async fn stream(
     Some(result.unwrap_or(Ok(())))
 }
 
-/// Shows the overlay again when dropped, so an ask cancelled mid-screenshot cannot leave it
-/// hidden.
 pub(super) struct ShowOnDrop<'a>(Option<&'a Shell>);
 
 impl Drop for ShowOnDrop<'_> {
@@ -329,12 +301,13 @@ impl Drop for ShowOnDrop<'_> {
     }
 }
 
-/// Hides the overlay for the shot so the model sees the screen, not our own panel.
 pub(super) async fn grab_screen(
     conn: &ashpd::zbus::Connection,
     ui: Option<&Shell>,
     max_edge: u32,
+    hide_overlay: bool,
 ) -> Option<Vec<u8>> {
+    let ui = if hide_overlay { ui } else { None };
     let shown = ShowOnDrop(ui);
     if let Some(ui) = ui {
         let _ = ui.send(ShellEvent::ShotHide);
@@ -370,10 +343,6 @@ pub(super) async fn grab_screen(
     }
 }
 
-/// Shrinks the image so its longest edge is at most `max_edge`; smaller images pass unchanged.
-///
-/// # Errors
-/// When the bytes are not a PNG.
 pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
     let (w, h) = (img.width(), img.height());
@@ -389,9 +358,6 @@ pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-/// Earlier turns in `budget` characters, oldest first. The newest one always comes, cut to
-/// fit, since a follow-up is most likely about it; older ones come whole or not at all.
-/// Turns with no answer are skipped.
 pub(super) fn render_history(history: &[Turn], budget: usize) -> String {
     let mut parts = Vec::new();
     let mut used = 0;
@@ -419,15 +385,12 @@ pub(super) fn render_history(history: &[Turn], budget: usize) -> String {
     parts.concat()
 }
 
-/// How much of earlier turns goes into one ask; the newest are kept.
 pub const HISTORY_CHARS: usize = 12_000;
 
-/// What a Hint asks for when nobody asked Me anything.
 pub(super) const NOTES_TASK: &str = "Nobody asked the participant (Me) a question just now. In two short \
 lines note what the other side (Them) said last. These are notes for Me to read, not words to \
 say: no first person, no greeting, no reply.";
 
-/// "Russian" or "English" by the letters of `text`; `None` when it has none.
 pub(super) fn language_of(text: &str) -> Option<&'static str> {
     let letters = text.chars().filter(|c| c.is_alphabetic());
     let (mut ru, mut other) = (0, 0);
@@ -436,14 +399,12 @@ pub(super) fn language_of(text: &str) -> Option<&'static str> {
     }
     match (ru, other) {
         (0, 0) => None,
-        // Latin terms are common inside Russian speech.
+
         (ru, other) if ru * 3 >= other => Some("Russian"),
         _ => Some("English"),
     }
 }
 
-/// The task for a question the participant typed: it is theirs, not the other side's, and the
-/// meeting is only context for it.
 pub(super) fn typed_task(question: &str, auto_language: bool) -> String {
     let mut out = format!(
         "The participant (Me) asks you directly, not the other side of the call: \"{}\"\n\
@@ -457,11 +418,6 @@ pub(super) fn typed_task(question: &str, auto_language: bool) -> String {
     out
 }
 
-/// The Hint task with what the transcript says about the question: the question itself and its
-/// language when one was found, or that none was when it was looked for. Small models otherwise
-/// answer an older question, answer in the meeting's language, or reply where nothing was asked.
-/// `recent` is the last few lines, for the language of notes; `auto_language` is off when the
-/// answer language is fixed in the settings.
 pub fn pointed(
     task: &str,
     question: Option<&str>,
@@ -474,11 +430,11 @@ pub fn pointed(
             let q = q.trim();
             (format!("{task}\n\nThe question to answer now: \"{q}\""), language_of(q))
         }
-        // Told after the default task, which is all about replying, models still replied.
+
         None if searched && crate::presets::replies(task) => {
             (NOTES_TASK.to_owned(), language_of(recent))
         }
-        // A built-in task that is notes already, the meeting one, stays as it is.
+
         None if searched && crate::presets::builtin(task) => (task.to_owned(), language_of(recent)),
         None if searched => (format!("{task}\n\n{NOTES_TASK}"), language_of(recent)),
         None => return task.to_owned(),
@@ -489,7 +445,6 @@ pub fn pointed(
     out
 }
 
-/// `earlier` is the conversation so far, from `render_history`.
 pub fn build_prompt(
     system: &str,
     task: &str,

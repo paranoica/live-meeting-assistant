@@ -1,5 +1,3 @@
-//! `~/.config/lma/config.toml`: every setting has a default, the file is optional.
-
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -18,13 +16,11 @@ pub struct Config {
     pub session: SessionConfig,
 }
 
-/// What is kept of each meeting, in `~/.local/share/lma/sessions`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionConfig {
-    /// What was said and the hints, as Markdown.
     pub save: bool,
-    /// The sound of both channels too, as WAV (~115 MB an hour each).
+
     pub sound: bool,
 }
 
@@ -37,7 +33,6 @@ impl Default for SessionConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioSource {
-    /// The microphone (me) and the call's sound (them).
     #[default]
     Both,
     System,
@@ -47,10 +42,8 @@ pub enum AudioSource {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AudioConfig {
-    /// Only "pipewire" is left: two capture streams, nothing in the audio graph changed. Kept
-    /// so configs written before still load.
     pub mode: Option<String>,
-    /// Which sounds to listen to; with `system` alone the microphone is never opened.
+
     pub source: AudioSource,
 }
 
@@ -63,32 +56,27 @@ impl Default for AudioConfig {
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SttConfig {
-    /// `placeholder`, `whisper` (GPU through Vulkan), `parakeet` (ru/en, CPU) or `hybrid` (Parakeet's quick draft, then Whisper's text in its place);
-    /// all but the placeholder need the matching build features.
     pub engine: String,
-    /// The model file (whisper, and Whisper in hybrid) or directory (parakeet); unset
-    /// uses the default name in `~/.local/share/lma/models`.
+
     pub model: Option<PathBuf>,
-    /// Parakeet's directory in hybrid; unset uses the default name.
+
     pub draft_model: Option<PathBuf>,
-    /// In hybrid, subtitles show the draft until Whisper's text replaces it.
+
     pub show_drafts: bool,
-    /// Numbers the call's voices ("Them 2") with a voice print model, `nemo_en_titanet_small.onnx`
-    /// in the models directory.
+
     pub voices: bool,
-    /// How speech is cut into phrases: `silero` (a voice detector; needs the sherpa build and
-    /// `silero_vad.onnx` in the models directory) or `loudness`.
+
     pub vad: String,
-    /// Whisper on the GPU.
+
     pub gpu: bool,
-    /// CPU threads for parakeet.
+
     pub threads: i32,
     pub silence_dbfs: f32,
-    /// `auto` picks Russian or English per utterance.
+
     pub language: String,
-    /// Built-in term lists that help spell domain words: `it`, `med`.
+
     pub dictionaries: Vec<String>,
-    /// The participant's own words: project names, surnames, abbreviations.
+
     pub words: String,
 }
 
@@ -123,35 +111,35 @@ impl Default for SttConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LlmConfig {
-    /// Provider names in the order they are tried; empty means file order.
     pub order: Vec<String>,
     pub system_prompt: String,
-    /// The kind of call, from `presets::PRESETS`; it gives the Hint and Solve tasks.
+
     pub preset: String,
-    /// What a Hint asks for; empty takes the preset's.
+
     pub task: String,
-    /// What Solve asks for; empty takes the preset's.
+
     pub solve_task: String,
     pub max_transcript_chars: usize,
-    /// Only the last this many seconds of the meeting go into an ask; 0 sends all of it.
+
     pub context_secs: u32,
     pub answer_language: AnswerLanguage,
     pub answer_format: AnswerFormat,
-    /// "Python", "Go"...; empty lets the model pick from the task.
+
     pub code_language: String,
-    /// Who the participant is and how they want answers, added to the system prompt.
+
     pub about: String,
-    /// Earlier questions and answers of the conversation go into each ask until Clear.
+
     pub remember: bool,
-    /// Which text of the last words an ask goes with.
+
     pub wait_for: WaitFor,
     pub screenshot: bool,
+    pub hide_overlay_on_shot: bool,
     pub max_image_edge: u32,
     pub providers: Vec<ProviderConfig>,
-    /// The CV and the client's documents, imported in the settings window.
+
     #[serde(skip)]
     pub docs: crate::context::Docs,
-    /// The profile in use, from the settings; empty is the default one.
+
     #[serde(skip)]
     pub profile: String,
 }
@@ -164,24 +152,20 @@ people in the call. The transcript comes from speech recognition and may contain
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnswerLanguage {
-    /// The language the meeting is held in.
     #[default]
     Auto,
     Ru,
     En,
 }
 
-/// With a draft recogniser running, which text of the words just said an ask is sent with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WaitFor {
-    /// The accurate text: up to a second or so later, one request.
     #[default]
     Final,
-    /// The draft at once; terms may be misheard.
+
     Draft,
-    /// The draft at once, asked again with the accurate text when it changed a term before
-    /// the answer began. Faster, but sometimes two requests.
+
     Speculate,
 }
 
@@ -190,21 +174,18 @@ pub enum WaitFor {
 pub enum AnswerFormat {
     #[default]
     Brief,
-    /// A few sentences to say out loud.
+
     Natural,
-    /// No format rule: the system prompt and "about" decide.
+
     Prompt,
 }
 
 impl LlmConfig {
-    /// The system prompt with the answer language, format, code language, the participant's
-    /// own words and their documents appended.
     #[cfg(any(test, feature = "test-util"))]
     pub fn system(&self) -> String {
         self.system_with(DOC_CHARS)
     }
 
-    /// What a Hint asks for: the task written in the config or the settings, else the preset's.
     pub fn hint_task(&self) -> &str {
         if self.task.trim().is_empty() {
             crate::presets::get(&self.preset).hint
@@ -213,7 +194,6 @@ impl LlmConfig {
         }
     }
 
-    /// What Solve asks for, chosen the same way.
     pub fn solve_task(&self) -> &str {
         if self.solve_task.trim().is_empty() {
             crate::presets::get(&self.preset).solve
@@ -222,7 +202,6 @@ impl LlmConfig {
         }
     }
 
-    /// As `system`, each document cut to `doc_chars`.
     pub fn system_with(&self, doc_chars: usize) -> String {
         let mut lines = vec![self.system_prompt.trim_end().to_owned()];
         lines.push(
@@ -276,12 +255,8 @@ impl LlmConfig {
     }
 }
 
-/// How much of each document goes to a cloud model; a local one gets less.
 pub const DOC_CHARS: usize = 20_000;
 
-// Measured on local 1.5B-4B models (bench/hints.toml): offering "otherwise summarise and list
-// action items" made them summarise right after a question, naming the participant's background
-// made them refuse questions outside it, and without "only from the CV" they made up experience.
 pub const DEFAULT_TASK: &str = "Write what the participant (Me) can say right now in reply to \
 the other side of the call (Them): in Me's own words, first person, in the language of the \
 question, correct and concrete, even when the topic is outside Me's background. Facts about Me \
@@ -311,6 +286,7 @@ impl Default for LlmConfig {
             remember: true,
             wait_for: WaitFor::Final,
             screenshot: true,
+            hide_overlay_on_shot: true,
             max_image_edge: 1568,
             providers: Vec::new(),
             docs: crate::context::Docs::default(),
@@ -319,8 +295,6 @@ impl Default for LlmConfig {
     }
 }
 
-/// `overlay.width` used to be a fraction of the screen; such a config gets told what changed
-/// instead of a bare type error.
 fn card_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -337,7 +311,6 @@ fn card_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     }
 }
 
-/// Smallest answer card: the toolbar is about this wide in both languages.
 pub const CARD_MIN: (u32, u32) = (600, 200);
 pub const CARD_MAX: u32 = 2000;
 
@@ -345,8 +318,7 @@ pub const CARD_MAX: u32 = 2000;
 #[serde(default, deny_unknown_fields)]
 pub struct OverlayConfig {
     pub enabled: bool,
-    /// The answer card at zoom 1, in logical pixels: its width and the height it grows to
-    /// before scrolling. The toolbar sits above it.
+
     #[serde(deserialize_with = "card_width")]
     pub width: u32,
     pub height: u32,
@@ -354,9 +326,9 @@ pub struct OverlayConfig {
     pub opacity: f32,
     pub font_size: f32,
     pub subtitle_lines: usize,
-    /// Sets `_LMA_HIDE_FROM_SCREENCAST` on the window; only a patched Mutter honours it.
+
     pub hide_from_screencast: bool,
-    /// `auto` (from the locale), `ru` or `en`; the overlay's RU/EN switch overrides it.
+
     pub language: String,
 }
 
@@ -380,10 +352,10 @@ impl Default for OverlayConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct WebConfig {
     pub enabled: bool,
-    /// `auto` picks this machine's address on the local network.
+
     pub bind: String,
     pub port: u16,
-    /// HTTPS with a self-signed certificate kept in `~/.local/share/lma/tls`.
+
     pub tls: bool,
 }
 
@@ -408,7 +380,7 @@ pub struct HotkeyConfig {
     pub opacity_up: String,
     pub opacity_down: String,
     pub settings: String,
-    /// Opens a window to type a question to the model in.
+
     pub question: String,
 }
 
@@ -433,7 +405,6 @@ impl Default for HotkeyConfig {
 }
 
 impl Config {
-    /// Where LMA keeps its own files (the page certificate).
     pub fn data_dir() -> PathBuf {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -443,7 +414,6 @@ impl Config {
             .join("lma")
     }
 
-    /// Default config file location.
     pub fn default_path() -> PathBuf {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -453,10 +423,6 @@ impl Config {
         base.join("lma").join("config.toml")
     }
 
-    /// Loads the file when it exists, otherwise the defaults with built-in providers.
-    ///
-    /// # Errors
-    /// A parse or validation error with the file path in it.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let mut cfg: Config = match std::fs::read_to_string(path) {
             Ok(text) => {
@@ -472,10 +438,6 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Providers in the order they should be tried.
-    ///
-    /// # Errors
-    /// When `order` names a provider that is not defined.
     pub fn ordered_providers(&self) -> anyhow::Result<Vec<ProviderConfig>> {
         if self.llm.order.is_empty() {
             return Ok(self.llm.providers.clone());
@@ -494,8 +456,6 @@ impl Config {
             .collect()
     }
 
-    /// # Errors
-    /// When a value is out of range or names something that does not exist.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             crate::presets::known(&self.llm.preset),
@@ -569,8 +529,6 @@ impl Config {
     }
 }
 
-/// Used when the config file defines no providers. Only Claude has a model preset; the
-/// others need a model name in the config file because their line-ups change often.
 fn builtin_providers() -> Vec<ProviderConfig> {
     vec![
         ProviderConfig {
@@ -585,7 +543,6 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             fallbacks: true,
             extra_body: None,
         },
-        // Without a key, answers come from a local model; see crate::local for the choice.
         ProviderConfig {
             name: "ollama".into(),
             kind: crate::llm::Kind::Openai,
@@ -722,7 +679,7 @@ mod tests {
         assert!(s.ends_with("The participant's CV; questions about their experience are answered from it:\nGo, 6 years\nKafka"), "{s}");
         assert!(!s.contains("client company"), "a blank document is left out");
         llm.docs.client = "Acme sells payments".into();
-        // At 12 the CV is cut at its line end, the one-line client text mid-word.
+
         let s = llm.system_with(12);
         assert!(s.contains("from it:\nGo, 6 years\n[…the rest is cut for length]"), "{s}");
         assert!(s.contains("its product; fit answers to them:\nAcme sells p\n[…"), "{s}");

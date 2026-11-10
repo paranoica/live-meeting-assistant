@@ -1,5 +1,3 @@
-//! Wires capture, transcription, the control surfaces and the LLM router together.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,9 +17,6 @@ use crate::stt::Hear;
 use crate::transcript::{Speaker, Transcript, looks_like_question};
 use crate::{portal, web};
 
-/// Window and overlay actions the backend asks of whatever shell is driving it (the egui
-/// overlay today, the web shell next). The shell decides how to carry each one out; the
-/// backend stays free of any windowing toolkit.
 #[derive(Debug, Clone, Copy)]
 pub enum ShellEvent {
     ShotHide,
@@ -37,13 +32,11 @@ pub enum ShellEvent {
     Quit,
 }
 
-/// How the backend reaches the shell. `None` when running headless (no overlay).
 pub type Shell = mpsc::UnboundedSender<ShellEvent>;
 
 pub struct Options {
-    /// The config file with the settings window's changes laid over.
     pub config: Config,
-    /// The config file alone, which the settings window changes are laid over again.
+
     pub base: Config,
     pub config_path: std::path::PathBuf,
     pub overlay: bool,
@@ -52,9 +45,9 @@ pub struct Options {
 
 struct Core {
     cfg: Config,
-    /// The config file alone; settings from the window are laid over it.
+
     base: Config,
-    /// Opens GNOME's shortcut dialog in the running portal session.
+
     keys_tx: Option<mpsc::Sender<()>>,
     config_path: std::path::PathBuf,
     hub: Hub,
@@ -64,23 +57,21 @@ struct Core {
     portal: Option<ashpd::zbus::Connection>,
     url: Option<String>,
     asking: Option<JoinHandle<()>>,
-    /// Bumped by every ask and by Clear. Aborting a task only stops it at its next await, and
-    /// pieces already queued for it would still be handed out; a stale ask writes nothing.
+
     ask_gen: Arc<AtomicU64>,
-    /// Where on the meeting clock the current session began: asks read the meeting from here.
+
     session_from: Duration,
     audio: Option<AudioGuard>,
     feed: Feed,
-    /// The recogniser threads of the current engine setting; a new setting's threads wait
-    /// for these to end before they load.
+
     stt_threads: Vec<std::thread::JoinHandle<()>>,
-    /// Keeps the local model loaded while it is the one that would answer.
+
     warming: Option<JoinHandle<()>>,
-    /// The local server and model `warming` keeps loaded.
+
     warmed: Option<(String, String)>,
-    /// Local models' windows in tokens, by model.
+
     windows: Arc<Mutex<std::collections::HashMap<String, usize>>>,
-    /// Starts Ollama when a local model is to answer and nothing serves it; stopped on exit.
+
     ollama: crate::local::Server,
 }
 
@@ -184,7 +175,7 @@ pub async fn core(
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
     let prints = Arc::new(Mutex::new(crate::voices::Prints::new(crate::voices::THRESHOLD)));
-    // Kept loaded by an earlier run, the local model would leave Whisper no room on the GPU.
+
     if let Some((root, model)) = local_model(&cfg)
         && let Err(e) = crate::local::unload(&root, &model).await
     {
@@ -207,7 +198,7 @@ pub async fn core(
     };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
-    // Handlers first: a Ctrl+C while capture is starting must still run cleanup.
+
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let audio = Some(start_audio(&cfg, feed.clone())?);
@@ -236,7 +227,7 @@ pub async fn core(
         ollama: crate::local::Server::start(),
     };
     core.warm_local();
-    // A first start: the speech models are not here yet.
+
     if !crate::setup::missing_for(&core.cfg.stt).is_empty() {
         core.hub.notice(Some(
             "speech models are missing: Settings, Setup downloads them (or `lma setup`)",
@@ -257,7 +248,7 @@ pub async fn core(
             Some(s) = settings_rx.recv() => core.apply_settings(&s),
             Some(err) = audio_err_rx.recv() => {
                 tracing::error!("{err}");
-                // The capture is dead: stop pretending to record, so `record` can restart it.
+
                 if core.audio.take().is_some() {
                     core.hub.recording(false);
                 }
@@ -273,7 +264,7 @@ pub async fn core(
     if let Some(h) = core.warming.take() {
         h.abort();
     }
-    // Before the runtime's own short shutdown: Ollama gets its time to stop its runners.
+
     tokio::task::block_in_place(|| core.ollama.stop());
     if let Some(j) = core.feed.journal.lock().expect("journal lock").take() {
         j.finish();
@@ -284,7 +275,6 @@ pub async fn core(
     Ok(())
 }
 
-/// What `lma summary` asks, in the meeting's language.
 const SUMMARY_RU: &str = "Подведи итог всего созвона только по его транскрипту, ничего не \
 добавляя: о чём говорили, что решили, что осталось открытым, кто что делает дальше. Если это было \
 собеседование: какие вопросы задали, как я ответил и что можно было ответить лучше.";
@@ -292,8 +282,6 @@ const SUMMARY_EN: &str = "Sum up the whole meeting from its transcript alone, ad
 what it was about, what was decided, what is still open, who does what next. If it was an \
 interview: the questions asked, how I answered and what I could have answered better.";
 
-/// A new record of the meeting when the settings keep one; a folder that cannot be made only
-/// costs the record.
 fn start_journal(
     cfg: &crate::config::SessionConfig,
     from: Duration,
@@ -313,17 +301,15 @@ fn start_journal(
     }
 }
 
-/// Keeps the capture alive; dropping it stops it.
 struct AudioGuard {
     _capture: Capture,
-    /// Asks the pipeline to end the utterances in progress now.
+
     flush: mpsc::Sender<oneshot::Sender<()>>,
 }
 
 const ZOOM_STEP: f32 = 0.1;
 const OPACITY_STEP: f32 = 0.1;
 
-/// Until the settings window exists, the config file opens in the desktop's editor.
 fn open_settings(path: &std::path::Path) -> String {
     if !path.exists() {
         return format!("err no config file at {}; run `lma init-config`", path.display());
@@ -340,8 +326,6 @@ fn open_settings(path: &std::path::Path) -> String {
     }
 }
 
-/// What each shortcut is set to in the config, as people write it; the portal's own labels
-/// replace these once the desktop has bound them.
 fn configured_labels(h: &crate::config::HotkeyConfig) -> BTreeMap<String, String> {
     shortcuts(h)
         .into_iter()
@@ -349,7 +333,6 @@ fn configured_labels(h: &crate::config::HotkeyConfig) -> BTreeMap<String, String
         .collect()
 }
 
-/// Shortcut ids double as the keys of `ViewState::hotkeys`.
 fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     let s = |id, description, trigger: &String, command| portal::Shortcut {
         id,
@@ -378,7 +361,6 @@ fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     ]
 }
 
-/// Auto answers need real words; the placeholder recogniser produces none.
 fn auto_available(cfg: &Config) -> bool {
     cfg.stt.engine != "placeholder"
 }
@@ -397,7 +379,6 @@ fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
 }
 
 impl Core {
-    /// Stops any running ask and starts fresh; `full` also wipes the live subtitles.
     fn do_clear(&mut self, full: bool) -> String {
         if let Some(h) = self.asking.take() {
             h.abort();
@@ -453,7 +434,6 @@ impl Core {
             Command::Clear => self.do_clear(false),
             Command::ClearAll => self.do_clear(true),
             Command::Summary => {
-                // With nothing said, a model makes a meeting up.
                 let said = self
                     .transcript
                     .lock()
@@ -507,23 +487,22 @@ impl Core {
                         .unwrap_or_default()
                 )
             }
-            Command::Quit => "ok bye".into(),
+            Command::Quit => {
+                let _ = self.to_shell(ShellEvent::Quit);
+                "ok bye".into()
+            }
         }
     }
 
-    /// Lays the window's settings over the config file and puts the result to work: the next
-    /// ask uses the new prompts and window at once; a new engine, language or word list
-    /// reloads the recogniser, and a new source restarts capture.
     fn apply_settings(&mut self, s: &Settings) {
         let cfg = match s.merged(&self.base) {
             Ok(mut cfg) => {
-                // The window imports documents straight into the store and then sends this.
                 cfg.llm.docs = crate::context::load_for(&cfg.llm.profile);
                 cfg
             }
             Err(e) => {
                 tracing::warn!("settings not applied: {e:#}");
-                // A document imported while another edit is still wrong is used all the same.
+
                 self.cfg.llm.docs = crate::context::load_for(&self.cfg.llm.profile);
                 return;
             }
@@ -562,17 +541,15 @@ impl Core {
         let session = |c: &Config| (c.session.save, c.session.sound);
         let new_session = session(&cfg) != session(&self.cfg);
         self.cfg = cfg;
-        // Turned off, the record stops at once; turned on or with sound, a new one begins.
+
         if new_session {
             self.restart_journal();
         }
         if new_stt {
-            // The local model goes first, or the new Whisper may find no room on the GPU.
             self.unload_local();
             self.restart_recogniser();
             self.warm_local();
         } else {
-            // A key saved in the window may make another provider the one that answers.
             self.warm_local();
             if new_source && self.audio.is_some() {
                 self.restart_capture();
@@ -581,7 +558,6 @@ impl Core {
     }
 
     fn restart_recogniser(&mut self) {
-        // Cleared first: an engine that fails at once posts its own notice.
         self.hub.notice(None);
         let old = std::mem::take(&mut self.stt_threads);
         let (lanes, heard_rx, threads) =
@@ -592,8 +568,7 @@ impl Core {
                     return;
                 }
             };
-        // The old threads end once nothing holds their queues: this field, and the capture
-        // pipeline that the restart below replaces. Their utterances are not waited for.
+
         self.feed.lanes = lanes;
         self.stt_threads = threads;
         tokio::spawn(take_heard(heard_rx, self.feed.listener()));
@@ -602,12 +577,9 @@ impl Core {
         }
     }
 
-    /// Loads the local model ahead of the first ask and keeps it loaded, when it is the first
-    /// provider that would answer. It waits for Whisper: loaded first, the model could leave
-    /// Whisper no room on the GPU.
     fn warm_local(&mut self) {
         const KEEP: Duration = Duration::from_secs(600);
-        // Each answer through the OpenAI API resets Ollama's timer to its own five minutes.
+
         const AGAIN: Duration = Duration::from_secs(240);
         self.learn_windows();
         let next = local_model(&self.cfg);
@@ -627,8 +599,6 @@ impl Core {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             loop {
-                // The server takes no video memory until a model is loaded; one that died since
-                // the last round is started again.
                 match server.ensure(&root).await {
                     Ok(true) => tracing::info!(%root, "started ollama serve"),
                     Ok(false) => {}
@@ -654,8 +624,6 @@ impl Core {
         }));
     }
 
-    /// Finds out the window of each local model that may answer, for those not known yet. The
-    /// one kept loaded reports its own once it is in.
     fn learn_windows(&self) {
         let local: Vec<(String, String)> = self
             .cfg
@@ -671,15 +639,13 @@ impl Core {
                 if windows.lock().expect("windows lock").contains_key(&model) {
                     continue;
                 }
-                // Loaded by another client it may show that client's window; asked by LMA it
-                // gets its Modelfile's or the server's.
+
                 let n = crate::local::configured_window(&root, &model).await;
                 windows.lock().expect("windows lock").entry(model).or_insert(n);
             }
         });
     }
 
-    /// Stops keeping the local model loaded and takes it out of memory, waiting for that.
     fn unload_local(&mut self) {
         if let Some(h) = self.warming.take() {
             h.abort();
@@ -718,7 +684,6 @@ impl Core {
         }
     }
 
-    /// Pausing really stops the capture, so the microphone is released, not just ignored.
     fn toggle_recording(&mut self) -> String {
         let answering = self.hub.snapshot().answering;
         if self.audio.take().is_some() {
@@ -746,9 +711,6 @@ impl Core {
         }
     }
 
-    /// Starts a new answer, cancelling one still streaming.
-    /// Ends the meeting's record and starts the next one, as settings say. An answer still
-    /// coming belongs to the meeting before and is dropped.
     fn restart_journal(&mut self) {
         self.ask_gen.fetch_add(1, Ordering::SeqCst);
         self.session_from = self.feed.started.elapsed();
@@ -759,18 +721,15 @@ impl Core {
         *journal = start_journal(&self.cfg.session, self.session_from);
     }
 
-    /// Starts a new answer, cancelling one still streaming.
     fn ask(&mut self, kind: AskKind) {
         self.ask_typed(kind, None, true);
     }
 
-    /// `typed`: a question the participant wrote, asked instead of the one heard last.
-    /// `may_shoot`: whether a screenshot may go with it at all.
     fn ask_typed(&mut self, kind: AskKind, typed: Option<String>, may_shoot: bool) {
         if let Some(h) = self.asking.take() {
             h.abort();
         }
-        // The placeholder recogniser has no words, so there is no question to show.
+
         let find_question = kind == AskKind::Hint && typed.is_none() && auto_available(&self.cfg);
         let flush = self.audio.as_ref().map(|a| a.flush.clone());
         let left = self.feed.lanes.left.clone();
@@ -786,7 +745,7 @@ impl Core {
         let journal = self.feed.journal.clone();
         let summary = matches!(&typed, Some(q) if q == SUMMARY_RU || q == SUMMARY_EN);
         let from = self.session_from;
-        // Set by the ask when the meeting did not fit the model's window.
+
         let cut = Arc::new(AtomicBool::new(false));
         let cut_seen = cut.clone();
         let mine = self.ask_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -798,7 +757,7 @@ impl Core {
                 return;
             }
             hub.status("asking");
-            // What was just said is still being cut or recognised; wait for it, briefly.
+
             if let Some(flush) = flush {
                 let (ack, done) = oneshot::channel();
                 if flush.send(ack).await.is_ok() {
@@ -815,7 +774,10 @@ impl Core {
                     return None;
                 }
                 match portal.as_ref() {
-                    Some(conn) => grab_screen(conn, ui.as_ref(), llm.max_image_edge).await,
+                    Some(conn) => {
+                        grab_screen(conn, ui.as_ref(), llm.max_image_edge, llm.hide_overlay_on_shot)
+                            .await
+                    }
                     None => None,
                 }
             };
@@ -836,8 +798,7 @@ impl Core {
                 cut: cut_seen,
             };
             let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
-            // The record first, then the check: a New conversation in between would otherwise
-            // put this answer into the next meeting's record.
+
             let record = journal.lock().expect("journal lock");
             if !current() {
                 return;
