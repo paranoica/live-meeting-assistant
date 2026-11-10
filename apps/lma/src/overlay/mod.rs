@@ -1,10 +1,3 @@
-//! The on-screen overlay: an override-redirect XWayland window that stays above everything
-//! and never takes focus. Clicks pass through it until focus mode makes it clickable.
-//!
-//! GNOME's compositor has no layer-shell, so a native Wayland window cannot stay on top; an X11
-//! override-redirect window can. Input passes through because the window's XShape input
-//! region is empty.
-
 mod draw;
 mod prefs;
 mod question;
@@ -32,31 +25,28 @@ use crate::x11::XWindow;
 use draw::{Action, TurnView, View};
 use prefs::{OPACITY_MIN, Prefs, ZOOM_MAX, ZOOM_MIN};
 
-/// Font family for bold text; falls back to the regular face when no bold one is installed.
 const BOLD: &str = "lma-bold";
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
     State(Box<ViewState>),
-    /// Hide for a screenshot; every `ShotHide` is followed by one `ShotShow`.
+
     ShotHide,
     ShotShow,
     Toggle,
     Focus,
-    /// Steps from the global shortcuts, the same as the panel's own buttons.
+
     Zoom(f32),
     Opacity(f32),
-    /// Back to the configured size, place, zoom and opacity.
+
     ResetView,
     OpenSettings,
-    /// The settings window at Setup, on a first start.
+
     OpenSetup,
     OpenQuestion,
     Quit,
 }
 
-/// What the settings window needs: the config file alone, where its changes go, and the
-/// core to tell.
 pub struct SettingsLink {
     pub base: crate::config::Config,
     pub path: std::path::PathBuf,
@@ -78,7 +68,6 @@ pub struct Gpu {
     renderer: Renderer,
 }
 
-/// The monitor the panel starts on, in physical pixels, and its scale factor.
 #[derive(Debug, Clone, Copy)]
 struct Geometry {
     monitor: (i32, i32, u32, u32),
@@ -88,8 +77,6 @@ struct Geometry {
 }
 
 impl Geometry {
-    /// Top centre of the monitor, `margin` below its edge: under the GNOME top bar, next to
-    /// the webcam, and away from the call controls at the bottom.
     fn home(&self, size: (u32, u32)) -> (i32, i32) {
         let (mx, my, mw, mh) = self.monitor;
         let x = mx + (i64::from(mw) - i64::from(size.0)).max(0) as i32 / 2;
@@ -117,23 +104,22 @@ pub struct Overlay {
     prefs: Prefs,
     prefs_path: Option<std::path::PathBuf>,
     lang: Lang,
-    /// Screenshots in flight that want the panel out of the picture; a counter, because a
-    /// cancelled ask can show the panel after the next ask has hidden it.
+
     shot_hides: u32,
     user_hidden: bool,
     focus: bool,
     drag: Option<((i32, i32), (i32, i32))>,
-    /// Toolbar width in points from the last frame; the window is at least this wide.
+
     toolbar_w: f32,
-    /// Pointer and card size when a resize from the corner began.
+
     resize: Option<((i32, i32), (u32, u32))>,
-    /// The window-relative rectangles that take clicks in focus mode, as last sent to X.
+
     input: Vec<(i16, i16, u16, u16)>,
     repaint_at: Option<Instant>,
     link: SettingsLink,
     settings: Option<settings::SettingsWindow>,
     question: Option<question::QuestionWindow>,
-    /// Model downloads, kept here so they go on when the settings window closes.
+
     downloader: crate::setup::Downloader,
 }
 
@@ -184,7 +170,6 @@ impl Overlay {
         self.prefs.opacity.unwrap_or(self.cfg.opacity)
     }
 
-    /// The answer card at zoom 1, in logical pixels: what was resized, else the config.
     fn card(&self) -> (u32, u32) {
         self.prefs.card.unwrap_or((self.cfg.width, self.cfg.height))
     }
@@ -270,7 +255,6 @@ impl Overlay {
         }
     }
 
-    /// Focus mode takes clicks on the drawn panels only; `render` sends their rectangles.
     fn set_focus(&mut self, on: bool) {
         self.focus = on;
         self.drag = None;
@@ -396,7 +380,6 @@ impl Overlay {
             .with_min_inner_size(winit::dpi::LogicalSize::new(640.0, 420.0));
         let window = Arc::new(el.create_window(attrs).context("create settings window")?);
         if self.cfg.hide_from_screencast {
-            // Marks the window for the patched Mutter, as the overlay is.
             let _ = XWindow::new(x11_window_id(&window)?, true);
         }
         let (gpu, ctx, state) = egui_for(&window)?;
@@ -430,7 +413,6 @@ impl Overlay {
         }
     }
 
-    /// Saves anything still settling before the window goes.
     fn close_settings(&mut self) {
         if let Some(mut w) = self.settings.take() {
             w.flush();
@@ -467,7 +449,6 @@ impl Overlay {
         }
     }
 
-    /// The interface language and subtitle lines take effect on the panel at once.
     fn apply_local_settings(&mut self) {
         let Some(w) = &self.settings else { return };
         let cfg = w.effective();
@@ -492,7 +473,6 @@ impl Overlay {
         }
     }
 
-    /// Applies the zoom and the card size to the window; see `regrow`.
     fn apply_zoom(&mut self, old: (u32, u32)) {
         let (Some(geo), Some(window), Some(x)) = (self.geo, self.window.as_ref(), self.x.as_ref())
         else {
@@ -523,7 +503,7 @@ impl Overlay {
                 let z = ((self.zoom() + step) * 10.0).round() / 10.0;
                 self.prefs.zoom = Some(z.clamp(ZOOM_MIN, ZOOM_MAX)).filter(|z| *z != 1.0);
                 self.apply_zoom(old);
-                // A saved spot moves with the zoom; an unsaved one is recomputed from home.
+
                 if self.prefs.pos.is_some() {
                     self.prefs.pos = Some(self.pos);
                 }
@@ -547,8 +527,6 @@ impl Overlay {
             Action::ToBottom => self.to_bottom = true,
             Action::ResizeStart(drawn) => {
                 if let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) {
-                    // Height starts from what is on screen: a short answer draws a card
-                    // shorter than its limit, and the corner should follow the pointer.
                     let (w, h) = self.card();
                     let shown = (drawn.round() as u32).clamp(crate::config::CARD_MIN.1, h.max(1));
                     self.resize = Some((p, (w, shown)));
@@ -572,8 +550,6 @@ impl Overlay {
             }
             Action::DragStart(moved) => {
                 if let Some(p) = self.x.as_ref().and_then(|x| x.pointer().ok()) {
-                    // Anchored where the button went down, so the panel does not lag the
-                    // pointer by the distance egui needed to tell a drag from a click.
                     let px = moved * self.egui_ctx.pixels_per_point();
                     let pressed = (p.0 - px.x.round() as i32, p.1 - px.y.round() as i32);
                     self.drag = Some((pressed, self.pos));
@@ -662,8 +638,6 @@ fn settings_title(lang: Lang) -> &'static str {
     if lang == Lang::Ru { "LMA — настройки" } else { "LMA settings" }
 }
 
-/// A wgpu device and surface for one window, with egui's renderer on it.
-/// A GPU surface and an egui context for one of LMA's ordinary windows.
 fn egui_for(window: &Arc<Window>) -> anyhow::Result<(Gpu, egui::Context, egui_winit::State)> {
     let gpu = new_gpu(window)?;
     let ctx = egui::Context::default();
@@ -700,7 +674,7 @@ fn new_gpu(window: &Arc<Window>) -> anyhow::Result<Gpu> {
         .get_default_config(&adapter, px.width.max(1), px.height.max(1))
         .context("surface unsupported")?;
     let caps = surface.get_capabilities(&adapter);
-    // egui blends in gamma space; an sRGB target would wash its colours out.
+
     if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
         config.format = *f;
     }
@@ -769,12 +743,10 @@ fn present(
     }
 }
 
-/// The card in points, widened when the toolbar above it is wider.
 fn fit_card(card: (u32, u32), toolbar_width: f32) -> (f32, f32) {
     ((card.0 as f32).max(toolbar_width.ceil()), card.1 as f32)
 }
 
-/// A window-relative rectangle in whole pixels, grown to cover partly covered ones.
 fn to_pixels(r: egui::Rect, ppp: f32) -> (i16, i16, u16, u16) {
     let (x0, y0) = ((r.min.x * ppp).floor(), (r.min.y * ppp).floor());
     let (x1, y1) = ((r.max.x * ppp).ceil(), (r.max.y * ppp).ceil());
@@ -783,9 +755,6 @@ fn to_pixels(r: egui::Rect, ppp: f32) -> (i16, i16, u16, u16) {
     (x, y, (clamp(x1) - x).max(0) as u16, (clamp(y1) - y).max(0) as u16)
 }
 
-/// The card after the corner moved by `moved` physical pixels at `k` pixels per point. The
-/// card is centred, so it grows by twice the horizontal move to keep its corner under the
-/// pointer.
 fn resized(card: (u32, u32), moved: (i32, i32), k: f64) -> (u32, u32) {
     let w = f64::from(card.0) + 2.0 * f64::from(moved.0) / k;
     let h = f64::from(card.1) + f64::from(moved.1) / k;
@@ -793,8 +762,6 @@ fn resized(card: (u32, u32), moved: (i32, i32), k: f64) -> (u32, u32) {
     (w.clamp(f64::from(lo.0), hi).round() as u32, h.clamp(f64::from(lo.1), hi).round() as u32)
 }
 
-/// Zoom keeps the top centre in place, so the panel grows down and to both sides; one that
-/// would grow past the bottom of the screen moves up instead.
 fn regrow(
     pos: (i32, i32),
     old: (u32, u32),
@@ -805,8 +772,6 @@ fn regrow(
     (pos.0 + (old.0 as i32 - new.0 as i32) / 2, y)
 }
 
-/// Keeps the top edge and at least a corner of the panel on some screen, so a saved position from a monitor
-/// that is gone cannot lose it.
 fn on_screen(pos: (i32, i32), size: (u32, u32), screen: (i32, i32, i32, i32)) -> (i32, i32) {
     const KEEP: i32 = 48;
     let w = size.0 as i32;
@@ -815,7 +780,6 @@ fn on_screen(pos: (i32, i32), size: (u32, u32), screen: (i32, i32, i32, i32)) ->
     (x, y)
 }
 
-/// System fonts through fontconfig: egui's built-in face has no bold, and it is thin.
 fn install_fonts(ctx: &egui::Context) {
     let find = |pattern: &str| -> Option<Vec<u8>> {
         let out = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output();
@@ -862,7 +826,7 @@ impl ApplicationHandler<UiEvent> for Overlay {
                     }
                     self.turns = s.turns.iter().map(TurnView::new).collect();
                 }
-                // A new ask shows its answer even if the feed was scrolled up in focus mode.
+
                 if s.answering && !self.state.answering {
                     self.to_bottom = true;
                 }
@@ -934,8 +898,6 @@ impl ApplicationHandler<UiEvent> for Overlay {
         }
     }
 
-    /// Wakes once a second while the recording clock runs, and when egui asked for a frame
-    /// (hover fades, the spinner).
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let settle = self.settings.as_mut().and_then(settings::SettingsWindow::settle);
         self.apply_local_settings();

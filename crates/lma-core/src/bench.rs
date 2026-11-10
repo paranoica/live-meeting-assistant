@@ -1,11 +1,3 @@
-//! `lma bench-stt`: how well and how fast speech recognition works on recordings with known
-//! text, cut into utterances by voice activity the way live audio is.
-
-/// Mono 16 kHz samples from a PCM (16-bit) or float (32-bit) WAV file of any rate and channel
-/// count.
-///
-/// # Errors
-/// When the bytes are not such a WAV file.
 pub fn read_wav(bytes: &[u8]) -> anyhow::Result<Vec<f32>> {
     anyhow::ensure!(
         bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE",
@@ -51,7 +43,6 @@ pub fn read_wav(bytes: &[u8]) -> anyhow::Result<Vec<f32>> {
     Ok(resample(&mono, rate, crate::audio::SAMPLE_RATE))
 }
 
-/// Linear interpolation; enough for speech going into a recogniser.
 fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || input.is_empty() {
         return input.to_vec();
@@ -70,33 +61,24 @@ fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
-/// What `lma bench-stt` was asked to do.
 #[cfg(feature = "whisper")]
 pub struct Options {
     pub dir: std::path::PathBuf,
     pub texts: std::path::PathBuf,
     pub model: std::path::PathBuf,
-    /// The small model that tells Russian from English under `auto`.
+
     pub detector: Option<std::path::PathBuf>,
     pub vad: std::path::PathBuf,
     pub gpu: bool,
     pub language: String,
     pub vocabulary: String,
-    /// `whisper`, or `sherpa` for a transducer directory in `model`.
+
     pub engine: String,
-    /// How the recordings are cut: `offline` (Whisper's VAD on the whole file), or the live
-    /// cutters, `silero` and `loudness`.
+
     pub cut: String,
     pub threads: i32,
 }
 
-/// Runs every `<name>.wav` in `dir` that has `<name>.txt` in `texts` and prints, per file,
-/// the error rates and how long recognition took. The recognised text goes next to the WAV as
-/// `<name>.<model>.txt`, and per utterance (start, end, ms, language, text) as
-/// `<name>.<model>.tsv`.
-///
-/// # Errors
-/// When the models cannot be loaded or a file cannot be read.
 #[cfg(feature = "whisper")]
 pub fn run(o: &Options) -> anyhow::Result<()> {
     use std::time::{Duration, Instant};
@@ -162,13 +144,12 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
             "offline" => vad
                 .segments_from_samples(utterances(), &audio)
                 .context("voice activity detection")?
-                // Timestamps are in hundredths of a second.
                 .map(|seg| {
                     let a = ((seg.start / 100.0 * rate) as usize).min(audio.len());
                     (a, ((seg.end / 100.0 * rate) as usize).clamp(a, audio.len()))
                 })
                 .collect(),
-            // As live capture hands them over: 20 ms blocks, then a flush at the end.
+
             live => {
                 let model = models_dir().join("silero_vad.onnx");
                 let mut cut =
@@ -239,8 +220,6 @@ fn models_dir() -> std::path::PathBuf {
     crate::config::Config::data_dir().join("models")
 }
 
-/// Utterances the way a live call is cut: a pause of half a second ends one, and none runs
-/// longer than 15 seconds.
 #[cfg(feature = "whisper")]
 fn utterances() -> whisper_rs::WhisperVadParams {
     let mut p = whisper_rs::WhisperVadParams::new();
@@ -281,7 +260,6 @@ mod tests {
 
     #[test]
     fn stereo_is_averaged_and_32k_halved() {
-        // Two stereo frames per output sample; left and right differ.
         let frames = [(16384i16, 0i16), (16384, 0), (-16384, -16384), (-16384, -16384)];
         let data: Vec<u8> =
             frames.iter().flat_map(|(l, r)| [l.to_le_bytes(), r.to_le_bytes()].concat()).collect();

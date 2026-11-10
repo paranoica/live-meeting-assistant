@@ -1,5 +1,3 @@
-//! Google Gemini `streamGenerateContent` with SSE output.
-
 use base64::Engine;
 use serde_json::{Value, json};
 
@@ -30,7 +28,7 @@ impl Dialect for Gemini {
         }
         merge_extra(&mut body, cfg.extra_body.as_ref());
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-        // A header, not the `?key=` query, so the key never shows up in URLs or error text.
+
         if let Some(key) = key {
             headers.push(("x-goog-api-key".to_owned(), key.to_owned()));
         }

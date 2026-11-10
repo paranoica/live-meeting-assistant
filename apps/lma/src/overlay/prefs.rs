@@ -1,6 +1,3 @@
-//! What the user changed on the overlay itself, kept across runs in
-//! `~/.local/state/lma/overlay.toml`.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -12,11 +9,10 @@ pub const OPACITY_MIN: f32 = 0.2;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    /// Top-left corner on the screen; `None` until the panel is dragged.
     pub pos: Option<(i32, i32)>,
     pub zoom: Option<f32>,
     pub opacity: Option<f32>,
-    /// Answer card size at zoom 1 after a resize from its corner, logical pixels.
+
     pub card: Option<(u32, u32)>,
 }
 
@@ -29,7 +25,6 @@ impl Prefs {
             .map(|base| base.join("lma").join("overlay.toml"))
     }
 
-    /// A missing or unreadable file gives the defaults; out-of-range values are clamped.
     pub fn load(path: &Path) -> Self {
         let mut p: Self = std::fs::read_to_string(path)
             .ok()
@@ -42,10 +37,6 @@ impl Prefs {
         p
     }
 
-    /// Written to a temporary file and renamed, so a crash never leaves half a file.
-    ///
-    /// # Errors
-    /// When the directory or the file cannot be written.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         if *self == Self::default() {
             match std::fs::remove_file(path) {

@@ -1,6 +1,3 @@
-//! A page with live subtitles and answers for a second device on the same network, where a
-//! question can be typed too. It never appears in a screen share: it is not on this screen.
-
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -24,15 +21,14 @@ const PAGE: &str = include_str!("web_page.html");
 struct AppState {
     hub: Hub,
     token: String,
-    /// Where typed questions go; without it the page only reads.
+
     commands: Option<tokio::sync::mpsc::Sender<Command>>,
-    /// When the page last asked: each ask can cost money and replaces the answer on screen.
+
     last_ask: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 
-/// The least time between two questions from the page.
 const ASK_GAP: Duration = Duration::from_secs(3);
-/// The largest question body, in bytes; a question is at most 2000 characters.
+
 const ASK_BYTES: usize = 16 * 1024;
 
 #[derive(Deserialize)]
@@ -40,7 +36,6 @@ struct Auth {
     t: Option<String>,
 }
 
-/// A random 256-bit token as hex.
 pub fn new_token() -> String {
     let mut buf = [0u8; 32];
     getrandom::fill(&mut buf).expect("OS random source");
@@ -61,9 +56,6 @@ impl AppState {
     }
 }
 
-/// Resolves `bind = "auto"` to this machine's address on the local network: a private
-/// address on a physical-looking interface. VPN tunnels, container bridges and CGNAT ranges
-/// are skipped because a phone on the same Wi-Fi cannot reach them.
 pub fn resolve_bind(bind: &str) -> anyhow::Result<IpAddr> {
     if bind != "auto" {
         return bind.parse().map_err(|e| anyhow::anyhow!("web.bind {bind:?}: {e}"));
@@ -78,7 +70,7 @@ pub fn resolve_bind(bind: &str) -> anyhow::Result<IpAddr> {
 fn interfaces() -> Vec<(String, Ipv4Addr)> {
     let mut out = Vec::new();
     let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills a linked list we walk read-only and free once.
+
     unsafe {
         if libc::getifaddrs(&mut head) != 0 {
             return out;
@@ -103,7 +95,6 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
     out
 }
 
-/// Ranks candidates: 192.168/16, then 10/8, then 172.16/12; virtual interfaces never win.
 fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
     const VIRTUAL: [&str; 10] =
         ["lo", "docker", "br-", "veth", "virbr", "tun", "utun", "wg", "tailscale", "zt"];
@@ -138,10 +129,6 @@ pub fn router(
         .with_state(AppState { hub, token, commands, last_ask: Default::default() })
 }
 
-/// Binds and serves; returns the address actually bound.
-///
-/// # Errors
-/// When the address cannot be bound.
 pub async fn serve(
     addr: SocketAddr,
     hub: Hub,
@@ -175,19 +162,13 @@ pub async fn serve(
     Ok(bound)
 }
 
-/// A self-signed certificate for the page. It is kept on disk so a phone accepts it once; a
-/// new one is made only when the address changes.
 pub struct Tls {
     pub cert_pem: Vec<u8>,
     pub key_pem: Vec<u8>,
-    /// SHA-256 of the certificate, to compare with what the phone's browser shows.
+
     pub fingerprint: String,
 }
 
-/// Loads the certificate for `ip` from `dir`, or creates it.
-///
-/// # Errors
-/// When the directory cannot be written or the certificate cannot be generated.
 pub fn load_or_create_tls(dir: &std::path::Path, ip: IpAddr) -> anyhow::Result<Tls> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
@@ -251,13 +232,11 @@ async fn page(State(st): State<AppState>, Query(auth): Query<Auth>) -> Response 
     harden(Html(PAGE).into_response())
 }
 
-/// A question typed on the page, as the request body.
 async fn ask(
     State(st): State<AppState>,
     Query(auth): Query<Auth>,
     body: axum::body::Body,
 ) -> Response {
-    // The token first: without it nothing of the body is read.
     if !st.allowed(&auth) {
         return forbidden();
     }
@@ -297,7 +276,6 @@ fn to_event(u: &Update) -> Event {
     Event::default().data(serde_json::to_string(u).unwrap_or_else(|_| "{}".into()))
 }
 
-/// The current state first, then every update; a client that lagged gets the state again.
 fn updates(hub: Hub) -> impl Stream<Item = Result<Event, Infallible>> {
     let (state, rx) = hub.subscribe();
     let first = to_event(&Update::Snapshot { state: Box::new(state) });

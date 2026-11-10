@@ -1,5 +1,3 @@
-//! Provider-neutral streaming LLM client with ordered fallback.
-
 pub mod anthropic;
 pub mod gemini;
 pub mod openai;
@@ -14,29 +12,24 @@ use tokio::sync::mpsc;
 
 use sse::{SseEvent, SseParser};
 
-/// What one ask sends to a model.
 #[derive(Debug, Clone)]
 pub struct Prompt {
     pub system: String,
     pub text: String,
     pub image_png: Option<Vec<u8>>,
-    /// The same ask fitted into a local model's window, for an Ollama provider that takes over
-    /// from the one this prompt was built for.
+
     pub local: Option<Box<Prompt>>,
 }
 
-/// Wire dialect of a provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     Anthropic,
-    /// OpenAI Chat Completions and everything that speaks it: OpenAI, DeepSeek, OpenRouter,
-    /// Ollama, LM Studio, vLLM.
+
     Openai,
     Gemini,
 }
 
-/// One provider entry of the config file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
@@ -45,20 +38,20 @@ pub struct ProviderConfig {
     pub model: String,
     #[serde(default)]
     pub base_url: Option<String>,
-    /// Environment variable holding the key; the key itself never lives in the file.
+
     #[serde(default)]
     pub api_key_env: Option<String>,
     #[serde(default = "default_true")]
     pub images: bool,
     #[serde(default)]
     pub max_tokens: Option<u32>,
-    /// Anthropic `output_config.effort`.
+
     #[serde(default)]
     pub effort: Option<String>,
-    /// Anthropic server-side refusal fallbacks (`fallbacks: "default"`).
+
     #[serde(default = "default_true")]
     pub fallbacks: bool,
-    /// Merged into the JSON body as-is, for provider-specific knobs.
+
     #[serde(default)]
     pub extra_body: Option<toml::Table>,
 }
@@ -67,7 +60,6 @@ fn default_true() -> bool {
     true
 }
 
-/// A built HTTP request, independent of the transport.
 #[derive(Debug)]
 pub struct HttpRequest {
     pub url: String,
@@ -75,7 +67,6 @@ pub struct HttpRequest {
     pub body: Value,
 }
 
-/// What one SSE event means to the caller.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Parsed {
     Delta(String),
@@ -84,7 +75,6 @@ pub enum Parsed {
     Error(String),
 }
 
-/// Everything that differs between providers: building the request and reading events.
 pub trait Dialect: Send + Sync {
     fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest;
     fn parse(&self, event: &SseEvent) -> Parsed;
@@ -98,7 +88,6 @@ fn dialect(kind: Kind) -> &'static dyn Dialect {
     }
 }
 
-/// Merges `extra_body` into a request body; nested tables replace whole keys.
 pub(crate) fn merge_extra(body: &mut Value, extra: Option<&toml::Table>) {
     let (Some(extra), Value::Object(map)) = (extra, body) else {
         return;
@@ -118,23 +107,14 @@ pub enum LlmError {
     Provider { provider: String, message: String },
 }
 
-/// Events streamed to the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LlmEvent {
-    /// A provider began answering; carries its name and whether it saw the image.
-    Started {
-        provider: String,
-        image_sent: bool,
-    },
+    Started { provider: String, image_sent: bool },
     Delta(String),
-    /// A provider failed before producing text; the next one is being tried.
-    Skipped {
-        provider: String,
-        reason: String,
-    },
+
+    Skipped { provider: String, reason: String },
 }
 
-/// Timeouts for one streamed answer.
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     pub connect: Duration,
@@ -154,7 +134,6 @@ impl Default for Timeouts {
     }
 }
 
-/// Ordered list of providers; the first that answers wins.
 pub struct Router {
     client: reqwest::Client,
     providers: Vec<ProviderConfig>,
@@ -162,31 +141,19 @@ pub struct Router {
 }
 
 impl Router {
-    /// Builds a router over the providers, in the given order.
-    ///
-    /// # Errors
-    /// Fails when the HTTP client cannot be built (TLS backend).
     pub fn new(providers: Vec<ProviderConfig>, timeouts: Timeouts) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .connect_timeout(timeouts.connect)
-            // Key headers (x-api-key, x-goog-api-key) would survive a cross-host redirect.
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("lma/", env!("CARGO_PKG_VERSION")))
             .build()?;
         Ok(Self { client, providers, timeouts })
     }
 
-    /// Whether any provider in the chain can take an image.
     pub fn wants_image(&self) -> bool {
         self.providers.iter().any(|p| p.images && resolve_key(p).is_ok())
     }
 
-    /// Streams one answer, falling back to the next provider on any failure before the first
-    /// token. A failure after text has started is returned as is: a half answer from one model
-    /// glued to another's would be worse than an error.
-    ///
-    /// # Errors
-    /// `NoProvider` when every provider was skipped, `Provider` for a mid-answer failure.
     pub async fn ask(&self, prompt: &Prompt, tx: mpsc::Sender<LlmEvent>) -> Result<(), LlmError> {
         let mut reasons = Vec::new();
         let mut tried = false;
@@ -340,7 +307,6 @@ enum Failure {
     AfterText(String),
 }
 
-/// A key may travel over https, or over http only to this machine (a local proxy or server).
 fn key_transport_ok(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else { return false };
     match u.scheme() {
@@ -355,10 +321,6 @@ fn key_transport_ok(url: &str) -> bool {
     }
 }
 
-/// The key from the environment variable, or else the one saved in the settings window.
-///
-/// # Errors
-/// A reason string when the variable is named but neither has a key.
 pub fn resolve_key(cfg: &ProviderConfig) -> Result<Option<String>, String> {
     let Some(var) = cfg.api_key_env.as_deref() else {
         return Ok(None);
@@ -372,7 +334,6 @@ pub fn resolve_key(cfg: &ProviderConfig) -> Result<Option<String>, String> {
     }
 }
 
-/// Pulls a readable message out of a JSON error body, without echoing large bodies.
 pub(crate) fn error_message(body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(body) {
         for ptr in ["/error/message", "/message", "/0/error/message"] {
@@ -384,8 +345,6 @@ pub(crate) fn error_message(body: &str) -> String {
     truncate(&hide_keys(body.trim()), 300)
 }
 
-/// Some providers repeat part of a wrong key in their error ("Incorrect API key provided:
-/// sk-proj-...wxyz"); the error goes to the status line, the log and the phone page.
 fn hide_keys(s: &str) -> String {
     let looks_like_key = |w: &str| {
         let w = w.trim_matches(|c: char| !c.is_alphanumeric());
@@ -410,7 +369,6 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// reqwest errors print the URL; Gemini-style query keys must not reach logs.
 fn redact(s: &str) -> String {
     match s.find("key=") {
         Some(i) => {
@@ -602,8 +560,6 @@ mod tests {
             (result, events)
         }
 
-        /// A local model taking over gets the prompt fitted to it; one asked first, the prompt
-        /// as built for it.
         #[tokio::test]
         async fn a_local_model_taking_over_gets_the_prompt_made_for_it() {
             let down = server().await;

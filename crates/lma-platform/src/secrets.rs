@@ -1,17 +1,12 @@
-//! API keys given in the settings window, kept in the desktop's keyring (Secret Service), never
-//! in a file of LMA's. An environment variable of the same name still wins.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
-/// Keys read from the keyring this run, by the provider's `api_key_env` name.
 fn cache() -> &'static RwLock<HashMap<String, String>> {
     static KEYS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
     KEYS.get_or_init(RwLock::default)
 }
 
-/// The saved key for `var`, if one was read or saved this run.
 pub fn get(var: &str) -> Option<String> {
     cache().read().expect("keys lock").get(var).cloned()
 }
@@ -24,7 +19,6 @@ fn remember(var: &str, key: Option<String>) {
     };
 }
 
-/// Where a provider's key comes from, for the settings window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Environment,
@@ -46,8 +40,6 @@ fn attributes(var: &str) -> [(&str, &str); 2] {
     [("application", "lma"), ("variable", var)]
 }
 
-/// Reads the keys for `vars` from the keyring. A locked keyring may ask to be unlocked; after
-/// `wait` LMA goes on without the keys rather than hold up the start.
 pub async fn load(vars: &[String], wait: Duration) {
     let read = async {
         let keyring = oo7::Keyring::new().await?;
@@ -71,10 +63,6 @@ pub async fn load(vars: &[String], wait: Duration) {
     }
 }
 
-/// Saves `key` for `var`, replacing the one before, and uses it from now on.
-///
-/// # Errors
-/// When there is no keyring service or it refuses.
 pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
     let keyring = oo7::Keyring::new().await?;
     let label = format!("LMA: {var}");
@@ -83,10 +71,6 @@ pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Removes the saved key for `var`.
-///
-/// # Errors
-/// When there is no keyring service or it refuses.
 pub async fn remove(var: &str) -> anyhow::Result<()> {
     let keyring = oo7::Keyring::new().await?;
     keyring.delete(&attributes(var)).await?;
@@ -94,15 +78,12 @@ pub async fn remove(var: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Runs keyring calls for the settings window on a thread of its own and keeps the outcome
-/// of the last one to show.
 #[derive(Clone, Default)]
 pub struct Saver {
     pub last: std::sync::Arc<Mutex<Option<Result<String, String>>>>,
 }
 
 impl Saver {
-    /// `key` of `None` removes the saved one. `done` runs after, to redraw the window.
     pub fn save(&self, var: String, key: Option<String>, done: impl FnOnce() + Send + 'static) {
         let last = self.last.clone();
         let _ = std::thread::Builder::new().name("lma-keys".into()).spawn(move || {
@@ -124,7 +105,6 @@ impl Saver {
     }
 }
 
-/// Test helper: seed the in-memory cache without touching the real keyring.
 pub fn remember_for_test(var: &str, key: Option<&str>) {
     remember(var, key.map(str::to_owned));
 }
@@ -145,7 +125,6 @@ mod tests {
         assert_eq!(source("PATH"), Source::Environment);
     }
 
-    /// Writes a throwaway item into the real keyring and removes it again.
     #[tokio::test]
     #[ignore = "uses the desktop's keyring"]
     async fn a_key_saved_comes_back_from_the_keyring_and_goes() {

@@ -1,6 +1,3 @@
-//! The small part of Markdown that model answers use: headings, lists, emphasis, code.
-//! Parsed on every frame of a streaming answer, so an unfinished construct must still render.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     Heading { level: u8, spans: Vec<Span> },
@@ -80,8 +77,6 @@ fn heading(t: &str) -> Option<(u8, &str)> {
     ((1..=6).contains(&level)).then_some((level as u8, rest.trim()))
 }
 
-/// `- x`, `* x`, `+ x`, or `1. x` / `1) x` with at most three digits, so a line starting
-/// with a year stays text.
 fn list_item(t: &str) -> Option<(Option<String>, &str)> {
     for bullet in ["- ", "* ", "+ "] {
         if let Some(rest) = t.strip_prefix(bullet) {
@@ -153,9 +148,6 @@ pub fn inline(src: &str) -> Vec<Span> {
     out
 }
 
-/// For each kind of mark (`*`, `**`, `_`, `__`), the nearest position at or after each index
-/// where a closing run of exactly that mark starts. Built in one pass, so a paragraph full of
-/// unclosed marks does not turn every opening mark into a scan to the end.
 struct Closers {
     next: [Vec<Option<usize>>; 4],
 }
@@ -177,7 +169,6 @@ impl Closers {
         Self { next }
     }
 
-    /// Whether a closing run of exactly `n` marks `c` starts after `from`.
     fn after(&self, from: usize, c: char, n: usize) -> bool {
         let kind = usize::from(c == '_') * 2 + (n - 1);
         self.next[kind].get(from + 1).copied().flatten().is_some()

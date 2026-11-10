@@ -1,6 +1,3 @@
-//! A small window to type a question to the model: it takes the keyboard, which the overlay
-//! never does. Enter sends, Escape closes.
-
 use std::sync::Arc;
 
 use egui::RichText;
@@ -14,7 +11,7 @@ pub struct QuestionWindow {
     pub ctx: egui::Context,
     pub egui_state: egui_winit::State,
     text: String,
-    /// The text box is given the keyboard once, when the window opens.
+
     focused: bool,
 }
 

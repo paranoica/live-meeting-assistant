@@ -1,6 +1,3 @@
-//! The settings window: an ordinary window that takes the keyboard, unlike the overlay. Every
-//! change is saved to `settings.toml` a moment after the last edit and sent to the core.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,8 +12,6 @@ use crate::settings::Settings;
 
 use super::Gpu;
 
-/// Edits settle this long before they are saved and applied: typing in a text box should not
-/// reload the speech model on every key.
 const SETTLE: Duration = Duration::from_millis(900);
 const MAX_TEXT: usize = 10_000;
 
@@ -36,7 +31,7 @@ pub struct SettingsWindow {
     pub gpu: Gpu,
     pub ctx: egui::Context,
     pub egui_state: egui_winit::State,
-    /// The config file alone; the window shows it with `settings` laid over.
+
     base: Config,
     settings: Settings,
     path: PathBuf,
@@ -45,45 +40,44 @@ pub struct SettingsWindow {
     saved: bool,
     error: Option<String>,
     tx: mpsc::Sender<Settings>,
-    /// The local model server, asked once the Models section is opened.
+
     ollama: Option<crate::local::Ollama>,
-    /// A model name typed in to pull.
+
     custom_model: String,
-    /// A model to switch to once its download has succeeded.
+
     pending_model: Option<String>,
-    /// Keys being typed in, by variable name; cleared once handed to the keyring.
+
     key_input: std::collections::HashMap<String, String>,
     saver: crate::keys::Saver,
-    /// How the last keyring call went.
+
     key_note: Option<Result<String, String>>,
-    /// Bumped on every save or removal, so a key field starts without the old one's undo.
+
     key_round: u32,
     importer: crate::context::Importer,
-    /// How the last document import went.
+
     doc_note: Option<crate::context::Outcome>,
-    /// A path typed in when the file chooser is not there.
+
     doc_path: String,
-    /// Each document's file name and length, read again after an import or removal.
+
     doc_status: Option<Vec<Option<(String, usize)>>>,
-    /// The name being typed for a new profile.
+
     new_profile: Option<String>,
-    /// The meetings on record, read when History is opened.
+
     past: Option<Vec<crate::session::Past>>,
-    /// The meeting whose delete button was pressed once.
+
     confirm_delete: Option<String>,
-    /// Kept by the overlay, so a download goes on with the window closed.
+
     downloader: crate::setup::Downloader,
     commands: mpsc::Sender<crate::control::Command>,
-    /// A running `lma retranscribe`: the session name and the child.
+
     retranscribing: Option<(String, std::process::Child)>,
-    /// How granting the screenshot permission went.
+
     shot_note: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
-    /// The system checks, made when Setup is first drawn.
+
     checks: Arc<std::sync::Mutex<Option<Vec<crate::setup::Check>>>>,
     checks_asked: bool,
 }
 
-/// What a frame of the window asks the overlay to do.
 pub enum Ask {
     Close,
     ResetView,
@@ -138,14 +132,12 @@ impl SettingsWindow {
         }
     }
 
-    /// The config as LMA runs it now.
     pub fn effective(&self) -> Config {
         let mut cfg = self.base.clone();
         self.settings.apply(&mut cfg);
         cfg
     }
 
-    /// Saves and applies once edits have settled; returns when to look again.
     pub fn settle(&mut self) -> Option<Instant> {
         let at = self.changed_at?;
         if at.elapsed() < SETTLE {
@@ -156,7 +148,6 @@ impl SettingsWindow {
         None
     }
 
-    /// Saves now, whatever is still settling.
     pub fn flush(&mut self) {
         if self.changed_at.take().is_some() {
             self.save();
@@ -197,7 +188,6 @@ impl SettingsWindow {
             asks.push(Ask::Close);
         }
         if let Some(outcome) = self.importer.last.lock().expect("import outcome lock").take() {
-            // Core reads the documents again whenever settings come.
             if matches!(outcome.1, Ok(Some(_))) {
                 let _ = self.tx.try_send(self.settings.clone());
             }
@@ -247,7 +237,6 @@ impl SettingsWindow {
             });
         });
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            // A floating bar would cover the right edge of the text boxes.
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.set_max_width(620.0);
@@ -529,7 +518,6 @@ impl SettingsWindow {
         }
     }
 
-    /// The profile in use, a new one, or deleting the one in use.
     fn profiles(&mut self, ui: &mut egui::Ui, ru: bool) {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         let current = self.settings.profile.clone();
@@ -556,8 +544,6 @@ impl SettingsWindow {
             }
         });
         if delete && let Some(name) = &current {
-            // Its documents are copies LMA made; the files they came from stay where they were.
-            // Never the store itself, which holds the default profile's and every other one's.
             let dir = crate::context::dir_for(name);
             if dir != crate::context::dir() {
                 let _ = std::fs::remove_dir_all(dir);
@@ -658,7 +644,7 @@ impl SettingsWindow {
                         ui.label(format!("{file} · {chars} {}", t("симв.", "chars")));
                         cut |= *chars > local;
                     }
-                    // A profile without its own document uses the default profile's.
+
                     None => {
                         match crate::context::status(&base, doc).filter(|_| !profile.is_empty()) {
                             Some((file, chars)) => {
@@ -693,7 +679,7 @@ impl SettingsWindow {
                             (Some(rest), Some(home)) => Some(PathBuf::from(home).join(rest)),
                             _ => Some(PathBuf::from(typed)),
                         };
-                        // Used once: the next button should not take it for its own document.
+
                         self.doc_path.clear();
                         self.importer.import(
                             dir.clone(),
@@ -729,7 +715,7 @@ impl SettingsWindow {
             }
             _ => {}
         }
-        // Without a file chooser, or after it failed, a path can be typed instead.
+
         if failed || !self.doc_path.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(t("Путь к файлу", "File path"));
@@ -842,7 +828,7 @@ impl SettingsWindow {
         }
         ui.add_space(12.0);
         ui.label(RichText::new(t("Система", "System")).strong());
-        // Made once per window, off this thread: one of them waits for a child process.
+
         if !self.checks_asked {
             self.checks_asked = true;
             let (checks, redraw) = (self.checks.clone(), redraw.clone());
@@ -904,7 +890,7 @@ impl SettingsWindow {
     fn history(&mut self, ui: &mut egui::Ui, ru: bool) {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         ui.heading(t("История", "History"));
-        // The re-transcription ended since the last frame.
+
         if let Some((_, child)) = &mut self.retranscribing
             && matches!(child.try_wait(), Ok(Some(_)))
         {
@@ -1005,7 +991,7 @@ impl SettingsWindow {
         ui.label(RichText::new(t("Пробуются сверху вниз: без ключа или при сбое до первого слова берётся следующая. Ключ хранится в связке ключей GNOME; переменная окружения с тем же именем главнее.", "Tried top to bottom: one without a key, or failing before its first word, hands over to the next. A key is kept in the GNOME keyring; an environment variable of the same name wins.")).weak());
         if let Some(outcome) = self.saver.last.lock().expect("keys outcome lock").take() {
             self.key_note = Some(outcome);
-            // The provider that answers may have changed; Core looks again.
+
             let _ = self.tx.try_send(self.settings.clone());
         }
         match &self.key_note {
@@ -1071,7 +1057,6 @@ impl SettingsWindow {
         }
     }
 
-    /// The key's state and, when it is not set in the environment, a field to save one.
     fn key_cell(&mut self, ui: &mut egui::Ui, ru: bool, p: &crate::llm::ProviderConfig) {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         let green = Color32::from_rgb(121, 199, 132);
@@ -1125,11 +1110,10 @@ impl SettingsWindow {
         }
     }
 
-    /// Starts asking the local server once, with the window redrawn on every answer.
     fn ollama(&mut self, p: &crate::llm::ProviderConfig) -> Option<crate::local::Ollama> {
         if self.ollama.is_none() {
             let ollama = crate::local::Ollama::shared(&crate::local::api_root(p)?);
-            // Weak: a download going on must not keep a closed window alive.
+
             let window = Arc::downgrade(&self.window);
             ollama.on_change(move || {
                 if let Some(w) = window.upgrade() {
@@ -1141,7 +1125,6 @@ impl SettingsWindow {
         self.ollama.clone()
     }
 
-    /// The local model list: measured time and quality, and whether it is downloaded.
     fn local_choice(
         &mut self,
         ui: &mut egui::Ui,
@@ -1180,7 +1163,6 @@ impl SettingsWindow {
         self.touch();
     }
 
-    /// Download, own models and the server's state, under the provider list.
     fn local_panel(&mut self, ui: &mut egui::Ui, ru: bool, p: &crate::llm::ProviderConfig) {
         let t = |r: &'static str, e: &'static str| if ru { r } else { e };
         let Some(ollama) = self.ollama(p) else { return };
@@ -1460,7 +1442,6 @@ impl SettingsWindow {
     }
 }
 
-/// "gemma3:4b — ~2 с, ~75%, видит экран", and whether it is downloaded.
 fn local_label(name: &str, installed: bool, ru: bool) -> String {
     let t = |r: &'static str, e: &'static str| if ru { r } else { e };
     let mut out = name.to_owned();
@@ -1480,9 +1461,6 @@ fn local_label(name: &str, installed: bool, ru: bool) -> String {
     out
 }
 
-/// A multi-line field with a character count and a "default" link; returns the new override
-/// (`None` back to the config) when something changed.
-/// Opens a folder in the desktop's file manager.
 fn open_dir(dir: &std::path::Path) {
     let _ = std::fs::create_dir_all(dir);
     let opened = std::process::Command::new("xdg-open")

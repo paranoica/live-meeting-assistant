@@ -1,5 +1,3 @@
-//! OpenAI Chat Completions streaming, the dialect most providers copy.
-
 use base64::Engine;
 use serde_json::{Value, json};
 
@@ -31,8 +29,7 @@ impl Dialect for OpenAi {
         }
         messages.push(json!({"role": "user", "content": user}));
         let mut body = json!({"model": cfg.model, "stream": true, "messages": messages});
-        // A local model's window holds the prompt and the answer both; past it Ollama drops
-        // the start of the prompt, and a rambling small model would run on for minutes.
+
         let local = crate::local::is_ollama(cfg).then_some(crate::local::ANSWER_TOKENS);
         if let Some(max) = cfg.max_tokens.or(local) {
             body["max_tokens"] = json!(max);

@@ -1,7 +1,3 @@
-//! Word and character error rates for the speech recognition bench.
-
-/// Lower case, `ё` as `е`, punctuation dropped; hyphens and apostrophes inside words split
-/// them, so "pull-request" and "pull request" count the same.
 pub fn normalize(text: &str) -> Vec<String> {
     text.to_lowercase()
         .replace('ё', "е")
@@ -11,7 +7,6 @@ pub fn normalize(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Edits (substitutions, insertions, deletions) needed to turn `hyp` into `reference`.
 fn distance<T: PartialEq>(reference: &[T], hyp: &[T]) -> usize {
     let mut row: Vec<usize> = (0..=hyp.len()).collect();
     for (i, r) in reference.iter().enumerate() {
@@ -26,13 +21,11 @@ fn distance<T: PartialEq>(reference: &[T], hyp: &[T]) -> usize {
     row[hyp.len()]
 }
 
-/// Word error rate: edits over the number of reference words.
 pub fn wer(reference: &str, hyp: &str) -> f64 {
     let (r, h) = (normalize(reference), normalize(hyp));
     rate(distance(&r, &h), r.len())
 }
 
-/// Character error rate over the normalized words joined by single spaces.
 pub fn cer(reference: &str, hyp: &str) -> f64 {
     let r: Vec<char> = normalize(reference).join(" ").chars().collect();
     let h: Vec<char> = normalize(hyp).join(" ").chars().collect();

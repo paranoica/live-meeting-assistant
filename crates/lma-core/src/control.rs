@@ -1,5 +1,3 @@
-//! Local control socket: `lma ask`, `lma toggle` and friends talk to the running instance.
-
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -8,22 +6,20 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
-/// The longest typed question, in characters.
 pub const QUESTION_CHARS: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Ask,
-    /// A question the participant typed, answered with the meeting as context.
+
     Question(String),
-    /// The same from the phone page: no screenshot goes with it, so a leaked page address
-    /// cannot read this screen.
+
     PageQuestion(String),
-    /// Opens the window to type a question in.
+
     OpenQuestion,
-    /// Sums up the meeting so far, into the session's summary.md too.
+
     Summary,
-    /// Loads the speech models again, after new ones were downloaded.
+
     ReloadSpeech,
     Solve,
     Focus,
@@ -32,7 +28,7 @@ pub enum Command {
     Dismiss,
     Toggle,
     Clear,
-    /// Clears everything — the subtitles too, not just the conversation.
+
     ClearAll,
     Url,
     Status,
@@ -43,7 +39,7 @@ pub enum Command {
     OpacityDown,
     Settings,
     ResetView,
-    /// Opens GNOME's dialog for LMA's shortcuts; sent by the settings window.
+
     ConfigureKeys,
 }
 
@@ -79,11 +75,7 @@ impl Command {
         })
     }
 
-    /// A typed question, on one line, without control characters and cut to
-    /// `QUESTION_CHARS`; `None` when nothing is left.
     pub fn question(text: &str) -> Option<Self> {
-        // Format characters (direction overrides, zero-width ones, soft hyphens, tags) would
-        // make it show other than it reads.
         let hidden = |c: char| {
             matches!(c,
                 '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}'
@@ -101,7 +93,6 @@ impl Command {
         (!text.is_empty()).then_some(Self::Question(text))
     }
 
-    /// The command as one line of the socket protocol.
     pub fn wire(&self) -> String {
         match self {
             Self::Question(text) | Self::PageQuestion(text) => format!("question {text}"),
@@ -138,14 +129,8 @@ impl Command {
     }
 }
 
-/// A command plus the channel its one-line reply goes back on.
 pub type Request = (Command, oneshot::Sender<String>);
 
-/// `$XDG_RUNTIME_DIR/lma/control.sock`. There is no /tmp fallback: a shared directory would
-/// let another local user pre-create the path.
-///
-/// # Errors
-/// When `XDG_RUNTIME_DIR` is unset or relative.
 pub fn socket_path() -> anyhow::Result<PathBuf> {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -168,10 +153,6 @@ fn check_private_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Binds the socket, refusing when another instance answers on it.
-///
-/// # Errors
-/// When another instance runs or the path cannot be prepared.
 pub async fn bind(path: &Path) -> anyhow::Result<UnixListener> {
     let dir = path.parent().ok_or_else(|| anyhow::anyhow!("socket path has no parent"))?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
@@ -188,14 +169,12 @@ pub async fn bind(path: &Path) -> anyhow::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Accepts connections forever, one command per connection.
 pub async fn serve(listener: UnixListener, tx: mpsc::Sender<Request>) {
     let uid = unsafe { libc::getuid() };
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(e) => {
-                // Persistent errors such as EMFILE would otherwise spin this loop.
                 tracing::warn!("control socket accept: {e}");
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
@@ -216,7 +195,7 @@ pub async fn serve(listener: UnixListener, tx: mpsc::Sender<Request>) {
 async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Result<()> {
     let (r, mut w) = stream.into_split();
     let mut line = String::new();
-    // A typed question in UTF-8 is up to four bytes a character.
+
     let mut reader = BufReader::new(r).take(QUESTION_CHARS as u64 * 4 + 64);
     reader.read_line(&mut line).await?;
     let reply = match Command::parse(&line) {
@@ -235,10 +214,6 @@ async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Resul
     w.shutdown().await
 }
 
-/// Client side: sends one command and returns the reply line.
-///
-/// # Errors
-/// When no instance is running or it does not answer in time.
 pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
     let mut stream = UnixStream::connect(path)
         .await

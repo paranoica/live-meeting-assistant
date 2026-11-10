@@ -82,13 +82,11 @@ fn whisper_without_gpu_room_gives_way_to_the_other_engine_and_says_so() {
     let notice = hub.snapshot().notice.expect("the window says why");
     assert!(notice.contains("900 MB needed, 300 MB free"), "{notice}");
 
-    // Neither loads: both reasons come back.
     let hub = Hub::new(8);
     let err = or_instead(full(), &hub, || anyhow::bail!("no parakeet")).err().unwrap();
     let text = format!("{err:#}");
     assert!(text.contains("no parakeet") && text.contains("no room on the GPU"), "{text}");
 
-    // Any other failure, or a Whisper that loaded, leaves the other engine alone.
     let hub = Hub::new(8);
     let called = std::cell::Cell::new(false);
     let failed = or_instead(Err(anyhow::anyhow!("broken file")), &hub, || {
@@ -209,7 +207,7 @@ async fn a_busy_accurate_pass_leaves_the_draft_as_the_text() {
         r.say(None);
         r.until("its draft", |r| r.transcript.lock().unwrap().len() == n).await;
     }
-    // One is being heard, JOB_QUEUE wait, the rest could not be queued.
+
     let n = JOB_QUEUE as u64 + 3;
     r.until("the last one final from its draft", |r| {
         r.lines().last() == Some(&(n, "quick".into(), false))
@@ -246,7 +244,6 @@ async fn the_call_coming_back_through_the_microphone_is_not_shown_as_me() {
     assert_eq!(r.transcript.lock().unwrap().len(), 1);
 }
 
-/// Numbers voices by the length of the audio: a stand-in for voice prints.
 struct ByLength;
 
 impl crate::voices::Print for ByLength {
@@ -269,7 +266,7 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
     let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     let left = feed.lanes.left.clone();
-    // Apart in time, or the same text at once would be taken for an echo.
+
     let speak = |who, at: u64, secs: usize| {
         hand_over(&feed, Some(who), Duration::from_secs(at), vec![0.1; 1600 * secs]);
     };
@@ -290,7 +287,7 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
     assert_eq!(hub.snapshot().voices, 2);
     let text = r.transcript.lock().unwrap().render(1000);
     drop(feed);
-    // Without drafts, and with a draft engine that is down, voices are still told.
+
     for draft in [None, Some(broken())] {
         let hub = Hub::new(8);
         let voices: VoiceLoad =
@@ -495,7 +492,6 @@ fn a_typed_question_is_the_participants_own_in_its_language() {
     assert!(!typed_task("what is CAP?", false).contains("Write it in"), "a fixed language");
 }
 
-/// What the participant typed replaces the question heard last, in the panel and the prompt.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_typed_question_is_asked_instead_of_the_one_heard() {
     let (router, got) = llm_server(0).await;
@@ -552,8 +548,6 @@ fn reply_presets_give_way_to_notes_when_nothing_was_asked_and_meeting_notes_do_n
     assert_eq!(p, format!("{meeting}\nWrite it in Russian."), "notes already: kept as it is");
 }
 
-/// After New conversation an ask reads the new meeting only; a summary reads all of it,
-/// whatever `context_secs` says, and tells when it had to be cut.
 #[tokio::test(flavor = "multi_thread")]
 async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
     let (router, got) = llm_server(0).await;
@@ -572,7 +566,7 @@ async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
         loaded: Arc::new(AtomicBool::new(true)),
     };
     let llm = crate::config::LlmConfig { context_secs: 60, ..Default::default() };
-    // The meeting clock began 410 s ago; the session at 50 s.
+
     let started = Instant::now() - Duration::from_secs(410);
     let ask = |whole: bool, cut: Arc<AtomicBool>| AskJob {
         kind: AskKind::Hint,
@@ -629,7 +623,6 @@ async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
 
 #[test]
 fn a_local_prompt_gives_the_transcript_what_the_rest_leaves() {
-    // 4096 tokens less 512 for the answer, at 2.2 characters a token.
     let l = Budget::local(4096);
     assert_eq!((l.total, l.docs, l.history, l.floor), (Some(7_884), 1_971, 657, 1_576));
     assert_eq!(l.transcript(4_000, 60_000), 3_884);
@@ -664,8 +657,6 @@ async fn asked_again_the_model_is_pointed_at_the_corrected_question() {
     assert!(prompts[1].contains(r#"answer now: \"Вы работали с Kafka?\""#), "{}", prompts[1]);
 }
 
-/// A long meeting with a long CV: what a local model gets must stay within its window and
-/// still hold the start of the CV and the question just asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
     let (router, got) = llm_server(0).await;
@@ -728,7 +719,7 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
             assert!(all > 40_000, "a cloud model gets it all: {all}");
         }
     }
-    // A cloud model first, a local one to take over: both prompts, each to its size.
+
     let job = AskJob {
         kind: AskKind::Hint,
         find_question: false,
@@ -752,9 +743,6 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
     assert!(small.local.is_none());
 }
 
-/// Runs the interview cases of `bench/hints.toml` through local models with the prompt
-/// LMA builds, and prints each answer with its time. `LMA_HINT_MODELS` lists the models,
-/// `LMA_HINT_TASK` tries another Hint task.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Ollama with the models pulled"]
 async fn bench_hints() {
@@ -769,7 +757,7 @@ async fn bench_hints() {
         name: String,
         lines: Vec<String>,
         right: String,
-        /// The kind of call; unset is the default one.
+
         #[serde(default)]
         preset: Option<String>,
     }
@@ -849,8 +837,6 @@ async fn bench_hints() {
     }
 }
 
-/// An OpenAI-style endpoint that sends "Hel" after `delay_ms` and "lo" 300 ms later, and
-/// the prompts it got.
 async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
     use axum::routing::post;
     let got = Arc::new(Mutex::new(Vec::new()));
@@ -893,7 +879,6 @@ async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
     (Router::new(vec![provider], Timeouts::default()).unwrap(), got)
 }
 
-/// Asks about one drafted utterance whose accurate text, `fixed`, comes after `fix_ms`.
 async fn speculate(
     wait_for: WaitFor,
     llm_ms: u64,
@@ -1191,7 +1176,7 @@ async fn a_replaced_recogniser_and_its_listener_end() {
         .await
         .expect("the listener ends once its recognisers have nothing to take")
         .unwrap();
-    // The channel closes as a thread lets go of it, a moment before the thread is done.
+
     let deadline = Instant::now() + Duration::from_secs(1);
     while threads.iter().any(|t| !t.is_finished()) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1232,8 +1217,6 @@ async fn speech_on_each_stream_reaches_the_transcript_with_who_said_it() {
     assert!(text.contains("Me: [speech") && text.contains("Them: [speech"), "{text}");
 }
 
-/// What reaches the subtitles in final words reaches the session's transcript too, and the
-/// sound its WAV files when that is on.
 #[tokio::test]
 async fn the_meeting_is_written_to_the_session_as_it_is_said() {
     let root = std::env::temp_dir().join(format!("lma-journal-{}", std::process::id()));

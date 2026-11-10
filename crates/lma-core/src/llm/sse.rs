@@ -1,14 +1,9 @@
-//! Incremental Server-Sent Events parser that tolerates arbitrary chunk boundaries.
-
-/// One dispatched SSE event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseEvent {
     pub event: Option<String>,
     pub data: String,
 }
 
-/// Feeds raw bytes, yields complete events. Bytes are buffered until a full line arrives, so a
-/// multi-byte UTF-8 character split across two network chunks is never decoded in halves.
 #[derive(Debug, Default)]
 pub struct SseParser {
     pending: Vec<u8>,
@@ -23,10 +18,6 @@ impl SseParser {
         Self::default()
     }
 
-    /// Adds bytes and returns every event they complete.
-    ///
-    /// # Errors
-    /// Returns an error when a single line grows past 4 MiB (a broken or hostile stream).
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<SseEvent>, String> {
         self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
@@ -47,7 +38,6 @@ impl SseParser {
         Ok(out)
     }
 
-    /// Flushes an event left without its trailing blank line when the stream ends.
     pub fn finish(&mut self) -> Option<SseEvent> {
         if !self.pending.is_empty() {
             let line = String::from_utf8_lossy(&std::mem::take(&mut self.pending)).into_owned();

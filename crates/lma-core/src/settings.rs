@@ -1,6 +1,3 @@
-//! What the settings window changed, kept in `settings.toml` next to the config and laid over
-//! it on load. A field left out means "as in the config"; "default" in the window removes it.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -11,48 +8,45 @@ use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// `overlay.language`.
     pub language: Option<String>,
     pub subtitle_lines: Option<usize>,
     pub source: Option<AudioSource>,
     pub context_secs: Option<u32>,
     pub remember: Option<bool>,
     pub screenshot: Option<bool>,
-    /// The default profile's answers, as top-level keys.
+
     #[serde(flatten)]
     pub answers: Answers,
-    /// The profile in use; none is the default one.
+
     pub profile: Option<String>,
-    /// Profiles by name: what each sets is laid over the default one's answers.
+
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, Answers>,
-    /// `llm.order`.
+
     pub order: Option<Vec<String>>,
-    /// Provider name to model.
+
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, String>,
-    /// Provider name to whether its model takes the screenshot; set with a local model.
+
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, bool>,
-    /// `stt.engine`.
+
     pub engine: Option<String>,
-    /// `stt.language`.
+
     pub speech_language: Option<String>,
     pub dictionaries: Option<Vec<String>>,
     pub words: Option<String>,
     pub show_drafts: Option<bool>,
-    /// `session.save`.
+
     pub save_sessions: Option<bool>,
-    /// `session.sound`.
+
     pub record_sound: Option<bool>,
     pub wait_for: Option<WaitFor>,
 }
 
-/// How answers are asked for: the default profile's, or a named profile's on top of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Answers {
-    /// `llm.preset`.
     pub preset: Option<String>,
     pub answer_language: Option<AnswerLanguage>,
     pub answer_format: Option<AnswerFormat>,
@@ -68,7 +62,7 @@ impl Answers {
                 *to = v.clone();
             }
         }
-        // A preset renamed or mistyped is left out rather than failing every setting.
+
         set(&mut llm.preset, self.preset.as_ref().filter(|p| crate::presets::known(p)));
         set(&mut llm.answer_language, self.answer_language.as_ref());
         set(&mut llm.answer_format, self.answer_format.as_ref());
@@ -78,11 +72,9 @@ impl Answers {
     }
 }
 
-/// Longest profile name, in characters.
 pub const PROFILE_NAME_CHARS: usize = 40;
 
 impl Settings {
-    /// The answers the settings window edits: the profile in use, or the default ones.
     pub fn answers_mut(&mut self) -> &mut Answers {
         match self.profile.clone() {
             Some(name) => self.profiles.entry(name).or_default(),
@@ -94,7 +86,6 @@ impl Settings {
         self.profile.as_ref().and_then(|p| self.profiles.get(p)).unwrap_or(&self.answers)
     }
 
-    /// A new profile, used from now on; `None` when the name is empty, too long or taken.
     pub fn add_profile(&mut self, name: &str) -> Option<()> {
         let name = name.trim();
         let fits = !name.is_empty() && name.chars().count() <= PROFILE_NAME_CHARS;
@@ -106,27 +97,23 @@ impl Settings {
         Some(())
     }
 
-    /// Removes the profile in use and goes back to the default one.
     pub fn remove_profile(&mut self) {
         if let Some(name) = self.profile.take() {
             self.profiles.remove(&name);
         }
     }
 
-    /// `settings.toml` beside the config file.
     pub fn path(config: &Path) -> PathBuf {
         config.with_file_name("settings.toml")
     }
 
-    /// A missing file is no changes; a broken one too, with a warning, so a bad edit never
-    /// keeps LMA from starting.
     pub fn load(path: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
         let mut s: Self = toml::from_str(&text).unwrap_or_else(|e| {
             tracing::warn!("{}: {e}; using the config alone", path.display());
             Self::default()
         });
-        // A blank name written by hand is the default profile, whose folder holds them all.
+
         if s.profile.as_deref().is_some_and(|p| p.trim().is_empty()) {
             s.profile = None;
         }
@@ -134,10 +121,6 @@ impl Settings {
         s
     }
 
-    /// Written to a temporary file and renamed; no changes at all removes the file.
-    ///
-    /// # Errors
-    /// When the directory or the file cannot be written.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         if *self == Self::default() {
             return match std::fs::remove_file(path) {
@@ -153,10 +136,6 @@ impl Settings {
         Ok(())
     }
 
-    /// The config with these settings laid over, if the result is valid.
-    ///
-    /// # Errors
-    /// When a setting no longer fits the config, e.g. an order naming a removed provider.
     pub fn merged(&self, base: &Config) -> anyhow::Result<Config> {
         let mut cfg = base.clone();
         self.apply(&mut cfg);
@@ -179,7 +158,7 @@ impl Settings {
         set(&mut llm.remember, self.remember.as_ref());
         set(&mut llm.screenshot, self.screenshot.as_ref());
         self.answers.apply(llm);
-        // A profile that has gone, removed in the window meanwhile, leaves the default one.
+
         match self.profile.as_ref().and_then(|p| self.profiles.get(p).map(|a| (p, a))) {
             Some((name, answers)) => {
                 answers.apply(llm);

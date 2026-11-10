@@ -1,6 +1,3 @@
-//! LMA, the Live Meeting Assistant: live subtitles of a meeting (microphone plus system
-//! audio), and on a hotkey an answer from an LLM streamed into an overlay and a phone page.
-
 mod app;
 pub(crate) use lma_core::{
     bench, config, context, control, hub, i18n, llm, local, md, portal, presets, session, settings,
@@ -158,7 +155,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         "bench-stt" => bench_stt(rest),
         #[cfg(feature = "whisper")]
         "stt-worker" => stt::worker::serve(),
-        // For the settings window's checks, which keep the GPU driver out of their process.
+
         "gpus" => {
             #[cfg(feature = "whisper")]
             println!("{}", stt::whisper::gpus().len());
@@ -196,8 +193,6 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
     }
 }
 
-/// `lma bench-stt [--model PATH] [--detect PATH | --no-detect] [--cpu] [--lang auto|ru|en]
-/// [--no-vocab] [--texts DIR] [--cut offline|silero|loudness] DIR`
 #[cfg(feature = "whisper")]
 fn bench_stt(args: &[String]) -> anyhow::Result<()> {
     let models = config::Config::data_dir().join("models");
@@ -242,7 +237,6 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
     bench::run(&o)
 }
 
-/// Each step on its own: one that fails says so and the rest still run.
 fn setup() -> anyhow::Result<()> {
     let mut failed = 0;
     match portal::ensure_desktop_file() {

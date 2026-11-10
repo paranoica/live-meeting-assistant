@@ -1,9 +1,6 @@
-//! The meeting transcript, kept in memory only.
-
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// Who said it: the microphone is the participant, the call's sound is everyone else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Speaker {
@@ -13,37 +10,33 @@ pub enum Speaker {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
-    /// The utterance this is the text of; its draft and its final text share it.
     pub id: u64,
     pub at: Duration,
-    /// `None` when one mixed stream is captured and the voices cannot be told apart.
+
     pub who: Option<Speaker>,
     pub text: String,
-    /// Quick text that the accurate recogniser has not confirmed or corrected yet.
+
     pub draft: bool,
-    /// When the utterance ended; `at` until it is known.
+
     pub end: Duration,
-    /// Which of the call's voices, from 1, when they are told apart.
+
     pub voice: Option<u8>,
 }
 
 #[derive(Debug, Default)]
 pub struct Transcript {
     segments: Vec<Segment>,
-    /// Utterances whose final pass kept the draft before the draft itself came in.
+
     kept: HashSet<u64>,
-    /// "Me" utterances that were the call's sound coming back through the microphone.
+
     echoes: HashSet<u64>,
-    /// Voices told before their utterance had text.
+
     early_voices: std::collections::HashMap<u64, u8>,
 }
 
-/// Enough for drafts held up behind a busy recogniser; older entries are not worth keeping.
 const KEPT_MAX: usize = 64;
 
 impl Transcript {
-    /// Adds the quick text of utterance `id`. Nothing changes when the utterance already has
-    /// text, since a draft must not undo a correction. Returns the segment as it now stands.
     pub fn draft(
         &mut self,
         id: u64,
@@ -56,14 +49,12 @@ impl Transcript {
             return None;
         }
         let draft = !self.kept.remove(&id);
-        // Drafts come in utterance order, so a kept mark below this one has lost its draft.
+
         self.kept.retain(|k| *k > id);
         let seg = Segment { id, at, who, text: text.to_owned(), draft, end: at, voice: None };
         Some(self.insert(seg))
     }
 
-    /// The final text of utterance `id`. `None` or blank keeps the draft as the final text,
-    /// including a draft still to come. Returns the segment as it now stands.
     pub fn confirm(
         &mut self,
         id: u64,
@@ -101,8 +92,6 @@ impl Transcript {
         }
     }
 
-    /// Records which voice said utterance `id`; returns the segment when it already has text,
-    /// and otherwise gives the voice to the text when it comes.
     pub fn voice(&mut self, id: u64, voice: u8) -> Option<Segment> {
         let Some(i) = self.find(id) else {
             if self.early_voices.len() >= KEPT_MAX {
@@ -115,26 +104,20 @@ impl Transcript {
         Some(self.segments[i].clone())
     }
 
-    /// Records when utterance `id` ended.
     pub fn ended(&mut self, id: u64, end: Duration) {
         if let Some(i) = self.find(id) {
             self.segments[i].end = end;
         }
     }
 
-    /// Without headphones the microphone hears the call too, and the participant seems to
-    /// say what the other side just said. Finds such a "Me" utterance next to utterance `id`:
-    /// one that overlaps a "Them" utterance in time and mostly repeats its words. It is taken
-    /// out of the transcript and kept out; its id is returned so its subtitle goes too.
     pub fn take_echo(&mut self, id: u64) -> Option<u64> {
-        // The microphone hears the speakers a little later than the call plays them.
         const SLACK: Duration = Duration::from_millis(700);
         let seg = &self.segments[self.find(id)?];
-        // The placeholder recogniser's "[speech 1.5s, ...]" marks are alike for anyone.
+
         if seg.text.starts_with("[speech ") {
             return None;
         }
-        // An echo is heard while the call plays it: most of it lies inside their phrase.
+
         let inside = |me: &Segment, them: &Segment| {
             let from = me.at.max(them.at.saturating_sub(Duration::from_millis(200)));
             let to = me.end.min(them.end + SLACK);
@@ -158,7 +141,6 @@ impl Transcript {
         Some(echo)
     }
 
-    /// Utterances up to `upto` that still have only their draft, with that text.
     pub fn drafts(&self, upto: u64) -> Vec<(u64, String)> {
         self.segments
             .iter()
@@ -171,7 +153,6 @@ impl Transcript {
         self.find(id).map(|i| self.segments[i].text.as_str())
     }
 
-    /// In utterance order: an utterance with no draft gets its text after later ones did.
     fn insert(&mut self, mut seg: Segment) -> Segment {
         seg.voice = seg.voice.or_else(|| self.early_voices.remove(&seg.id));
         let at = self.segments.iter().rposition(|s| s.id < seg.id).map_or(0, |i| i + 1);
@@ -179,7 +160,6 @@ impl Transcript {
         seg
     }
 
-    /// Recent utterances are the ones being corrected, so the search starts at the end.
     fn find(&self, id: u64) -> Option<usize> {
         self.segments.iter().rposition(|s| s.id == id)
     }
@@ -189,8 +169,6 @@ impl Transcript {
         self.segments.len()
     }
 
-    /// The newest of the last `n` segments that reads as a question someone else asked.
-    /// The words of the last `n` segments, newest last, for telling their language.
     pub fn last_words(&self, n: usize) -> String {
         let start = self.segments.len().saturating_sub(n);
         let texts: Vec<&str> = self.segments[start..].iter().map(|s| s.text.as_str()).collect();
@@ -207,21 +185,17 @@ impl Transcript {
             .find(|t| looks_like_question(t))
     }
 
-    /// Timestamped text for the model, newest last. When the whole meeting does not fit in
-    /// `max_chars`, the oldest segments are left out and the text says so.
     #[cfg(any(test, feature = "test-util"))]
     pub fn render(&self, max_chars: usize) -> String {
         self.render_since(max_chars, Duration::ZERO)
     }
 
-    /// Like `render`, only for segments at or after `from` on the meeting clock.
     pub fn render_since(&self, max_chars: usize, from: Duration) -> String {
-        // Numbers only once a second voice has spoken: "Them" alone is clear enough.
         let several = self.segments.iter().any(|s| s.voice.is_some_and(|v| v > 1));
         let mut lines: Vec<String> = Vec::new();
         let mut used = 0;
         let mut omitted = false;
-        // Lines arrive as they are recognised, so a long one can come after a newer short one.
+
         for seg in self.segments.iter().rev().filter(|s| s.at >= from) {
             let secs = seg.at.as_secs();
             let who = match (seg.who, seg.voice) {
@@ -251,8 +225,6 @@ impl Transcript {
     }
 }
 
-/// Whether `mine` is `theirs` heard again: three in five of my words are theirs and half of
-/// theirs are mine, in any order. A phrase of one or two words must match a short one whole.
 fn repeats(mine: &str, theirs: &str) -> bool {
     let words = |t: &str| -> Vec<String> {
         t.split(|c: char| !c.is_alphanumeric())
@@ -282,12 +254,7 @@ fn repeats(mine: &str, theirs: &str) -> bool {
     }
 }
 
-/// Whether the accurate text of an utterance says something the draft did not, enough to be
-/// worth a second paid request: a word that differs is a term (Latin letters, digits, an
-/// abbreviation), or more than a fifth of the words differ. Case, punctuation and ё do not
-/// count.
 pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
-    /// Words, each with whether it opens a sentence.
     fn words(t: &str) -> Vec<(&str, bool)> {
         let mut out = Vec::new();
         let mut opens = true;
@@ -313,7 +280,7 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
             w => w,
         }
     }
-    // In Russian speech a Latin word is a term; in English, a name or an abbreviation is.
+
     let cyrillic = |t: &str| t.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'));
     let english = !cyrillic(draft) && !cyrillic(accurate);
     let term = |(w, opens): (&str, bool)| {
@@ -329,7 +296,6 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
     let (na, nb): (Vec<_>, Vec<_>) =
         (a.iter().map(|w| norm(w.0)).collect(), b.iter().map(|w| norm(w.0)).collect());
 
-    // Longest common subsequence of words; whatever is outside it changed.
     let mut len = vec![vec![0usize; nb.len() + 1]; na.len() + 1];
     for i in (0..na.len()).rev() {
         for j in (0..nb.len()).rev() {
@@ -361,9 +327,6 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
     changed >= 2 && changed * 5 > nb.len()
 }
 
-/// Whether a transcribed line reads as a question to answer. Speech recognition usually adds
-/// the question mark; the opening words catch the lines where it did not.
-/// The first line of a transcript too long for its budget.
 pub const OMITTED: &str = "[earlier part of the meeting omitted for length]";
 
 pub fn looks_like_question(text: &str) -> bool {
@@ -389,7 +352,6 @@ pub fn looks_like_question(text: &str) -> bool {
         "объясни",
         "можете",
         "можешь",
-        // Tasks set at an interview come as orders rather than questions.
         "спроектируйте",
         "спроектируй",
         "напишите",
@@ -454,7 +416,6 @@ mod tests {
     }
 
     impl Push for Transcript {
-        /// A final segment with an id of its own.
         fn push(&mut self, at: Duration, who: Option<Speaker>, text: &str) -> bool {
             let id = self.segments.len() as u64 + 1000;
             self.confirm(id, at, who, Some(text)).is_some()
@@ -467,7 +428,6 @@ mod tests {
 
     #[test]
     fn a_term_or_a_good_part_of_the_words_is_worth_asking_again() {
-        // Pairs from our recordings: Parakeet's draft, then Whisper's text.
         for (draft, accurate) in [
             (
                 "Похоже, отвалился Рейдис, и сессии не читается.",
@@ -540,7 +500,7 @@ mod tests {
         assert_eq!(tr.len(), 1);
         assert_eq!(tr.draft(2, t(10), Some(Speaker::Me), "как бы вы"), None, "kept out");
         assert_eq!(tr.confirm(2, t(10), Some(Speaker::Me), Some("как бы вы")), None);
-        // The other way round: the microphone's copy came first.
+
         let mut tr = Transcript::default();
         heard(&mut tr, 1, Speaker::Me, 20, 22, "Есть ли у вас вопросы к нам");
         heard(&mut tr, 2, Speaker::Them, 20, 22, "Есть ли у вас вопросы к нам?");
@@ -574,7 +534,7 @@ mod tests {
         heard(&mut tr, 3, Speaker::Me, 16, 17, "я не знаю");
         assert_eq!(tr.take_echo(3), None, "three of their many words");
         heard(&mut tr, 4, Speaker::Them, 30, 33, "Чем процесс отличается от потока?");
-        // A word into the answer, half a second after the question.
+
         let start = Duration::from_millis(33_500);
         tr.confirm(5, start, Some(Speaker::Me), Some("Процесс отличается от потока тем, что"));
         tr.ended(5, t(37));
@@ -662,8 +622,7 @@ mod tests {
     #[test]
     fn the_window_keeps_newer_lines_behind_an_older_one() {
         let mut tr = Transcript::default();
-        // A long line from them finishes after a short one from me, so it is pushed second
-        // with an earlier time.
+
         tr.push(t(70), Some(Speaker::Me), "short");
         tr.push(t(50), Some(Speaker::Them), "long one");
         tr.push(t(80), Some(Speaker::Me), "newest");

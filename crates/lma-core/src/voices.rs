@@ -1,28 +1,19 @@
-//! Tells the voices on the call's side apart. Each utterance gets a voice print; a print close
-//! to one heard before gets that voice's number, any other a new number.
 #![cfg_attr(not(feature = "sherpa"), allow(dead_code))]
-
-/// Shorter utterances carry too little voice to tell; they go to whoever spoke last.
 pub const MIN_AUDIO: usize = crate::audio::SAMPLE_RATE as usize;
-/// More voices than this in one call are taken as the closest known one.
+
 pub const MAX_VOICES: usize = 8;
 
-/// Makes the voice print of an utterance; `None` when it is too short to tell.
 pub trait Print: Send {
     fn print(&self, audio: &[f32]) -> Option<Vec<f32>>;
 }
 
-/// Similarity above which two prints of the default model are one voice. On the bench
-/// 0.3 already merged two people; above it one bilingual speaker splits in two.
 pub const THRESHOLD: f32 = 0.4;
 
-/// The voice print model when `stt.voices` is on, the build has it and the file is there.
 pub fn model_path(cfg: &crate::config::SttConfig) -> Option<std::path::PathBuf> {
     let p = crate::config::Config::data_dir().join("models").join(MODEL);
     (cfg!(feature = "sherpa") && cfg.voices && p.exists()).then_some(p)
 }
 
-/// Loads the voice print model; without it voices go unnumbered.
 pub fn load(model: &std::path::Path) -> Option<Box<dyn Print>> {
     #[cfg(feature = "sherpa")]
     match Voices::new(model) {
@@ -34,14 +25,12 @@ pub fn load(model: &std::path::Path) -> Option<Box<dyn Print>> {
     None
 }
 
-/// The default voice print model, in the models directory.
 pub const MODEL: &str = "nemo_en_titanet_small.onnx";
 
-/// The voices heard so far, as the running mean of their prints.
 #[derive(Debug)]
 pub struct Prints {
     known: Vec<(Vec<f32>, usize)>,
-    /// Cosine similarity a print needs to count as a known voice.
+
     threshold: f32,
     last: Option<u8>,
 }
@@ -51,8 +40,6 @@ impl Prints {
         Self { known: Vec::new(), threshold, last: None }
     }
 
-    /// The voice number, from 1, for an utterance with this print; `None` for no print is
-    /// whoever spoke last.
     pub fn place(&mut self, print: Option<&[f32]>) -> Option<u8> {
         let Some(print) = print.map(unit) else { return self.last };
         let best = self
@@ -91,7 +78,6 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// Voice prints from a speaker-embedding model.
 #[cfg(feature = "sherpa")]
 pub struct Voices {
     model: sherpa_onnx::SpeakerEmbeddingExtractor,
@@ -106,8 +92,6 @@ impl Print for Voices {
 
 #[cfg(feature = "sherpa")]
 impl Voices {
-    /// # Errors
-    /// When the model does not load.
     pub fn new(model: &std::path::Path) -> anyhow::Result<Self> {
         let config = sherpa_onnx::SpeakerEmbeddingExtractorConfig {
             model: Some(model.to_string_lossy().into_owned()),
@@ -120,7 +104,6 @@ impl Voices {
         Ok(Self { model })
     }
 
-    /// The print of an utterance, or `None` when it is too short to tell.
     pub fn print(&self, audio: &[f32]) -> Option<Vec<f32>> {
         if audio.len() < MIN_AUDIO {
             return None;
@@ -171,10 +154,6 @@ mod tests {
         assert_eq!(p.place(Some(&v(1.0, 0.01))), Some(1), "no ninth voice");
     }
 
-    /// The labelled voices of sherpa-onnx's speaker-recognition test data and our
-    /// own recordings, interleaved like turns in a call. Prints how alike prints of one voice
-    /// and of different voices are, and per threshold which utterances got which number.
-    /// `LMA_VOICE_MODEL` picks the model file in the models directory.
     #[cfg(feature = "sherpa")]
     #[test]
     #[ignore = "needs the voice print models and ~/lma-bench recordings"]

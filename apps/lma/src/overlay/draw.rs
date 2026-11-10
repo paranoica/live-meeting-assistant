@@ -1,6 +1,3 @@
-//! The overlay's look: a toolbar of labelled actions, each with its shortcut, and under it the
-//! answer or the conversation feed.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +14,6 @@ use crate::hub::{AskKind, Turn, ViewState};
 use crate::i18n::{Lang, Text};
 use crate::md::{Block, Span};
 
-/// Opaque: how see-through the panel is is the window opacity, which the user sets.
 const SURFACE: Color32 = Color32::from_rgb(34, 36, 41);
 const LINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
 const HOVER: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
@@ -32,38 +28,34 @@ const AMBER: Color32 = Color32::from_rgb(240, 179, 91);
 const RED: Color32 = Color32::from_rgb(239, 91, 82);
 const ERR: Color32 = Color32::from_rgb(255, 138, 128);
 
-/// Transparent room around the panels for their shadow.
 pub const MARGIN: f32 = 12.0;
 pub const TOOLBAR_H: f32 = 56.0;
 pub const SUBBAR_H: f32 = 44.0;
 pub const GAP: f32 = 8.0;
 
-/// Window size in points for an answer card of `card` points.
 pub fn window_size(card: Vec2) -> Vec2 {
     vec2(card.x + 2.0 * MARGIN, MARGIN + TOOLBAR_H + GAP + SUBBAR_H + GAP + card.y + MARGIN)
 }
 
-/// What a click on the panel asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Core(Command),
     Focus,
     Zoom(f32),
     Opacity(f32),
-    /// How far the pointer had moved since the press when the drag was recognised, in points.
+
     DragStart(Vec2),
     Drag,
     DragEnd,
-    /// The card's drawn height in points: a short answer gives a card shorter than its limit.
+
     ResizeStart(f32),
     Resize,
     ResizeEnd,
-    /// Fold or unfold an earlier turn of the feed, by its id.
+
     Expand(u64),
     ToBottom,
 }
 
-/// An earlier turn, parsed once: its first line for the folded view and all of it unfolded.
 pub struct TurnView {
     pub summary: String,
     pub blocks: Vec<Block>,
@@ -89,7 +81,7 @@ impl TurnView {
 
 pub struct View<'a> {
     pub state: &'a ViewState,
-    /// The current answer, parsed once per change rather than once per frame.
+
     pub blocks: &'a [Block],
     pub turns: &'a [TurnView],
     pub expanded: &'a BTreeSet<u64>,
@@ -100,18 +92,16 @@ pub struct View<'a> {
     pub zoom: f32,
     pub opacity: f32,
     pub subtitle_lines: usize,
-    /// Scroll the feed to the newest answer on this frame.
+
     pub to_bottom: bool,
 }
 
-/// What a frame produced: the clicks, and the panels' rectangles, which are the only parts of
-/// the window that take the pointer in focus mode.
 pub struct Drawn {
     pub actions: Vec<Action>,
     pub hit: Vec<Rect>,
-    /// Width of the toolbar in points; the window must be at least this wide plus margins.
+
     pub toolbar_width: f32,
-    /// Named click targets, for tests.
+
     pub targets: Vec<(&'static str, Rect)>,
 }
 
@@ -120,9 +110,7 @@ pub fn draw(ui: &mut egui::Ui, v: &View) -> Drawn {
         Drawn { actions: Vec::new(), hit: Vec::new(), toolbar_width: 0.0, targets: Vec::new() };
     let t = v.lang.text();
     let area = ui.max_rect();
-    // Registered first so every widget drawn later sits above it and keeps its clicks.
-    // egui still offers a press on a button to the drag widget below; one that also senses
-    // clicks only starts dragging once the pointer has really moved.
+
     if v.focus {
         let handle = ui.interact(area, ui.id().with("drag"), Sense::click_and_drag());
         if handle.drag_started() {
@@ -189,7 +177,6 @@ enum Icon {
     Chat,
 }
 
-/// Line icons on a 16-point grid, drawn rather than loaded so they scale with the zoom.
 fn paint_icon(p: &egui::Painter, icon: Icon, at: Rect, color: Color32) {
     let s = at.width() / 16.0;
     let q = |x: f32, y: f32| at.min + vec2(x * s, y * s);
@@ -245,7 +232,6 @@ fn paint_icon(p: &egui::Painter, icon: Icon, at: Rect, color: Color32) {
     }
 }
 
-/// One toolbar button: the icon centred against two lines, the label and its shortcut.
 struct Tool {
     id: &'static str,
     icon: Icon,
@@ -407,7 +393,6 @@ fn shadow() -> Shadow {
     Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(80) }
 }
 
-/// The rounded, shadowed surface every panel sits on.
 fn panel(ui: &egui::Ui, rect: Rect) {
     ui.painter().add(shadow().as_shape(rect, CornerRadius::same(12)));
     ui.painter().rect(
@@ -419,7 +404,6 @@ fn panel(ui: &egui::Ui, rect: Rect) {
     );
 }
 
-/// Scale and opacity, shown under the toolbar in focus mode.
 fn subbar(ui: &mut egui::Ui, v: &View, t: &Text, top_center: Pos2, d: &mut Drawn) -> Rect {
     struct Stepper {
         id: &'static str,
@@ -431,7 +415,7 @@ fn subbar(ui: &mut egui::Ui, v: &View, t: &Text, top_center: Pos2, d: &mut Drawn
     }
     const BTN: f32 = 22.0;
     const VAL: f32 = 44.0;
-    // "Ctrl+Alt+= / -": the second key without its repeated modifiers.
+
     let pair = |a: &str, b: &str| match (key_label(v, a), key_label(v, b)) {
         (Some(a), Some(b)) => {
             let short = b.rsplit_once('+').map_or(b.as_str(), |(_, k)| k).to_owned();
@@ -518,7 +502,7 @@ fn card(ui: &mut egui::Ui, v: &View, t: &Text, max: Rect, d: &mut Drawn) {
         .inner_margin(Margin { left: 16, right: 16, top: 10, bottom: 12 });
     let mut child =
         ui.new_child(UiBuilder::new().max_rect(max).layout(Layout::top_down(Align::Min)));
-    // Inner margins (16 + 16, 10 + 12) and the 1-point stroke on each side.
+
     let inner_max_h = (max.height() - 24.0).max(0.0);
     let resp = frame.show(&mut child, |ui| {
         ui.set_width(max.width() - 34.0);
@@ -538,7 +522,6 @@ fn card(ui: &mut egui::Ui, v: &View, t: &Text, max: Rect, d: &mut Drawn) {
     }
 }
 
-/// A problem that is not about the answer, such as lost audio capture.
 fn notice(ui: &mut egui::Ui, v: &View) {
     if let Some(text) = &v.state.notice {
         ui.add(egui::Label::new(RichText::new(text).font(font(v, 0.9)).color(ERR)).wrap());
@@ -555,7 +538,6 @@ fn subtitles(ui: &mut egui::Ui, v: &View) {
     }
 }
 
-/// "Собеседник: text"; a draft is fainter and slanted until the accurate text replaces it.
 fn subtitle_job(v: &View, line: &crate::hub::Subtitle) -> LayoutJob {
     let t = v.lang.text();
     let mut job = LayoutJob::default();
@@ -583,7 +565,6 @@ fn plain(v: &View, scale: f32, color: Color32) -> TextFormat {
     TextFormat { font_id: font(v, scale), color, ..TextFormat::default() }
 }
 
-/// "Собеседник: <question>" or "Task on screen", above an answer.
 fn question_job(v: &View, t: &Text, kind: AskKind, question: Option<&str>) -> Option<LayoutJob> {
     let mut job = LayoutJob::default();
     match (question, kind) {
@@ -597,7 +578,6 @@ fn question_job(v: &View, t: &Text, kind: AskKind, question: Option<&str>) -> Op
     Some(job)
 }
 
-/// What a folded turn answered: the question, the screen, or the conversation as a whole.
 fn asked(t: &Text, kind: AskKind, question: Option<&str>) -> String {
     match (question, kind) {
         (Some(q), _) => format!("{}: {q}", t.they),
@@ -614,7 +594,6 @@ fn kind_label(t: &Text, kind: AskKind) -> (&'static str, Color32) {
 }
 
 struct Header<'a> {
-    /// Recording clock shown before the title, in the feed.
     at: Option<u64>,
     kind: AskKind,
     provider: Option<&'a str>,
@@ -622,7 +601,6 @@ struct Header<'a> {
     busy: bool,
 }
 
-/// "Подсказка  claude · 1,4 с", and the clear link on the right when there is one.
 fn answer_header(ui: &mut egui::Ui, v: &View, t: &Text, h: &Header, clear: Option<&mut Drawn>) {
     ui.horizontal(|ui| {
         if let Some(ms) = h.at {
@@ -653,7 +631,6 @@ fn answer_header(ui: &mut egui::Ui, v: &View, t: &Text, h: &Header, clear: Optio
     });
 }
 
-/// A small text button with an icon: "× Очистить · Ctrl+Alt+C".
 fn link(
     ui: &mut egui::Ui,
     v: &View,
@@ -811,7 +788,6 @@ fn feed(ui: &mut egui::Ui, v: &View, t: &Text, max_h: f32, d: &mut Drawn) {
     }
 }
 
-/// Two lines: when, what was asked, and the start of the answer. Clicking unfolds it.
 fn folded_turn(
     ui: &mut egui::Ui,
     v: &View,
@@ -904,7 +880,6 @@ fn turn_toggle(ui: &mut egui::Ui, v: &View, i: u64, rect: Rect, d: &mut Drawn) {
     }
 }
 
-/// Three diagonal strokes in the card's corner; dragging them resizes the card.
 fn grip(ui: &mut egui::Ui, card: Rect, d: &mut Drawn) {
     let r = Rect::from_min_max(card.right_bottom() - vec2(16.0, 16.0), card.right_bottom());
     let resp = ui.interact(r, ui.id().with("grip"), Sense::drag());
@@ -928,7 +903,6 @@ fn grip(ui: &mut egui::Ui, card: Rect, d: &mut Drawn) {
     }
 }
 
-/// "1,4 с" / "1.4 s".
 fn seconds(ms: u64, lang: Lang) -> String {
     let s = format!("{:.1}", ms as f64 / 1000.0);
     match lang {
@@ -937,7 +911,6 @@ fn seconds(ms: u64, lang: Lang) -> String {
     }
 }
 
-/// `mm:ss`, or `h:mm:ss` from the first hour on.
 pub fn clock(d: Duration) -> String {
     let s = d.as_secs();
     if s >= 3600 {
@@ -1125,8 +1098,6 @@ mod tests {
             }
         }
 
-        /// Runs one frame per step; a step is the pointer position and, if any, the button
-        /// change at it. The window has the default card size.
         fn run(&self, steps: &[Step]) -> (Vec<Action>, Drawn) {
             let ctx = egui::Context::default();
             super::super::install_fonts(&ctx);
@@ -1194,7 +1165,6 @@ mod tests {
             .0
         }
 
-        /// A click whose hand moves one point between press and release.
         fn click(&self, name: &str) -> Vec<Action> {
             let c = self.target(name).center();
             let (at, near) = ((c.x, c.y), (c.x + 1.0, c.y + 1.0));

@@ -1,6 +1,3 @@
-//! LMA core: the platform-agnostic backend — speech recognition, the audio pipeline, LLM
-//! providers, sessions, settings, the control socket and the LAN page. No UI, no windowing.
-
 pub mod app;
 pub mod audio;
 pub mod bench;
@@ -23,5 +20,4 @@ pub mod voices;
 pub mod web;
 pub mod wer;
 
-// Keys live in the platform crate; let core modules keep using `crate::keys`.
 pub(crate) use lma_platform::secrets as keys;

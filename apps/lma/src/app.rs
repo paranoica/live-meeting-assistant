@@ -1,6 +1,3 @@
-//! The egui desktop shell: boots the backend in `lma-core` and drives the winit/egui overlay.
-//! The backend speaks the toolkit-free [`ShellEvent`]; here each one becomes a winit `UiEvent`.
-
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -32,10 +29,6 @@ impl From<ShellEvent> for UiEvent {
     }
 }
 
-/// Runs until `lma quit`, SIGINT or SIGTERM. The overlay, when enabled, owns the main thread.
-///
-/// # Errors
-/// Startup failures: another instance, no X display for the overlay, bad provider order.
 pub fn run(opts: Options) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
@@ -59,7 +52,7 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
             let _ =
                 notify.lock().expect("proxy lock").send_event(UiEvent::State(Box::new(s.clone())));
         });
-        // The backend speaks ShellEvent; forward each to the winit overlay as a UiEvent.
+
         let (shell_tx, mut shell_rx) = mpsc::unbounded_channel::<ShellEvent>();
         let shell_proxy = proxy.clone();
         rt.spawn(async move {

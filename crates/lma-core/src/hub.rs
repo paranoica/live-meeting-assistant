@@ -1,5 +1,3 @@
-//! Shared view state: one writer API, fanned out to the overlay and the web page.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,30 +10,25 @@ use tokio::sync::broadcast;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskKind {
-    /// Help with the conversation: answer the question just asked, or sum up.
     Hint,
-    /// Solve the task on the screen.
+
     Solve,
 }
 
-/// One recognised utterance, newest last in `ViewState::subtitles`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Subtitle {
-    /// The utterance; its final text replaces its draft under the same id.
     pub id: u64,
     pub who: Option<Speaker>,
     pub text: String,
-    /// Quick text still waiting for the accurate recogniser.
+
     pub draft: bool,
-    /// Which of the call's voices, from 1, when they are told apart.
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<u8>,
 }
 
-/// A finished ask, kept in the conversation feed until a new conversation starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Turn {
-    /// Stays with the turn while older ones drop off the feed.
     pub id: u64,
     pub kind: AskKind,
     pub question: Option<String>,
@@ -43,28 +36,24 @@ pub struct Turn {
     pub error: Option<String>,
     pub provider: Option<String>,
     pub first_token_ms: Option<u64>,
-    /// Recording clock when it was asked.
+
     pub at_ms: u64,
-    /// A new ask or a new conversation stopped the answer while it was still coming.
+
     pub cut: bool,
 }
 
-/// Older turns beyond this are dropped from the feed.
 pub const MAX_TURNS: usize = 40;
 
-/// What every view renders.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ViewState {
     pub subtitles: VecDeque<Subtitle>,
-    /// Earlier asks of this conversation, oldest first; the current one is `kind`/`answer`.
-    /// Shared, so publishing a streamed piece of the answer does not copy the whole feed.
+
     pub turns: Arc<Vec<Turn>>,
-    /// A problem that is not about the answer, such as lost audio capture.
+
     pub notice: Option<String>,
-    /// Recording clock when the current ask began.
+
     pub asked_ms: u64,
-    /// Monotonic per-ask id; a new ask bumps it. Unlike `asked_ms` it never repeats, so views can
-    /// tell two asks apart even while the recording clock is paused.
+
     pub ask_seq: u64,
     pub answer: String,
     pub answering: bool,
@@ -72,20 +61,19 @@ pub struct ViewState {
     pub status: String,
     pub error: Option<String>,
     pub kind: Option<AskKind>,
-    /// What the current answer responds to, shown above it.
+
     pub question: Option<String>,
-    /// The bar above the answer is shown until its × is pressed; a Solve shows it without text.
+
     pub show_question: bool,
     pub first_token_ms: Option<u64>,
     pub recording: bool,
-    /// How many voices the call's side has had; past one, subtitles number them.
+
     pub voices: u8,
-    /// Recorded time as of when this state was published; views add their own clock while
-    /// `recording` is true.
+
     pub recorded_ms: u64,
     pub auto: bool,
     pub auto_available: bool,
-    /// Shortcut id to the trigger the desktop actually bound.
+
     pub hotkeys: BTreeMap<String, String>,
     #[serde(skip)]
     next_turn: u64,
@@ -96,7 +84,6 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    /// A copy with `recorded_ms` brought up to now.
     fn stamped(&self) -> Self {
         let mut s = self.clone();
         let total = self.rec_base + self.rec_since.map_or(Duration::ZERO, |t| t.elapsed());
@@ -105,7 +92,6 @@ impl ViewState {
     }
 }
 
-/// Incremental updates for the web page; a client that connects late gets `Snapshot` first.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Update {
@@ -134,8 +120,6 @@ struct Inner {
 
 const ANSWER_CAP: usize = 64 * 1024;
 
-/// Resets the conversation — the feed, the current answer and the model's context — leaving the
-/// subtitles alone. Shared by `new_conversation` (keeps subtitles) and `reset_all` (clears them).
 fn reset_conversation(s: &mut ViewState) {
     Arc::make_mut(&mut s.turns).clear();
     s.answer.clear();
@@ -161,7 +145,6 @@ impl Hub {
         }
     }
 
-    /// Installs the overlay callback; it gets the full state after each change.
     pub fn set_notify(&self, f: impl Fn(&ViewState) + Send + Sync + 'static) {
         *self.inner.notify.lock().expect("hub notify lock") = Some(Box::new(f));
     }
@@ -175,8 +158,6 @@ impl Hub {
         self.inner.state.lock().expect("hub state lock").stamped()
     }
 
-    /// Shows an utterance, or its corrected text in place of the draft. A draft never replaces
-    /// final text, and an utterance older than every line kept is not brought back.
     pub fn subtitle(&self, sub: Subtitle) {
         let keep = self.inner.keep_subtitles;
         let mut s = self.inner.state.lock().expect("hub state lock");
@@ -201,7 +182,6 @@ impl Hub {
         self.notify(&s.stamped());
     }
 
-    /// Takes an utterance off the screen, such as the call's sound picked up by the mic.
     pub fn drop_subtitle(&self, id: u64) {
         let mut s = self.inner.state.lock().expect("hub state lock");
         let before = s.subtitles.len();
@@ -235,12 +215,10 @@ impl Hub {
         self.apply(Update::AnswerEnd, |s| s.answering = false);
     }
 
-    /// Drops the answer and the whole feed: what the model remembers starts over.
     pub fn new_conversation(&self) {
         self.apply_snapshot(reset_conversation);
     }
 
-    /// Full reset: the live subtitles go too, not just the conversation and the model's context.
     pub fn reset_all(&self) {
         self.apply_snapshot(|s| {
             s.subtitles.clear();
@@ -249,8 +227,6 @@ impl Hub {
         });
     }
 
-    /// A new ask moves the previous answer into the feed when `remember` is on, and empties
-    /// the feed when it is off.
     pub fn ask_begin(&self, kind: AskKind, question: Option<&str>, remember: bool) {
         self.apply_snapshot(|s| {
             if !remember {
@@ -288,7 +264,6 @@ impl Hub {
         });
     }
 
-    /// The ask started over with corrected words: what the first request began is dropped.
     pub fn answer_again(&self, question: Option<&str>) {
         self.apply_snapshot(|s| {
             s.answer.clear();
@@ -311,7 +286,6 @@ impl Hub {
         self.apply_snapshot(|s| s.show_question = false);
     }
 
-    /// Starts or stops the recording clock; repeating the current state changes nothing.
     pub fn recording(&self, on: bool) {
         self.apply_snapshot(|s| {
             match (on, s.rec_since) {
@@ -352,9 +326,6 @@ impl Hub {
         });
     }
 
-    /// Changes the state and publishes it under one lock, so subscribers never see an update
-    /// twice (once in a snapshot, once as a delta) and the overlay gets states in order. Both
-    /// sends are non-blocking.
     fn apply(&self, update: Update, change: impl FnOnce(&mut ViewState)) {
         let mut s = self.inner.state.lock().expect("hub state lock");
         change(&mut s);
@@ -362,7 +333,6 @@ impl Hub {
         self.notify(&s.stamped());
     }
 
-    /// For changes too rare to deserve their own update type: the page gets the whole state.
     fn apply_snapshot(&self, change: impl FnOnce(&mut ViewState)) {
         let mut s = self.inner.state.lock().expect("hub state lock");
         change(&mut s);
@@ -660,7 +630,9 @@ mod tests {
         hub.ask_begin(AskKind::Hint, None, true);
         hub.reset_all();
         let s = hub.snapshot();
-        assert!(s.subtitles.is_empty() && s.turns.is_empty() && s.answer.is_empty() && s.kind.is_none());
+        assert!(
+            s.subtitles.is_empty() && s.turns.is_empty() && s.answer.is_empty() && s.kind.is_none()
+        );
         assert_eq!(s.voices, 0, "the speaker count resets too");
     }
 

@@ -1,5 +1,3 @@
-//! Audio capture: the microphone and the system output as separate 16 kHz mono streams.
-
 pub mod utter;
 #[cfg(feature = "sherpa")]
 pub mod vad;
@@ -19,28 +17,19 @@ pub enum Channel {
 
 pub const SAMPLE_RATE: u32 = 16_000;
 
-/// Which streams to open.
 #[derive(Debug, Clone)]
 pub enum Plan {
-    /// The default source (mic) and/or the monitor of the default sink (system output).
     Streams { mic: bool, system: bool },
 }
 
-/// A block of samples from one stream.
 pub type Block = (Channel, Vec<f32>);
 
-/// Owns the PipeWire thread; dropping it stops capture and joins the thread.
 pub struct Capture {
     quit: Option<pw::channel::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Capture {
-    /// Starts capture on a dedicated PipeWire thread.
-    ///
-    /// # Errors
-    /// When the thread cannot be spawned. Connection failures inside the thread are reported
-    /// through `errors`.
     pub fn start(
         plan: Plan,
         tx: mpsc::Sender<Block>,
@@ -104,7 +93,6 @@ fn run(
     Ok(())
 }
 
-/// `monitor`: the default sink's monitor rather than the default source.
 fn open(
     core: &pw::core::CoreRc,
     channel: Channel,
@@ -161,7 +149,6 @@ fn open(
     Ok((stream, listener))
 }
 
-/// 16 kHz mono F32LE; PipeWire's adapter converts from whatever the device runs at.
 fn format_pod() -> anyhow::Result<Vec<u8>> {
     let mut info = spa::param::audio::AudioInfoRaw::new();
     info.set_format(spa::param::audio::AudioFormat::F32LE);
@@ -180,8 +167,6 @@ fn format_pod() -> anyhow::Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
-/// Cuts one stream into utterances: Silero VAD when it is built in and its model is there,
-/// loudness otherwise.
 pub enum Cutter {
     Loud(utter::Utterer),
     #[cfg(feature = "sherpa")]
@@ -189,7 +174,6 @@ pub enum Cutter {
 }
 
 impl Cutter {
-    /// `silero` is the model path when `stt.vad` asks for it.
     pub fn new(silence_dbfs: f32, silero: Option<&std::path::Path>) -> Self {
         #[cfg(feature = "sherpa")]
         if let Some(model) = silero {

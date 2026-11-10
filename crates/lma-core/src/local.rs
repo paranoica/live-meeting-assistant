@@ -1,25 +1,17 @@
-//! Local models through Ollama: the ones worth offering, what is installed, pulling a new one,
-//! and keeping the chosen one loaded so a Hint does not wait for it.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// A model measured on a GTX 1060 6 GB beside Whisper, on eight interview questions in Russian
-/// and English with the default Hint task: the warm time to the whole answer and the share
-/// answered correctly. Runs differ by about ten points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Known {
     pub name: &'static str,
     pub secs: f32,
     pub quality: u8,
-    /// Takes the screenshot for Solve.
+
     pub images: bool,
     pub size_gb: f32,
 }
 
-/// The default first. Whole answers beside Whisper on a GTX 1060 and the share of right ones on
-/// the interview cases of `bench/hints.toml`, with a CV and a client document.
 pub const CATALOG: &[Known] = &[
     Known { name: "gemma3:4b", secs: 3.0, quality: 75, images: true, size_gb: 3.3 },
     Known { name: "qwen2.5:3b", secs: 1.5, quality: 60, images: false, size_gb: 1.9 },
@@ -31,8 +23,6 @@ pub fn known(name: &str) -> Option<&'static Known> {
     CATALOG.iter().find(|k| k.name == name)
 }
 
-/// Whether a provider is an Ollama server: an OpenAI-style `.../v1` base URL on Ollama's port,
-/// or on any port for a provider named "ollama".
 pub fn is_ollama(p: &crate::llm::ProviderConfig) -> bool {
     let Some(url) = p.base_url.as_deref().map(|u| u.trim_end_matches('/')) else { return false };
     p.kind == crate::llm::Kind::Openai
@@ -40,27 +30,22 @@ pub fn is_ollama(p: &crate::llm::ProviderConfig) -> bool {
         && (url.ends_with(":11434/v1") || p.name == "ollama")
 }
 
-/// Ollama's own API root for a provider's `.../v1` base URL.
 pub fn api_root(p: &crate::llm::ProviderConfig) -> Option<String> {
     let base = p.base_url.as_deref()?.trim_end_matches('/');
     Some(base.strip_suffix("/v1")?.to_owned())
 }
 
-/// What the settings window shows about the local server.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
-    /// `None` until the first answer, `Some(false)` when the server did not answer.
     pub up: Option<bool>,
     pub installed: Vec<String>,
-    /// The model being pulled, and how far along it is, 0..=1.
+
     pub pulling: Option<(String, f32)>,
     pub error: Option<String>,
-    /// Models whose `ollama show` lists vision.
+
     pub sees: Vec<String>,
 }
 
-/// Talks to Ollama on a thread of its own, so the window never waits for the network. One per
-/// server for the whole run: a reopened settings window finds a download still going.
 #[derive(Clone)]
 pub struct Ollama {
     pub status: Arc<Mutex<Status>>,
@@ -76,7 +61,6 @@ enum Op {
 }
 
 impl Ollama {
-    /// The helper for the server at `root`, started on first use; asks it what is installed.
     pub fn shared(root: &str) -> Self {
         static ALL: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Ollama>>> =
             std::sync::OnceLock::new();
@@ -86,7 +70,6 @@ impl Ollama {
         me
     }
 
-    /// Called after every change of `status`, in place of the one before.
     pub fn on_change(&self, f: impl Fn() + Send + 'static) {
         *self.changed.lock().expect("ollama callback lock") = Some(Box::new(f));
     }
@@ -138,8 +121,7 @@ impl Ollama {
                         });
                         let progress = |done: f32| set(&|s| s.pulling = Some((name.clone(), done)));
                         let result = rt.block_on(pull(&client, &root, &name, progress));
-                        // The list is new before the pull shows as over, so the window sees
-                        // the model installed, and whether it takes images, in one change.
+
                         let got = list();
                         set(&|s| {
                             s.pulling = None;
@@ -161,7 +143,6 @@ impl Ollama {
         let _ = self.tx.send(Op::Refresh);
     }
 
-    /// Ignored while another pull is going.
     pub fn pull(&self, name: &str) {
         let _ = self.tx.send(Op::Pull(name.to_owned()));
     }
@@ -181,7 +162,6 @@ async fn installed(client: &reqwest::Client, root: &str) -> anyhow::Result<Vec<S
         .unwrap_or_default())
 }
 
-/// The installed models that take images, by their declared capabilities.
 async fn seeing(client: &reqwest::Client, root: &str, names: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for name in names {
@@ -204,7 +184,6 @@ fn capable(show: &serde_json::Value, what: &str) -> bool {
     show["capabilities"].as_array().is_some_and(|c| c.iter().any(|c| c == what))
 }
 
-/// Pulls a model, reporting the share downloaded; Ollama streams one JSON object per line.
 async fn pull(
     client: &reqwest::Client,
     root: &str,
@@ -212,7 +191,7 @@ async fn pull(
     progress: impl Fn(f32),
 ) -> anyhow::Result<()> {
     use futures_util::StreamExt;
-    // A pull that stops moving for this long is taken as stuck.
+
     const STALL: Duration = Duration::from_secs(60);
     let resp = client
         .post(format!("{root}/api/pull"))
@@ -258,10 +237,6 @@ async fn pull(
     Ok(())
 }
 
-/// Loads `model` into memory and keeps it there for `keep`; an empty prompt only loads.
-///
-/// # Errors
-/// When the server does not answer or does not know the model.
 pub async fn warm(root: &str, model: &str, keep: Duration) -> anyhow::Result<()> {
     let resp = reqwest::Client::new()
         .post(format!("{root}/api/generate"))
@@ -273,13 +248,10 @@ pub async fn warm(root: &str, model: &str, keep: Duration) -> anyhow::Result<()>
     Ok(())
 }
 
-/// The longest answer a local model is let give, in tokens; the prompt gets the rest.
 pub const ANSWER_TOKENS: u32 = 512;
 
-/// The window Ollama gives a model unless its server is told otherwise.
 pub const DEFAULT_WINDOW: usize = 4096;
 
-/// The window in tokens `model` was loaded with, while it is loaded.
 pub async fn window(root: &str, model: &str) -> Option<usize> {
     #[derive(serde::Deserialize)]
     struct Ps {
@@ -302,8 +274,6 @@ pub async fn window(root: &str, model: &str) -> Option<usize> {
     ps.models.into_iter().find(|m| m.name == model)?.context_length.filter(|&n| n > 0)
 }
 
-/// The window LMA's own request would load `model` with: its Modelfile's `num_ctx`, else
-/// Ollama's default.
 pub async fn configured_window(root: &str, model: &str) -> usize {
     let shown: Option<serde_json::Value> = async {
         reqwest::Client::new()
@@ -325,7 +295,6 @@ pub async fn configured_window(root: &str, model: &str) -> usize {
         .unwrap_or(DEFAULT_WINDOW)
 }
 
-/// `num_ctx` from the parameters `/api/show` lists, one "name value" a line.
 fn num_ctx(parameters: &str) -> Option<usize> {
     parameters.lines().find_map(|l| {
         let mut words = l.split_whitespace();
@@ -333,13 +302,10 @@ fn num_ctx(parameters: &str) -> Option<usize> {
     })
 }
 
-/// `ollama serve` that LMA started itself; it is stopped when dropped.
 struct Served(std::process::Child);
 
 impl Drop for Served {
     fn drop(&mut self) {
-        // TERM, not KILL: the server stops its model runners, which would keep video memory.
-        // SAFETY: kill(2) on our own child's pid.
         unsafe {
             libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM);
         }
@@ -359,9 +325,6 @@ enum Request {
     Stop(std::sync::mpsc::Sender<()>),
 }
 
-/// Starts and keeps `ollama serve` for LMA, one request at a time, on a thread that lives as
-/// long as LMA: the kernel sends the parent-death signal when the *thread* that started the
-/// child ends, and tokio's worker threads come and go.
 #[derive(Clone)]
 pub struct Server {
     tx: std::sync::mpsc::Sender<Request>,
@@ -372,7 +335,6 @@ impl Server {
         Self::start_with(None)
     }
 
-    /// `exe` stands in for the `ollama` found on the computer.
     fn start_with(exe: Option<std::path::PathBuf>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<Request>();
         let spawned = std::thread::Builder::new().name("lma-ollama".into()).spawn(move || {
@@ -398,11 +360,6 @@ impl Server {
         Self { tx }
     }
 
-    /// Makes sure a server answers at `root`, starting one when it is on this computer;
-    /// `true` when LMA started it just now.
-    ///
-    /// # Errors
-    /// When the server is elsewhere, Ollama is not installed, or it does not come up.
     pub async fn ensure(&self, root: &str) -> anyhow::Result<bool> {
         let (reply, answer) = tokio::sync::oneshot::channel();
         self.tx
@@ -411,7 +368,6 @@ impl Server {
         answer.await.map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?
     }
 
-    /// Stops the server LMA started, if any, and waits for it.
     pub fn stop(&self) {
         let (done, wait) = std::sync::mpsc::channel();
         if self.tx.send(Request::Stop(done)).is_ok() {
@@ -425,7 +381,6 @@ async fn keep_up(
     root: &str,
     exe: Option<&Path>,
 ) -> anyhow::Result<bool> {
-    // One that died, or one for another address, is let go.
     if own.as_mut().is_some_and(|(r, s)| r != root || matches!(s.0.try_wait(), Ok(Some(_)))) {
         *own = None;
     }
@@ -463,7 +418,7 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // Kept across starts, so a failed one can still be read, but not without end.
+
     let big = std::fs::metadata(&log).is_ok_and(|m| m.len() > 5 << 20);
     let out = std::fs::OpenOptions::new()
         .create(true)
@@ -480,10 +435,9 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
-        // SAFETY: prctl is async-signal-safe and touches nothing of the parent's.
+
         unsafe {
             cmd.pre_exec(|| {
-                // Gone with LMA even when LMA is killed.
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -514,7 +468,6 @@ async fn answers(root: &str) -> bool {
     sent.is_ok_and(|r| r.status().is_success())
 }
 
-/// `host:port` of `root` when it is this computer.
 fn local_addr(root: &str) -> Option<String> {
     let rest = root.strip_prefix("http://")?;
     let addr = rest.split('/').next()?;
@@ -525,8 +478,6 @@ fn local_addr(root: &str) -> Option<String> {
     matches!(host, "127.0.0.1" | "localhost" | "[::1]").then(|| addr.to_owned())
 }
 
-/// The `ollama` binary: on `PATH`, or where a user install puts it, since a desktop launcher
-/// may not have `~/.local/bin` on its `PATH`.
 fn find_ollama() -> Option<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
@@ -537,10 +488,6 @@ fn find_ollama() -> Option<std::path::PathBuf> {
     dirs.into_iter().map(|d| d.join("ollama")).find(|p| p.is_file())
 }
 
-/// Takes `model` out of memory now.
-///
-/// # Errors
-/// When the server does not answer.
 pub async fn unload(root: &str, model: &str) -> anyhow::Result<()> {
     reqwest::Client::new()
         .post(format!("{root}/api/generate"))
@@ -601,7 +548,6 @@ mod tests {
         assert!(!capable(&serde_json::json!({}), "vision"));
     }
 
-    /// An Ollama stand-in that streams a pull and lists one model.
     async fn fake_ollama() -> String {
         use axum::routing::{get, post};
         let app = axum::Router::new()
@@ -672,7 +618,6 @@ mod tests {
         assert!(format!("{e:#}").contains("not on this computer"), "{e:#}");
     }
 
-    /// A stand-in `ollama`: Python serving `/api/version`, its pid written next to it.
     fn fake_serve(dir: &Path) -> Option<(std::path::PathBuf, String)> {
         if std::process::Command::new("python3").arg("--version").output().is_err() {
             return None;
@@ -699,7 +644,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lma-keep-{}", std::process::id()));
         let Some((exe, root)) = fake_serve(&dir) else { return };
         let server = Server::start_with(Some(exe));
-        // Asked from a thread that ends at once, as a tokio worker may.
+
         let (s, r) = (server.clone(), root.clone());
         let started = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

@@ -1,27 +1,19 @@
-//! Speech-to-text: one utterance of 16 kHz mono samples in, its text out.
-
 use std::path::{Path, PathBuf};
 
 use crate::config::SttConfig;
 
-/// Anything that turns one utterance into text; empty text means nothing was said.
 pub trait Hear: Send {
-    /// # Errors
-    /// Engine failures on this audio; the caller logs them and keeps listening.
     fn hear(&mut self, audio: &[f32]) -> anyhow::Result<Heard>;
 }
 
-/// One utterance as the recogniser heard it.
 #[derive(Debug)]
 pub struct Heard {
     pub text: String,
-    /// Two-letter code, when the engine detects the language.
+
     pub lang: Option<&'static str>,
 }
 
 #[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(dead_code))]
-/// The model file or directory for `engine`: `stt.model` when set, else the default name in
-/// `~/.local/share/lma/models`.
 pub fn model_path(cfg: &SttConfig) -> PathBuf {
     if let Some(p) = &cfg.model {
         return p.clone();
@@ -34,14 +26,11 @@ pub fn model_path(cfg: &SttConfig) -> PathBuf {
     crate::config::Config::data_dir().join("models").join(name)
 }
 
-/// Silero's model when `stt.vad` asks for it and it is in the models directory.
 pub fn vad_path(cfg: &SttConfig) -> Option<PathBuf> {
     let p = crate::config::Config::data_dir().join("models").join("silero_vad.onnx");
     (cfg.vad == "silero" && p.exists()).then_some(p)
 }
 
-/// What each recogniser runs: the final pass always, and in hybrid Parakeet's quick draft
-/// before it, from `draft_model`.
 pub fn passes(cfg: &SttConfig) -> (SttConfig, Option<SttConfig>) {
     if cfg.engine != "hybrid" {
         return (cfg.clone(), None);
@@ -50,19 +39,14 @@ pub fn passes(cfg: &SttConfig) -> (SttConfig, Option<SttConfig>) {
     (fin, Some(parakeet(cfg)))
 }
 
-/// Parakeet with the settings of `cfg`, from `draft_model`.
 pub fn parakeet(cfg: &SttConfig) -> SttConfig {
     SttConfig { engine: "parakeet".into(), model: cfg.draft_model.clone(), ..cfg.clone() }
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// Video memory a Whisper model takes beyond the size of its file. On a GTX 1060 turbo q5_0
-/// (547 MiB) took 834 MiB and small q5_1 (181 MiB) 428 MiB; Vulkan counted ~90 MiB more free
-/// than the driver did.
 const GPU_OVERHEAD: u64 = 400 << 20;
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// Which Whisper models the GPU has room for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Room {
     All,
@@ -71,8 +55,6 @@ pub enum Room {
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// Room for the main model and, when there is one, the language detector, given `free` bytes
-/// of video memory; `None` for unknown is taken as room for all.
 pub fn room(free: Option<u64>, main: u64, detector: Option<u64>) -> Room {
     let Some(free) = free else { return Room::All };
     let need = |file: u64| file + GPU_OVERHEAD;
@@ -85,12 +67,10 @@ pub fn room(free: Option<u64>, main: u64, detector: Option<u64>) -> Room {
     }
 }
 
-/// Whisper was not loaded: whisper.cpp aborts the whole process when the GPU runs out of
-/// memory, so it is not given the chance.
 #[derive(Debug)]
 pub struct NoGpuRoom {
     pub need: u64,
-    /// The most any GPU has free; `None` when there is no GPU at all.
+
     pub free: Option<u64>,
 }
 
@@ -108,23 +88,20 @@ impl std::fmt::Display for NoGpuRoom {
     }
 }
 
-/// A GPU whisper.cpp can use. `index` counts GPUs the way whisper.cpp's `gpu_device` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gpu {
     pub index: i32,
     pub name: String,
     pub free: u64,
-    /// Built into the processor, sharing the computer's memory.
+
     pub integrated: bool,
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// The GPU to load Whisper on and what fits there: a card of its own before one built into the
-/// processor, whose "free" memory is the computer's, then the one with the most room.
 pub fn pick_gpu(gpus: &[Gpu], main: u64, detector: Option<u64>) -> Option<(i32, Room)> {
     let mut order: Vec<&Gpu> = gpus.iter().collect();
     order.sort_by_key(|g| std::cmp::Reverse(g.free));
-    // A built-in GPU is slow enough that a card of its own wins even without the detector.
+
     [false, true].into_iter().find_map(|integrated| {
         let of_kind = || order.iter().filter(move |g| g.integrated == integrated);
         [Room::All, Room::NoDetector].into_iter().find_map(|want| {
@@ -133,8 +110,6 @@ pub fn pick_gpu(gpus: &[Gpu], main: u64, detector: Option<u64>) -> Option<(i32, 
     })
 }
 
-/// Whisper's own time on one phrase, beyond which the CPU is no use for live subtitles: the
-/// draft shows at once, but the accurate text should follow within a couple of seconds.
 const CPU_FAST: f32 = 2.0;
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
@@ -145,17 +120,11 @@ fn cpu_fast_enough(secs: f32) -> bool {
 impl std::error::Error for NoGpuRoom {}
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// Whisper small, used only to tell Russian from English when `stt.language` is `auto`; picked
-/// up when it is in `~/.local/share/lma/models`.
 pub fn detector_path() -> Option<PathBuf> {
     let p = crate::config::Config::data_dir().join("models").join("ggml-small-q5_1.bin");
     p.exists().then_some(p)
 }
 
-/// Loads the configured engine; slow for real models, so call it off the async runtime.
-///
-/// # Errors
-/// When the engine is not built in or its model does not load.
 pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
     #[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(unused))]
     let need = |p: &Path| {
@@ -179,8 +148,7 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
                 let (main, det) = (size(&path), detector.as_deref().map(size));
                 let mut gpus = whisper::gpus();
                 let mut choice = pick_gpu(&gpus, main, det);
-                // Memory another program just let go of shows as free a moment later: Ollama
-                // reports a model unloaded ~0.2 s before its video memory is back.
+
                 for _ in 0..4 {
                     if gpus.is_empty() || choice.is_some_and(|(_, r)| r == Room::All) {
                         break;
@@ -212,7 +180,7 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
             let load = |detector| {
                 whisper::Whisper::new(&path, detector, device, &cfg.language, prompt.clone())
             };
-            // The detector only saves time: when it does not load, recognise without it.
+
             let whisper = match detector.as_deref().map(|d| load(Some(d))) {
                 Some(Ok(w)) => w,
                 Some(Err(e)) => {
@@ -236,7 +204,6 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
     })
 }
 
-/// Reports speech-like energy instead of words, so the pipeline runs with no model at all.
 pub struct Placeholder {
     pub sample_rate: u32,
     pub silence_dbfs: f32,
@@ -262,9 +229,6 @@ impl Hear for Placeholder {
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// Terms the recogniser should spell the way people in the field write them. Whisper takes
-/// them as the text that came before the audio, so a mixed Russian and English list also
-/// shows it that Latin terms stay Latin inside Russian speech.
 const IT_TERMS: &str = "Созвон команды разработки: деплой, стейдж, прод, релиз, пул-реквест, \
 мерж, ревью, апрув, баг, фикс, тикет, спринт, дейли, бэкенд, фронтенд, API, JSON, REST, gRPC, \
 Kubernetes, Docker, CI/CD, GitHub, GitLab, Jira, Grafana, Prometheus, Kafka, Redis, PostgreSQL, \
@@ -277,7 +241,6 @@ CT angiography, pulmonary embolism, saturation; ЭКГ, тахикардия, о
 антикоагулянты, тромбоэмболия, сатурация.";
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// The vocabulary hint for the recogniser: the chosen built-in lists and the user's words.
 pub fn vocabulary(dictionaries: &[String], words: &str) -> String {
     let mut parts: Vec<&str> = dictionaries
         .iter()
@@ -295,7 +258,6 @@ pub fn vocabulary(dictionaries: &[String], words: &str) -> String {
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// The processor's model name, to tell one computer's measurements from another's.
 fn cpu_name() -> String {
     std::fs::read_to_string("/proc/cpuinfo")
         .ok()
@@ -309,14 +271,11 @@ fn cpu_name() -> String {
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-/// Russian or English by their odds, Russian on a tie; `None` when the winner holds no more
-/// than `sure` of the two odds together.
 fn ru_or_en(ru: f32, en: f32, sure: f32) -> Option<&'static str> {
     let (lang, top) = if en > ru { ("en", en) } else { ("ru", ru) };
     (top > sure * (ru + en)).then_some(lang)
 }
 
-/// RMS level in dBFS; silence and empty input give negative infinity.
 pub fn dbfs(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return f32::NEG_INFINITY;
@@ -336,26 +295,20 @@ pub mod whisper {
 
     use super::{Hear, Heard};
 
-    /// whisper.cpp through whisper-rs, on the GPU through Vulkan when there is one.
     pub struct Whisper {
         state: WhisperState,
-        /// A small model for `auto`. Detecting the language with the main model costs a whole
-        /// extra pass of its encoder (~1.2 s of the ~2.6 s on a GTX 1060); small does it in
-        /// ~0.3 s.
+
         detector: Option<WhisperState>,
-        /// `ru`, `en`, or `auto` for either.
+
         language: String,
         prompt: String,
         threads: i32,
     }
 
-    /// The GPUs whisper.cpp can use, through whichever backend it was built with (Vulkan,
-    /// CUDA, Metal).
     pub fn gpus() -> Vec<super::Gpu> {
         use whisper_rs::whisper_rs_sys as sys;
         let mut out = Vec::new();
-        // SAFETY: ggml's device registry is built once and lives as long as the program; the
-        // pointers it hands out stay valid.
+
         unsafe {
             for i in 0..sys::ggml_backend_dev_count() {
                 let dev = sys::ggml_backend_dev_get(i);
@@ -379,8 +332,6 @@ pub mod whisper {
         out
     }
 
-    /// How long `model` takes on this computer's CPU for one phrase, measured once and kept in
-    /// the data directory by processor and model.
     pub fn cpu_secs(model: &Path) -> f32 {
         let file = crate::config::Config::data_dir().join("cpu-speed.toml");
         let key = format!(
@@ -416,9 +367,6 @@ pub mod whisper {
     }
 
     impl Whisper {
-        /// # Errors
-        /// When the model file cannot be loaded.
-        /// `device` is the GPU to load on, counted as in `gpus`; `None` loads on the CPU.
         pub fn new(
             model: &Path,
             detector: Option<&Path>,
@@ -441,9 +389,6 @@ pub mod whisper {
             Ok(Self { state, detector, language: language.to_owned(), prompt, threads })
         }
 
-        /// Roughly what one phrase takes, from a pass over a tenth of Whisper's 30 s window:
-        /// the encoder costs the same on any phrase and is most of the time on a CPU, and a
-        /// whole window takes ~10.5 times a tenth (35 s against 3.3 s on an i7-7700K).
         fn probe(&mut self) -> anyhow::Result<f32> {
             const SCALE: f32 = 10.5;
             let began = std::time::Instant::now();
@@ -502,12 +447,8 @@ pub mod whisper {
         }
     }
 
-    /// Below this share of the Russian and English odds the small model is not trusted and the
-    /// main one decides; on our recordings it never fell under 0.9.
     const DETECTOR_SURE: f32 = 0.8;
 
-    /// How likely the utterance is Russian and how likely English. Whisper picks among ~100
-    /// languages and sometimes hears Russian as Ukrainian or Bulgarian, so only these two count.
     fn ru_en_odds(
         state: &mut WhisperState,
         audio: &[f32],
@@ -530,9 +471,6 @@ pub mod whisper {
     }
 }
 
-/// Whisper in a process of its own: whisper.cpp ends the whole process on a failed assertion or
-/// a GPU out of memory, and then only the worker goes. The worker loads the model, checks the
-/// GPU's room and answers one utterance at a time over its stdin and stdout.
 #[cfg(feature = "whisper")]
 pub mod worker {
     use std::io::{BufRead, BufReader, Write};
@@ -547,8 +485,6 @@ pub mod worker {
 
     static INSIDE: AtomicBool = AtomicBool::new(false);
 
-    /// Whether Whisper is to be loaded in a worker rather than right here. Tests have no
-    /// `lma` binary to start, so they load it in place.
     pub fn outside() -> bool {
         !INSIDE.load(Ordering::Relaxed) && !cfg!(test)
     }
@@ -562,7 +498,6 @@ pub mod worker {
         NoRoom { need: u64, free: Option<u64> },
     }
 
-    /// Whisper's worker stopped and could not be started again; the drafts stay as the text.
     #[derive(Debug)]
     pub struct Stopped(pub String);
 
@@ -574,11 +509,6 @@ pub mod worker {
 
     impl std::error::Error for Stopped {}
 
-    /// `lma stt-worker`: the config as the first line of stdin, then utterances as a
-    /// little-endian sample count and that many f32 samples, each answered with a JSON line.
-    ///
-    /// # Errors
-    /// When stdin or stdout fail.
     pub fn serve() -> anyhow::Result<()> {
         INSIDE.store(true, Ordering::Relaxed);
         serve_on(BufReader::new(std::io::stdin().lock()), std::io::stdout().lock())
@@ -633,11 +563,8 @@ pub mod worker {
         Ok(serde_json::from_str(&line)?)
     }
 
-    /// Loading takes a few seconds, measuring the CPU once ~40 s on a slow one.
     const LOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-    /// The binary as it was when LMA started: once a rebuild or an upgrade replaces it,
-    /// `current_exe` names a deleted file.
     fn own_exe() -> std::io::Result<std::path::PathBuf> {
         static EXE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
         EXE.get_or_init(|| std::env::current_exe().ok())
@@ -645,7 +572,6 @@ pub mod worker {
             .ok_or_else(|| std::io::Error::other("cannot tell where the lma binary is"))
     }
 
-    /// Notes the binary's path; call at start, before anything can replace it.
     pub fn remember_exe() {
         let _ = own_exe();
     }
@@ -653,7 +579,7 @@ pub mod worker {
     struct Proc {
         child: Child,
         stdin: ChildStdin,
-        /// Replies, read on a thread of their own so a hung worker can be timed out.
+
         replies: std::sync::mpsc::Receiver<anyhow::Result<Reply>>,
     }
 
@@ -674,10 +600,9 @@ pub mod worker {
             #[cfg(target_os = "linux")]
             {
                 use std::os::unix::process::CommandExt;
-                // SAFETY: prctl is async-signal-safe and touches nothing of the parent's.
+
                 unsafe {
                     cmd.pre_exec(|| {
-                        // A worker stuck in the GPU driver goes with LMA.
                         if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
                             return Err(std::io::Error::last_os_error());
                         }
@@ -733,12 +658,11 @@ pub mod worker {
             }
             self.stdin.write_all(&bytes)?;
             self.stdin.flush()?;
-            // Even on a CPU a phrase is done in a few times its length.
+
             let secs = audio.len() as f64 / f64::from(crate::audio::SAMPLE_RATE);
             self.wait_reply(std::time::Duration::from_secs_f64(30.0 + 3.0 * secs))
         }
 
-        /// Stops the worker, alive or not, and says how it ended.
         fn end(&mut self) -> String {
             let _ = self.child.kill();
             match self.child.wait() {
@@ -748,7 +672,6 @@ pub mod worker {
         }
     }
 
-    /// Whisper through a worker; started again once if it dies.
     pub struct Remote {
         exe: std::path::PathBuf,
         cfg: SttConfig,
@@ -757,8 +680,6 @@ pub mod worker {
     }
 
     impl Remote {
-        /// # Errors
-        /// As loading Whisper in place would, `NoGpuRoom` included.
         pub fn start(cfg: &SttConfig) -> anyhow::Result<Self> {
             Self::start_with(own_exe()?, cfg)
         }
@@ -789,7 +710,7 @@ pub mod worker {
                     Ok(Heard { text, lang })
                 }
                 Ok(Reply::Failed { error }) => Err(anyhow::anyhow!(error)),
-                // Out of step, timed out or dead: whichever, it is not to be trusted again.
+
                 other => {
                     let e = match other {
                         Ok(r) => anyhow::anyhow!("the worker said {r:?}"),
@@ -867,7 +788,6 @@ pub mod worker {
             );
         }
 
-        /// The built `lma` as a worker that hangs: the ask times out and the worker goes.
         #[test]
         #[ignore = "needs a release build and the Whisper model; takes ~35 s"]
         fn a_hung_worker_is_timed_out_and_ended() {
@@ -883,7 +803,6 @@ pub mod worker {
             assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "killed and reaped");
         }
 
-        /// The built `lma` as a worker, killed the way whisper.cpp's abort kills it.
         #[test]
         #[ignore = "needs a release build, the Whisper model and ~/lma-bench recordings"]
         fn a_worker_that_dies_is_started_again_once_and_then_given_up() {
@@ -922,16 +841,11 @@ pub mod sherpa {
 
     use super::{Hear, Heard};
 
-    /// A NeMo transducer (Parakeet) through sherpa-onnx, on the CPU.
     pub struct Sherpa {
         recognizer: OfflineRecognizer,
     }
 
     impl Sherpa {
-        /// `dir` holds `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx` and `tokens.txt`.
-        ///
-        /// # Errors
-        /// When a file is missing or the model does not load.
         pub fn new(dir: &Path, threads: i32) -> anyhow::Result<Self> {
             let find = |prefix: &str| -> anyhow::Result<String> {
                 let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -940,7 +854,7 @@ pub mod sherpa {
                     .filter_map(|e| e.file_name().into_string().ok())
                     .filter(|n| n.starts_with(prefix) && n.ends_with(".onnx"))
                     .collect();
-                // Prefer the int8 file when both are there.
+
                 names.sort_by_key(|n| !n.contains("int8"));
                 let name = names
                     .first()
@@ -1000,7 +914,7 @@ mod tests {
     fn whisper_loads_only_what_the_free_video_memory_holds() {
         const MB: u64 = 1 << 20;
         let (main, small) = (547 * MB, 181 * MB);
-        // turbo needs 547 + 400 MB, small 181 + 400 MB more.
+
         assert_eq!(room(Some(947 * MB - 1), main, None), Room::Nothing);
         assert_eq!(room(Some(947 * MB), main, None), Room::All);
         assert_eq!(room(Some(947 * MB), main, Some(small)), Room::NoDetector);
@@ -1039,7 +953,6 @@ mod tests {
         assert!(cpu_fast_enough(CPU_FAST) && !cpu_fast_enough(CPU_FAST + 0.1));
     }
 
-    /// Run with the GPU nearly full, e.g. a 4B model held by Ollama.
     #[cfg(feature = "whisper")]
     #[test]
     #[ignore = "needs the Whisper model and a GPU with no room left"]
@@ -1106,7 +1019,6 @@ mod tests {
 
     #[test]
     fn level_just_above_and_just_below_the_threshold() {
-        // 0.5 full-scale is -6.0206 dBFS.
         let mut above = Placeholder { sample_rate: 16000, silence_dbfs: -6.03 };
         assert!(!above.hear(&[0.5; 160]).unwrap().text.is_empty());
         let mut below = Placeholder { sample_rate: 16000, silence_dbfs: -6.01 };

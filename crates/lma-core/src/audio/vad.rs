@@ -1,29 +1,24 @@
-//! Cuts a live stream into utterances with Silero VAD, which tells a voice from other sound
-//! where the loudness cutter only tells loud from quiet.
-
 use std::collections::VecDeque;
 use std::path::Path;
 
 use super::utter::Utterance;
 
 const RATE: usize = crate::audio::SAMPLE_RATE as usize;
-/// Room kept before and after the detected speech, so the first and last syllables survive.
+
 const PAD: usize = RATE / 5;
-/// Recent audio kept to cut the padded utterance from.
+
 const HISTORY: usize = RATE * 40;
 
 pub struct Silero {
     vad: sherpa_onnx::VoiceActivityDetector,
-    /// The newest `HISTORY` samples; `base` is the stream index of the first one.
+
     history: VecDeque<f32>,
     base: u64,
-    /// Where the last utterance's padding ended; the next one's padding starts no earlier.
+
     emitted_to: u64,
 }
 
 impl Silero {
-    /// # Errors
-    /// When the model does not load.
     pub fn new(model: &Path) -> anyhow::Result<Self> {
         let config = sherpa_onnx::VadModelConfig {
             silero_vad: sherpa_onnx::SileroVadModelConfig {
@@ -44,7 +39,6 @@ impl Silero {
         Ok(Self { vad, history: VecDeque::with_capacity(HISTORY), base: 0, emitted_to: 0 })
     }
 
-    /// Feeds samples; returns the utterances that ended in them.
     pub fn push(&mut self, samples: &[f32]) -> Vec<Utterance> {
         self.history.extend(samples);
         let over = self.history.len().saturating_sub(HISTORY);
@@ -54,7 +48,6 @@ impl Silero {
         self.drain()
     }
 
-    /// Ends the utterance in progress now, so a Hint can use what was just said.
     pub fn flush(&mut self) -> Vec<Utterance> {
         self.vad.flush();
         self.drain()
@@ -73,7 +66,6 @@ impl Silero {
         out
     }
 
-    /// The utterance with its padding, from the kept audio where it reaches that far.
     fn cut(&self, start: u64, end: u64, speech: &[f32]) -> Utterance {
         let fed = self.base + self.history.len() as u64;
         let from = start.saturating_sub(PAD as u64).max(self.base).max(self.emitted_to.min(start));
@@ -95,7 +87,6 @@ mod tests {
         p.exists().then_some(p)
     }
 
-    /// One of our recordings, when it is on this machine.
     fn speech() -> Option<Vec<f32>> {
         let home = std::env::var_os("HOME")?;
         let wav = std::path::Path::new(&home).join("lma-bench/interview_ru.wav");
@@ -136,7 +127,7 @@ mod tests {
         for pair in out.windows(2) {
             assert!(pair[0].start + pair[0].audio.len() as u64 <= pair[1].start, "overlap");
         }
-        // A monologue longer than the 15 s limit is cut with no pause between the pieces.
+
         let long: Vec<f32> = audio.iter().copied().cycle().take(audio.len() * 2).collect();
         let mut s = Silero::new(&m).unwrap();
         let pieces = feed(&mut s, &long, 320);
@@ -147,7 +138,6 @@ mod tests {
         let other = feed(&mut again, &audio, 4096);
         assert_eq!(other.len(), out.len());
         for (a, b) in out.iter().zip(&other) {
-            // Silero looks at 32 ms windows, and big blocks move a cut by a few of them.
             assert!(a.start.abs_diff(b.start) <= RATE as u64 / 5, "{} vs {}", a.start, b.start);
         }
         let first = &out[0];
@@ -161,7 +151,7 @@ mod tests {
             return eprintln!("no model or recording, skipped");
         };
         let mut s = Silero::new(&m).unwrap();
-        // The first question starts at about 2.5 s and lasts about 3 s; stop in the middle.
+
         let cut = RATE * 4;
         let before: Vec<Utterance> = audio[..cut].chunks(320).flat_map(|c| s.push(c)).collect();
         assert!(before.is_empty(), "still speaking");

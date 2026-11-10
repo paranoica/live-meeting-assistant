@@ -1,5 +1,3 @@
-//! Overlay labels in Russian and English.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,7 +8,6 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// `auto` follows the locale: the first of `LC_ALL`, `LC_MESSAGES`, `LANG` that is set.
     pub fn resolve(setting: &str) -> Self {
         match setting {
             "ru" => Self::Ru,
@@ -105,7 +102,6 @@ static EN: Text = Text {
 };
 
 impl Lang {
-    /// "3 вопроса", "5 questions".
     pub fn questions(self, n: usize) -> String {
         let word = match self {
             Self::En if n == 1 => "question",
@@ -121,8 +117,6 @@ impl Lang {
     }
 }
 
-/// GTK accelerator (`<Control><Alt>space`) as people write it (`Ctrl+Alt+Space`); anything
-/// else is returned as is.
 pub fn accel_label(accel: &str) -> String {
     if !accel.contains('<') {
         return accel.trim().to_owned();

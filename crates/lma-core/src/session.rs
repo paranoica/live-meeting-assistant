@@ -1,7 +1,3 @@
-//! The record of one meeting: a folder under `~/.local/share/lma/sessions` holding what was
-//! said, the hints, a summary when one is asked for, and the sound when that is on. Lines are
-//! written as they come, so a crash loses nothing said before it.
-
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -15,12 +11,11 @@ pub fn root() -> PathBuf {
     crate::config::Config::data_dir().join("sessions")
 }
 
-/// Local time as `2026-11-07_04-57-22`, for folder names that sort by date.
 fn stamp() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs()) as libc::time_t;
-    // SAFETY: localtime_r writes into the tm we own.
+
     let tm = unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
@@ -42,7 +37,6 @@ fn clock(at: Duration) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// One channel of sound as 16-bit WAV; the sizes in the header are filled in at the end.
 struct Wav {
     out: BufWriter<File>,
     samples: u32,
@@ -73,7 +67,6 @@ impl Wav {
     }
 }
 
-/// A WAV header for `samples` 16-bit mono samples at 16 kHz.
 fn header(samples: u32) -> [u8; 44] {
     let data = samples.saturating_mul(2);
     let mut h = [0u8; 44];
@@ -96,25 +89,19 @@ pub struct Journal {
     dir: PathBuf,
     written: HashSet<u64>,
     sound: Option<(Wav, Wav)>,
-    /// Where on the meeting clock this session began; its times count from here.
+
     from: Duration,
 }
 
-/// Marks the session being recorded, so the settings window does not offer to delete it.
 const LIVE: &str = ".live";
 
 impl Journal {
-    /// A new session folder under `root`; with `sound`, both channels are recorded too.
-    ///
-    /// # Errors
-    /// When the folder or its files cannot be created.
     pub fn start(root: &Path, sound: bool, from: Duration) -> std::io::Result<Self> {
-        // One left by a crash is not live any more.
         for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(e.path().join(LIVE));
         }
         let mut dir = root.join(stamp());
-        // Two sessions in one second, after a quick New conversation.
+
         for n in 2.. {
             if !dir.exists() {
                 break;
@@ -146,7 +133,6 @@ impl Journal {
         }
     }
 
-    /// A line of the meeting in its final words; a line already written is not written again.
     pub fn line(
         &mut self,
         id: u64,
@@ -168,7 +154,6 @@ impl Journal {
         self.append("transcript.md", &format!("[{}] **{who}:** {}\n\n", clock(at), text.trim()));
     }
 
-    /// A hint or solution as it ended.
     pub fn hint(&self, at: Duration, title: &str, question: Option<&str>, answer: &str) {
         let at = at.saturating_sub(self.from);
         let asked = question.map(|q| format!(": {}", q.trim())).unwrap_or_default();
@@ -178,7 +163,6 @@ impl Journal {
         );
     }
 
-    /// `cut`: the meeting was longer than the model could read, so this covers its last part.
     pub fn summary(&self, text: &str, cut: bool) {
         let note = if cut {
             "_The meeting was longer than the model could read; this sums up its last part._\n\n"
@@ -199,7 +183,7 @@ impl Journal {
         };
         if let Err(e) = wav.push(samples) {
             tracing::warn!("session sound not written, recording stops: {e}");
-            // The headers still get their sizes, so what was written plays.
+
             if let Some((mic, system)) = self.sound.take() {
                 let _ = mic.finish();
                 let _ = system.finish();
@@ -207,8 +191,6 @@ impl Journal {
         }
     }
 
-    /// Closes the sound files; the text files are complete already. A session where nothing
-    /// was written leaves no folder behind.
     pub fn finish(self) {
         let mut heard = 0;
         if let Some((mic, system)) = self.sound {
@@ -222,7 +204,7 @@ impl Journal {
         let _ = std::fs::remove_file(self.dir.join(LIVE));
         let text =
             ["transcript.md", "hints.md", "summary.md"].iter().any(|f| self.dir.join(f).exists());
-        // Under a second of sound and no words: nothing worth a place in History.
+
         if !text && heard < SAMPLE_RATE {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -230,7 +212,6 @@ impl Journal {
 }
 
 #[cfg(feature = "whisper")]
-/// Whether `dir` has recorded sound to re-transcribe.
 pub fn has_sound(dir: &Path) -> bool {
     ["mic.wav", "system.wav"]
         .iter()
@@ -238,19 +219,13 @@ pub fn has_sound(dir: &Path) -> bool {
 }
 
 #[cfg(feature = "whisper")]
-/// Re-recognises the recorded sound of `dir` with Whisper and rewrites `transcript.md` from it,
-/// keeping the live one as `transcript.live.md`. `progress` gets 0..=1.
-///
-/// # Errors
-/// When there is no recorded sound, the model does not load (a call may be holding the GPU), or
-/// the files cannot be written.
 pub fn retranscribe(
     dir: &Path,
     stt: &crate::config::SttConfig,
     mut progress: impl FnMut(f32),
 ) -> anyhow::Result<()> {
     anyhow::ensure!(has_sound(dir), "no recorded sound in {}", dir.display());
-    // Whisper gives the accurate text; its model comes from the speech settings.
+
     let cfg = crate::config::SttConfig { engine: "whisper".into(), ..stt.clone() };
     let mut engine = crate::stt::engine(&cfg)?;
     let vad = crate::stt::vad_path(stt);
@@ -286,7 +261,7 @@ pub fn retranscribe(
 #[cfg(feature = "whisper")]
 fn write_clean(dir: &Path, lines: &[(Duration, Speaker, String)]) -> anyhow::Result<()> {
     let live = dir.join("transcript.md");
-    // The live transcript is kept once, the first time, so a re-run does not lose it.
+
     if live.exists() && !dir.join("transcript.live.md").exists() {
         std::fs::rename(&live, dir.join("transcript.live.md"))?;
     }
@@ -304,7 +279,6 @@ fn write_clean(dir: &Path, lines: &[(Duration, Speaker, String)]) -> anyhow::Res
     Ok(())
 }
 
-/// A session as the settings window lists it./// A session as the settings window lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Past {
     pub name: String,
@@ -312,13 +286,12 @@ pub struct Past {
     pub bytes: u64,
     pub summary: bool,
     pub sound: bool,
-    /// The first line said, to tell sessions apart.
+
     pub first: String,
-    /// Being recorded now.
+
     pub live: bool,
 }
 
-/// The sessions under `root`, newest first.
 pub fn list(root: &Path) -> Vec<Past> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut out: Vec<Past> = entries
@@ -487,7 +460,7 @@ mod tests {
             (Duration::from_secs(2), Speaker::Them, " Вопрос? ".to_owned()),
             (Duration::from_secs(1), Speaker::Me, "ответ".to_owned()),
         ];
-        // The window would sort; write_clean keeps the order it is given.
+
         let mut lines = lines;
         lines.sort_by_key(|(at, _, _)| *at);
         write_clean(&dir, &lines).unwrap();
@@ -502,7 +475,7 @@ mod tests {
             "[00:00:01] **Them:** живой текст\n\n",
             "the live one is kept"
         );
-        // A second run does not overwrite the kept live transcript.
+
         write_clean(&dir, &lines).unwrap();
         assert!(
             std::fs::read_to_string(dir.join("transcript.live.md"))

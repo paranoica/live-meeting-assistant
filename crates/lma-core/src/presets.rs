@@ -1,25 +1,20 @@
-//! Kinds of call LMA helps with: what a Hint and Solve ask the model for in each. A task written
-//! in the config or the settings window wins over the preset's.
-
 use crate::config::{DEFAULT_SOLVE_TASK, DEFAULT_TASK};
 
 pub struct Preset {
     pub id: &'static str,
     pub ru: &'static str,
     pub en: &'static str,
-    /// One line on when to pick it, for the settings window.
+
     pub about_ru: &'static str,
     pub about_en: &'static str,
     pub hint: &'static str,
     pub solve: &'static str,
-    /// The Hint answers what was just asked; when nothing was, it gives way to notes.
+
     pub replies: bool,
 }
 
 pub const DEFAULT: &str = "interview";
 
-// Measured on bench/hints.toml: asked about a conflict, models made up a whole story; asked about
-// pay, they named sums out of nowhere (from 80 thousand to 900 thousand roubles a month).
 const BEHAVIOURAL: &str = "The other side (Them) interviews the participant (Me) about \
 experience, motivation, conflicts, strengths and weaknesses or pay. Write what Me can say right \
 now, first person, in the language of the question: a short story shaped situation, task, \
@@ -49,7 +44,6 @@ const MEETING: &str = "This is a work meeting. If someone just asked the partici
 question, answer it first in a line or two. Then, as short points: what was decided, what is \
 still open, and who does what next with any dates said. Only what was said in the meeting.";
 
-// Asked for a price the document does not give, a model named one; it must not.
 const SALES: &str = "The participant (Me) talks to a client (Them) about a product or service. \
 If Them just asked something or raised an objection, write what Me says now, first person: the \
 answer from the client and product document, honest about what the product does not do, and one \
@@ -129,7 +123,6 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
-/// The preset `id`, or the default one for an id no longer known.
 pub fn get(id: &str) -> &'static Preset {
     PRESETS.iter().find(|p| p.id == id).unwrap_or(&PRESETS[0])
 }
@@ -138,12 +131,10 @@ pub fn known(id: &str) -> bool {
     PRESETS.iter().any(|p| p.id == id)
 }
 
-/// Whether `task` is one of the built-in Hints.
 pub fn builtin(task: &str) -> bool {
     PRESETS.iter().any(|p| p.hint == task)
 }
 
-/// Whether `task` is a built-in Hint that answers the question just asked.
 pub fn replies(task: &str) -> bool {
     PRESETS.iter().any(|p| p.replies && p.hint == task)
 }

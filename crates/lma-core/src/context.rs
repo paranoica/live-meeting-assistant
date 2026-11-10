@@ -1,7 +1,3 @@
-//! Documents the participant gives the assistant to go by: their CV, and what they know of the
-//! client and its product. Imported once as plain text into `~/.local/share/lma/context`, so
-//! the original file can move or go and a PDF is not read again on every ask.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,7 +18,6 @@ impl Doc {
     }
 }
 
-/// The imported text of each document; empty when there is none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Docs {
     pub cv: String,
@@ -33,7 +28,6 @@ pub fn dir() -> PathBuf {
     crate::config::Config::data_dir().join("context")
 }
 
-/// Where `profile`'s documents live; the default profile's are `dir()` itself.
 pub fn dir_for(profile: &str) -> PathBuf {
     dir_in(&dir(), profile)
 }
@@ -42,8 +36,6 @@ fn dir_in(root: &Path, profile: &str) -> PathBuf {
     if profile.is_empty() { root.to_path_buf() } else { root.join("profiles").join(slug(profile)) }
 }
 
-/// A directory name for any profile name: its plain letters and digits, and a hash so that
-/// names differing only in other characters (Cyrillic, spaces) never share one.
 fn slug(name: &str) -> String {
     use sha2::Digest;
     let plain: String = name
@@ -59,8 +51,6 @@ fn slug(name: &str) -> String {
     if plain.is_empty() { short } else { format!("{plain}-{short}") }
 }
 
-/// `profile`'s documents; one it has not got of its own comes from the default profile, as a
-/// CV usually serves every interview.
 pub fn load_for(profile: &str) -> Docs {
     load_in(&dir(), profile)
 }
@@ -75,13 +65,11 @@ fn load_in(root: &Path, profile: &str) -> Docs {
     Docs { cv: pick(own.cv, base.cv), client: pick(own.client, base.client) }
 }
 
-/// Reads what was imported into `dir`; a missing or unreadable file is no document.
 pub fn load(dir: &Path) -> Docs {
     let read = |d: Doc| std::fs::read_to_string(dir.join(format!("{}.txt", d.stem())));
     Docs { cv: read(Doc::Cv).unwrap_or_default(), client: read(Doc::Client).unwrap_or_default() }
 }
 
-/// The name of the file a document was imported from, and its length in characters.
 pub fn status(dir: &Path, doc: Doc) -> Option<(String, usize)> {
     let text = std::fs::read_to_string(dir.join(format!("{}.txt", doc.stem()))).ok()?;
     let name = std::fs::read_to_string(dir.join(format!("{}.from", doc.stem())))
@@ -91,11 +79,6 @@ pub fn status(dir: &Path, doc: Doc) -> Option<(String, usize)> {
     Some((name, text.chars().count()))
 }
 
-/// Takes the text out of `src` (PDF, Markdown or plain text) and keeps it as `doc`; returns
-/// how many characters it has.
-///
-/// # Errors
-/// When the file cannot be read, holds no text (a scanned PDF), or is of another kind.
 pub fn import(dir: &Path, doc: Doc, src: &Path) -> anyhow::Result<usize> {
     let text = tidy(&extract(src)?);
     anyhow::ensure!(
@@ -113,10 +96,6 @@ pub fn import(dir: &Path, doc: Doc, src: &Path) -> anyhow::Result<usize> {
     Ok(text.chars().count())
 }
 
-/// Forgets `doc`.
-///
-/// # Errors
-/// When the file is there but cannot be removed.
 pub fn remove(dir: &Path, doc: Doc) -> anyhow::Result<()> {
     for ext in ["txt", "from"] {
         match std::fs::remove_file(dir.join(format!("{}.{ext}", doc.stem()))) {
@@ -131,7 +110,6 @@ fn extract(src: &Path) -> anyhow::Result<String> {
     let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "pdf" => {
-            // Absolute, so nothing typed in can look like an option.
             let src = std::path::absolute(src)?;
             let out = Command::new("pdftotext")
                 .args(["-enc", "UTF-8", "-nopgbrk"])
@@ -156,7 +134,6 @@ fn extract(src: &Path) -> anyhow::Result<String> {
     }
 }
 
-/// Trailing spaces off, runs of blank lines down to one, page breaks out.
 fn tidy(text: &str) -> String {
     let mut out = String::new();
     let mut blank = 0;
@@ -175,7 +152,6 @@ fn tidy(text: &str) -> String {
     out
 }
 
-/// The beginning of `text` up to `max` characters, cut at a line end when one is near.
 pub fn head(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
     if text.chars().count() <= max {
         return text.into();
@@ -189,7 +165,6 @@ pub fn head(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
     format!("{}\n[…the rest is cut for length]", kept[..end].trim_end()).into()
 }
 
-/// The local path of a `file://` URI the file chooser gives back.
 pub fn from_uri(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
@@ -209,10 +184,6 @@ pub fn from_uri(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
 }
 
-/// Asks the desktop's file chooser for a document; `None` when the person cancels.
-///
-/// # Errors
-/// When there is no portal to ask.
 pub async fn choose(title: &str) -> anyhow::Result<Option<PathBuf>> {
     use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
     let picked = SelectedFiles::open_file()
@@ -229,10 +200,8 @@ pub async fn choose(title: &str) -> anyhow::Result<Option<PathBuf>> {
     }
 }
 
-/// What the last import or removal came to: characters kept, or why not.
 pub type Outcome = (Doc, Result<Option<usize>, String>);
 
-/// Picks and imports documents for the settings window on a thread of its own.
 #[derive(Clone, Default)]
 pub struct Importer {
     pub last: std::sync::Arc<std::sync::Mutex<Option<Outcome>>>,
@@ -240,8 +209,6 @@ pub struct Importer {
 }
 
 impl Importer {
-    /// Imports `path`, or with `None` asks the file chooser for one first. `done` runs after,
-    /// to redraw the window.
     pub fn import(
         &self,
         dir: PathBuf,
@@ -403,7 +370,6 @@ mod tests {
         assert_eq!(from_uri("https://x/y.pdf"), None);
     }
 
-    /// A one-page PDF with `text` in Helvetica.
     fn tiny_pdf(text: &str) -> Vec<u8> {
         let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
         let objects = [

@@ -1,5 +1,3 @@
-//! Anthropic Messages API (raw HTTP; there is no official Rust SDK).
-
 use base64::Engine;
 use serde_json::{Value, json};
 
@@ -42,7 +40,7 @@ impl Dialect for Anthropic {
             ("anthropic-version".to_owned(), API_VERSION.to_owned()),
             ("content-type".to_owned(), "application/json".to_owned()),
         ];
-        // Server-side fallbacks exist only on the first-party API.
+
         if cfg.fallbacks && base == DEFAULT_BASE_URL {
             body["fallbacks"] = json!("default");
             headers.push(("anthropic-beta".to_owned(), FALLBACK_BETA.to_owned()));

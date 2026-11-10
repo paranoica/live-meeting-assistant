@@ -1,5 +1,3 @@
-//! xdg-desktop-portal: global shortcuts and screenshots, the Wayland-safe way to get both.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -15,11 +13,6 @@ use crate::control::Command;
 
 pub const APP_ID: &str = "io.github.paranoica.Lma";
 
-/// The portal identifies host (unsandboxed) apps by a desktop file; without one GNOME refuses
-/// GlobalShortcuts. Writes it to `~/.local/share/applications` when missing.
-///
-/// # Errors
-/// When the file cannot be written.
 pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -28,7 +21,7 @@ pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("neither XDG_DATA_HOME nor HOME is set"))?;
     let path = base.join("applications").join(format!("{APP_ID}.desktop"));
     let entry = desktop_entry(&std::env::current_exe()?.to_string_lossy());
-    // Rewritten when the binary moved (e.g. from target/ to ~/.local/bin).
+
     if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
         std::fs::create_dir_all(path.parent().expect("has parent"))?;
         std::fs::write(&path, entry)?;
@@ -45,8 +38,6 @@ fn desktop_entry(exe: &str) -> String {
     )
 }
 
-/// One session-bus connection registered under the app id, shared by all portal calls; the
-/// portal matches the registration to the D-Bus sender.
 pub async fn connect() -> anyhow::Result<zbus::Connection> {
     let conn = zbus::Connection::session().await?;
     if let Err(e) = ashpd::register_host_app_with_connection(conn.clone(), APP_ID.try_into()?).await
@@ -63,12 +54,6 @@ pub struct Shortcut {
     pub command: Command,
 }
 
-/// Binds the shortcuts, reports the triggers the desktop actually bound (the user may change
-/// them in GNOME's dialog, now or later from the settings window) and forwards activations as
-/// commands until the session ends. Each message on `configure` opens GNOME's dialog again.
-///
-/// # Errors
-/// When the portal has no GlobalShortcuts or the user declines the binding.
 pub async fn run_shortcuts(
     conn: zbus::Connection,
     shortcuts: Vec<Shortcut>,
@@ -123,14 +108,6 @@ pub async fn run_shortcuts(
     Ok(())
 }
 
-/// Takes a full-screen screenshot without the interactive dialog and returns PNG bytes.
-///
-/// GNOME keeps screenshot permission per app id and will only ask while the app has focus,
-/// which an overlay never has. The registered connection is tried first (works after
-/// `lma setup`), then a plain connection, which GNOME treats as an unsandboxed host app.
-///
-/// # Errors
-/// When both attempts fail or the file cannot be read.
 pub async fn screenshot(conn: &zbus::Connection) -> anyhow::Result<Vec<u8>> {
     match shoot(conn).await {
         Ok(bytes) => Ok(bytes),
@@ -159,11 +136,6 @@ async fn shoot(conn: &zbus::Connection) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Grants LMA's app id the screenshot permission in the portal permission store, the same
-/// entry GNOME's "allow" dialog would write. Run only from `lma setup`.
-///
-/// # Errors
-/// When the permission store is unreachable.
 pub async fn grant_screenshot() -> anyhow::Result<()> {
     let conn = zbus::Connection::session().await?;
     conn.call_method(
@@ -177,9 +149,6 @@ pub async fn grant_screenshot() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// GNOME's portal saves every screenshot into the Pictures folder. LMA only needs the bytes,
-/// so the file it caused is removed, but only when it has the portal's fresh-screenshot shape:
-/// nothing else is ever deleted.
 fn remove_if_ours(path: &std::path::Path) {
     let fresh = std::fs::metadata(path)
         .and_then(|m| m.modified())

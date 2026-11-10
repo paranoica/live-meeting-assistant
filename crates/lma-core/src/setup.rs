@@ -1,7 +1,3 @@
-//! Getting a new computer ready: the speech models downloaded into the models directory, and
-//! the rest of what LMA leans on checked. Every step stands alone: one that fails says why and
-//! the others go on, and LMA runs with whatever is there.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,27 +5,25 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     File,
-    /// A `.tar.bz2` holding a folder of the model's name.
+
     TarBz2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
-    /// Without it there is no speech recognition of that kind.
     Required,
-    /// It makes things better: language detection, phrase cutting, voices.
+
     Recommended,
 }
 
 pub struct Model {
-    /// The file or folder name in the models directory.
     pub name: &'static str,
     pub what_ru: &'static str,
     pub what_en: &'static str,
     pub url: &'static str,
-    /// The download's size in bytes.
+
     pub bytes: u64,
-    /// SHA-256 of a single file; archives are checked by size and by what they hold.
+
     pub sha256: Option<&'static str>,
     pub kind: Kind,
     pub need: Need,
@@ -92,7 +86,6 @@ pub fn models_dir() -> PathBuf {
     crate::config::Config::data_dir().join("models")
 }
 
-/// Whether `m` is in `dir` whole.
 pub fn installed(dir: &Path, m: &Model) -> bool {
     let at = dir.join(m.name);
     match m.kind {
@@ -111,14 +104,11 @@ fn has_onnx(dir: &Path, prefix: &str) -> bool {
     })
 }
 
-/// The required models not in `dir`.
 #[cfg(any(test, feature = "test-util"))]
 pub fn missing_required(dir: &Path) -> Vec<&'static Model> {
     MODELS.iter().filter(|m| m.need == Need::Required && !installed(dir, m)).collect()
 }
 
-/// The speech models `cfg` runs on that are not where it looks for them, own paths included:
-/// LMA opens Setup on a start with any.
 pub fn missing_for(cfg: &crate::config::SttConfig) -> Vec<PathBuf> {
     let (fin, draft) = crate::stt::passes(cfg);
     [Some(fin), draft]
@@ -130,11 +120,6 @@ pub fn missing_for(cfg: &crate::config::SttConfig) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Downloads `m` into `dir`, going on from a part left by a broken download, and checks it.
-/// `progress` gets the bytes so far and the total.
-///
-/// # Errors
-/// When the download fails, stalls for a minute, or what came is not the model.
 pub async fn fetch(
     client: &reqwest::Client,
     dir: &Path,
@@ -144,17 +129,15 @@ pub async fn fetch(
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir)?;
     let part = dir.join(format!("{}.part", m.name));
-    // One download of a model at a time, whether from the window or `lma setup`.
+
     let _lock = lock(&dir.join(format!("{}.lock", m.name)))?;
     let have = std::fs::metadata(&part).map_or(0, |f| f.len());
-    // A part already whole, from a run stopped while it was checked or unpacked, is checked as
-    // it is; asking for the bytes after its end would only get a 416.
+
     if have < m.bytes {
         download(client, &part, m, url, have, &mut progress).await?;
     }
     let size = std::fs::metadata(&part)?.len();
     if size != m.bytes {
-        // Too much is not a part to go on from.
         if size > m.bytes {
             let _ = std::fs::remove_file(&part);
         }
@@ -194,12 +177,11 @@ async fn download(
     }
     let mut resp = req.send().await?;
     if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-        // The part does not fit the file there now: start over.
         resp = client.get(url).send().await?;
     }
     let status = resp.status();
     anyhow::ensure!(status.is_success(), "{url}: HTTP {status}");
-    // A 206 must go on from exactly where the part ends; anything else starts over.
+
     let starts_at_end = resp
         .headers()
         .get(reqwest::header::CONTENT_RANGE)
@@ -229,7 +211,7 @@ async fn download(
         let Some(chunk) = chunk else { break };
         let chunk = chunk?;
         done += chunk.len() as u64;
-        // A server sending on and on would fill the disk before the size is checked.
+
         if done > m.bytes {
             drop(file);
             let _ = std::fs::remove_file(part);
@@ -242,7 +224,6 @@ async fn download(
     Ok(())
 }
 
-/// Holds an exclusive lock on `path` while alive; another holder means another download.
 struct Lock {
     _held: std::fs::File,
     path: PathBuf,
@@ -257,7 +238,7 @@ impl Drop for Lock {
 fn lock(path: &Path) -> anyhow::Result<Lock> {
     use std::os::fd::AsRawFd;
     let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
-    // SAFETY: flock on a descriptor we own; it is released when the file closes.
+
     let taken = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
     anyhow::ensure!(taken, "being downloaded already, by another LMA or `lma setup`");
     Ok(Lock { _held: f, path: path.to_path_buf() })
@@ -279,8 +260,6 @@ fn sha256(path: &Path) -> anyhow::Result<String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Unpacks `archive` with the system's tar into a scratch folder, then moves the model's folder
-/// into place, so a broken archive never leaves half a model where LMA looks.
 fn unpack(archive: &Path, dir: &Path, name: &str) -> anyhow::Result<()> {
     let scratch = dir.join(format!(".{name}.unpack"));
     let _ = std::fs::remove_dir_all(&scratch);
@@ -304,25 +283,21 @@ fn unpack(archive: &Path, dir: &Path, name: &str) -> anyhow::Result<()> {
     moved
 }
 
-/// How downloading for the settings window goes.
 #[derive(Debug, Clone, Default)]
 pub struct Progress {
     pub running: bool,
-    /// The model coming now, and how far: bytes so far and in all.
+
     pub now: Option<(&'static str, u64, u64)>,
-    /// What failed, by model, to show and to try again.
+
     pub failed: Vec<String>,
 }
 
-/// Downloads every model not in place, on a thread of its own, one after another.
 #[derive(Clone, Default)]
 pub struct Downloader {
     pub state: std::sync::Arc<std::sync::Mutex<Progress>>,
 }
 
 impl Downloader {
-    /// `redraw` runs when there is something new to show, a few times a second at most;
-    /// `got_some` once at the end when at least one model came, to load speech again.
     pub fn start(
         &self,
         redraw: impl Fn() + Send + 'static,
@@ -373,13 +348,12 @@ impl Downloader {
     }
 }
 
-/// One thing LMA leans on, and whether it is there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub ru: &'static str,
     pub en: &'static str,
     pub ok: bool,
-    /// What to do when it is not.
+
     pub fix: &'static str,
 }
 
@@ -391,8 +365,6 @@ fn on_path(name: &str) -> bool {
             .is_some_and(|h| Path::new(&h).join(".local/bin").join(name).is_file())
 }
 
-/// How many GPUs whisper.cpp sees, asked of a child `lma gpus`: the driver is loaded there,
-/// where a failed assertion or a hang in it cannot take LMA down. `None` when it did not say.
 fn gpu_count() -> Option<usize> {
     let exe = std::env::current_exe().ok()?;
     let mut child = std::process::Command::new(exe)
@@ -416,7 +388,6 @@ fn gpu_count() -> Option<usize> {
     None
 }
 
-/// What the computer has for LMA besides the models.
 pub fn checks() -> Vec<Check> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
     let gpu = gpu_count().is_some_and(|n| n > 0);
@@ -471,7 +442,6 @@ mod tests {
         sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Serves `body` at /m, honouring Range; with `cut`, the first full answer stops halfway.
     async fn server(body: Vec<u8>, cut: bool) -> String {
         use axum::http::{HeaderMap, StatusCode};
         let body = std::sync::Arc::new(body);
@@ -551,7 +521,7 @@ mod tests {
         let sha: &'static str = Box::leak(sha_of(&body).into_boxed_str());
         let m = model("m.bin", &body, Some(sha), Kind::File);
         std::fs::write(dir.join("m.bin.part"), &body).unwrap();
-        // Nothing listens here: a request would fail.
+
         fetch(&reqwest::Client::new(), &dir, &m, "http://127.0.0.1:9/m", |_, _| {}).await.unwrap();
         assert!(installed(&dir, &m));
         let _ = std::fs::remove_dir_all(&dir);
@@ -563,7 +533,7 @@ mod tests {
         let body = b"new and shorter".to_vec();
         let mut m = model("m.bin", &body, None, Kind::File);
         let url = server(body.clone(), false).await;
-        // A part longer than the file now there: the server says 416.
+
         std::fs::write(dir.join("m.bin.part"), vec![b'x'; 40]).unwrap();
         m.bytes = 60;
         let e = fetch(&reqwest::Client::new(), &dir, &m, &url, |_, _| {}).await.unwrap_err();
