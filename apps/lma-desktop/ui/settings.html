@@ -220,8 +220,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li tap disabled" data-sw><div class="ld"><div class="t">Записывать звук созвона<span class="help" data-tip="Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="record_sound" disabled data-child="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Положение и размер</div><div class="s">Вернуть окно в угол и сбросить размер.</div></div><div class="ct"><button class="btn"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
-          <div class="li"><div class="ld"><div class="t">Сбросить все настройки</div><div class="s">Вернуть все параметры к значениям по умолчанию.</div></div><div class="ct"><button class="btn danger"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Положение и размер</div><div class="s">Вернуть окно в угол и сбросить размер.</div></div><div class="ct"><button class="btn" data-reset="view"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Сбросить все настройки</div><div class="s">Вернуть все параметры к значениям по умолчанию.</div></div><div class="ct"><button class="btn danger" data-reset="all"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
         </div></div>
       </div>
     </section>
@@ -636,6 +636,8 @@ renderKeys("linux");
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
+  var rv=q('[data-reset=view]'); if(rv)rv.addEventListener("click",function(){if(post)post("reset-view");});
+  var ra=q('[data-reset=all]'); if(ra)ra.addEventListener("click",function(){if(post&&confirm("Сбросить все настройки к значениям по умолчанию?"))post("reset-all");});
   if(post)post("ready");
 })();
 })();

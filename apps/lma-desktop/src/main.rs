@@ -31,6 +31,8 @@ enum UserEvent {
     SettingsSave(String),
     SettingsClose,
     SettingsDrag,
+    SettingsResetView,
+    SettingsResetAll,
 }
 
 fn to_json(u: &Update) -> String {
@@ -79,6 +81,10 @@ fn open_settings(
             let _ = proxy.send_event(UserEvent::SettingsClose);
         } else if body == "drag" {
             let _ = proxy.send_event(UserEvent::SettingsDrag);
+        } else if body == "reset-view" {
+            let _ = proxy.send_event(UserEvent::SettingsResetView);
+        } else if body == "reset-all" {
+            let _ = proxy.send_event(UserEvent::SettingsResetAll);
         } else if let Some(json) = body.strip_prefix("settings ") {
             let _ = proxy.send_event(UserEvent::SettingsSave(json.to_owned()));
         }
@@ -366,6 +372,27 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsDrag) => {
                 if let Some((w, _)) = &settings {
                     let _ = w.drag_window();
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsResetView) => {
+                opacity = init_opacity;
+                zoom = 1.0;
+                let _ = webview.evaluate_script(&view_script(opacity, zoom));
+            }
+            Event::UserEvent(UserEvent::SettingsResetAll) => {
+                let s = Settings::default();
+                if let Err(e) = s.save(&settings_path) {
+                    eprintln!("lma-desktop: reset settings: {e:#}");
+                }
+                opacity = init_opacity;
+                zoom = 1.0;
+                let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                let _ = webview
+                    .evaluate_script(&format!("window.__lma.subs({})", base_ui.overlay.subtitle_lines));
+                let _ = settings_tx.try_send(s);
+                if let Some((_, wv)) = &settings {
+                    let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
