@@ -1,6 +1,6 @@
 # mutter-lma
 
-Two patches for mutter 51.1, plus an Arch package for them. With them, an X11
+Patches for mutter 51.1, plus an Arch package for them. With them, an X11
 (XWayland) window that has the CARDINAL property `_LMA_HIDE_FROM_SCREENCAST`
 set to a non-zero value does not appear in monitor or area screencasts, nor in
 screenshots of the screen. The window still shows on the physical screen. The LMA overlay uses this so that
@@ -40,6 +40,28 @@ xprop -id <window> -f _LMA_HIDE_FROM_SCREENCAST 32c -set _LMA_HIDE_FROM_SCREENCA
   so the Screenshot portal too, and the interactive screenshot UI), while
   screencasts paint through `clutter_stage_paint_to_framebuffer_clipped()`, so
   screenshots leave the hidden windows out and screencasts are unaffected.
+
+## App-id patches (native Wayland overlay)
+
+The overlay is a native Wayland window, so the `_LMA_HIDE_FROM_SCREENCAST`
+property above does not reach it. Two further patches key on the Wayland
+`app_id` (window `res_class`) containing the substring `paranoica`, which the
+LMA overlay sets:
+
+- `core/window.c` (0003): such a window is placed on `META_LAYER_TOP`
+  (always-on-top) by the normal stacking path, so no manual raise and no
+  gnome-shell crash.
+- `wayland/meta-wayland-actor-surface.c` (0004): overlay click-through. On
+  Wayland a WebKitGTK webview is a child subsurface that keeps its own input
+  region, so the client's own pass-through (an empty input region) never
+  reaches it and the pointer still lands on the overlay, locking everything
+  under it. When the overlay's toplevel surface is in pass-through (its input
+  region is empty, or the 1x1 marker left by `set_ignore_cursor_events`), this
+  forces an empty input region on *every* surface of the window, so the pick
+  descends to whatever is underneath. In Focus mode the toplevel input region
+  is full (NULL) and the patch does nothing, so the overlay stays clickable.
+  The settings window shares the app id but never enters pass-through, so it is
+  untouched.
 
 The soname and the exported symbols do not change. `nm -D` of the patched
 `libmutter-51.so.0` matches the stock one exactly. gnome-shell links against
