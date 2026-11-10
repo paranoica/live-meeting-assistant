@@ -271,6 +271,7 @@ pub async fn core(
     }
     drop(core.audio.take());
     let _ = std::fs::remove_file(&sock);
+    let _ = core.to_shell(ShellEvent::Quit);
     tracing::info!("shutting down");
     Ok(())
 }
