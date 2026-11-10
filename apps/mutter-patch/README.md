@@ -53,15 +53,19 @@ LMA overlay sets:
   gnome-shell crash.
 - `wayland/meta-wayland-actor-surface.c` (0004): overlay click-through. On
   Wayland a WebKitGTK webview is a child subsurface that keeps its own input
-  region, so the client's own pass-through (an empty input region) never
-  reaches it and the pointer still lands on the overlay, locking everything
-  under it. When the overlay's toplevel surface is in pass-through (its input
-  region is empty, or the 1x1 marker left by `set_ignore_cursor_events`), this
-  forces an empty input region on *every* surface of the window, so the pick
-  descends to whatever is underneath. In Focus mode the toplevel input region
-  is full (NULL) and the patch does nothing, so the overlay stays clickable.
-  The settings window shares the app id but never enters pass-through, so it is
-  untouched.
+  region, so the client's input region on the toplevel never reaches it and the
+  pointer still lands on the overlay. When such a window's toplevel surface has
+  an input region set, this patch mirrors that region onto *every* surface of
+  the window (the webview subsurface included). The client then drives one
+  region on the toplevel to get any of: empty region → full pass-through;
+  the panels' rectangles → clicks land on the panels and pass through
+  everywhere else; no region → fully clickable. The settings window shares the
+  app id but sets no such region, so it is untouched.
+- `core/window.c` (0005): `meta_window_find_monitor_from_id` returns the primary
+  logical monitor for such a window. That function answers which monitor a
+  window belongs to on initial placement (empty frame rect) and on monitor
+  reconfiguration, so the overlay lands on the primary monitor; once it has
+  geometry its monitor follows that geometry, so it stays movable.
 
 The soname and the exported symbols do not change. `nm -D` of the patched
 `libmutter-51.so.0` matches the stock one exactly. gnome-shell links against

@@ -9,7 +9,7 @@
  #include "wayland/meta-wayland-actor-surface.h"
  
  #include "backends/meta-backend-private.h"
-@@ -220,7 +222,38 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
+@@ -220,7 +222,23 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
    if (!META_IS_XWAYLAND_SURFACE (surface_role))
  #endif
    {
@@ -20,30 +20,15 @@
 +      toplevel ? meta_wayland_surface_get_window (toplevel) : NULL;
 +    const char *wm_class =
 +      toplevel_window ? meta_window_get_wm_class (toplevel_window) : NULL;
-+    gboolean overlay_passthrough = FALSE;
 +
 +    if (wm_class && strstr (wm_class, "paranoica") &&
 +        toplevel && toplevel->input_region)
 +      {
-+        if (mtk_region_is_empty (toplevel->input_region))
-+          {
-+            overlay_passthrough = TRUE;
-+          }
-+        else
-+          {
-+            MtkRectangle ext =
-+              mtk_region_get_extents (toplevel->input_region);
++        g_autoptr (MtkRegion) input_region = NULL;
 +
-+            overlay_passthrough = ext.width <= 1 && ext.height <= 1;
-+          }
-+      }
-+
-+    if (overlay_passthrough)
-+      {
-+        g_autoptr (MtkRegion) empty_region = NULL;
-+
-+        empty_region = mtk_region_create ();
-+        meta_surface_actor_set_input_region (surface_actor, empty_region);
++        input_region = mtk_region_copy (toplevel->input_region);
++        mtk_region_intersect_rectangle (input_region, &surface_rect);
++        meta_surface_actor_set_input_region (surface_actor, input_region);
 +      }
 +    else if (surface->input_region)
        {

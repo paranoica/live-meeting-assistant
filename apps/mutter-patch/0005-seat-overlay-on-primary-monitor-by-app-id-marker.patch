@@ -1,0 +1,15 @@
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -4174,6 +4174,12 @@ meta_window_find_monitor_from_id (MetaWindow *window)
+   MetaLogicalMonitor *old_monitor = window->monitor;
+   MetaLogicalMonitor *new_monitor;
+
++  /* LMA: seat our overlay on the primary monitor. Runs on initial placement
++   * (empty frame rect) and on monitor reconfiguration; once the window has
++   * geometry it follows that geometry, so it stays movable. */
++  if (window->res_class && strstr (window->res_class, "paranoica"))
++    return meta_monitor_manager_get_primary_logical_monitor (monitor_manager);
++
+   new_monitor = find_monitor_by_id (window, window->preferred_logical_monitor);
+
+   if (old_monitor && !new_monitor)
