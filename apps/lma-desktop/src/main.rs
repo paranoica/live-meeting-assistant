@@ -128,6 +128,10 @@ fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {
         .collect()
 }
 
+fn view_script(opacity: f64, zoom: f64) -> String {
+    format!("window.__lma.view({opacity:.3},{zoom:.3})")
+}
+
 fn main() -> anyhow::Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info,lma_core=info"));
@@ -175,6 +179,7 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .thread_name("lma-rt")
         .build()?;
+    let init_opacity = config.overlay.opacity as f64;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
     let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
@@ -299,6 +304,8 @@ fn main() -> anyhow::Result<()> {
     let mut ready = false;
     let mut pending: Vec<String> = Vec::new();
     let mut visible = true;
+    let mut opacity = init_opacity;
+    let mut zoom = 1.0f64;
     let apply = |wv: &wry::WebView, json: &str| {
         let _ = wv.evaluate_script(&format!("window.__lma.apply({json})"));
     };
@@ -314,6 +321,7 @@ fn main() -> anyhow::Result<()> {
                 for json in pending.drain(..) {
                     apply(&webview, &json);
                 }
+                let _ = webview.evaluate_script(&view_script(opacity, zoom));
             }
             Event::UserEvent(UserEvent::Backend(json)) => {
                 if ready {
@@ -406,6 +414,19 @@ fn main() -> anyhow::Result<()> {
                     },
                 },
 
+                ShellEvent::Opacity(d) => {
+                    opacity = (opacity + d as f64).clamp(0.2, 1.0);
+                    let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                }
+                ShellEvent::Zoom(d) => {
+                    zoom = (zoom + d as f64).clamp(0.5, 2.0);
+                    let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                }
+                ShellEvent::ResetView => {
+                    opacity = init_opacity;
+                    zoom = 1.0;
+                    let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                }
                 other => eprintln!("lma-desktop: shell event not handled yet: {other:?}"),
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {

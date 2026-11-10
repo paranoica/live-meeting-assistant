@@ -690,7 +690,13 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       }
     } else if (rectObs) { rectObs.disconnect(); rectObs = null; }
   }
-  window.__lma = { apply: apply, focus: focusMode };
+  function view(o, z) {
+    var a = $("app");
+    if (o != null) a.style.opacity = o;
+    if (z != null) a.style.zoom = z;
+    if (document.querySelector(".toolbar.focus")) sendRects();
+  }
+  window.__lma = { apply: apply, focus: focusMode, view: view };
   updateEmpty();
 
   try {
