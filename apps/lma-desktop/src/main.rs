@@ -396,7 +396,7 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
-                ShellEvent::Quit => *control_flow = ControlFlow::Exit,
+                ShellEvent::Quit => std::process::exit(0),
                 ShellEvent::OpenQuestion => {
                     let _ = webview.evaluate_script(
                         "document.getElementById('qpill').classList.add('show');\
@@ -462,7 +462,7 @@ fn main() -> anyhow::Result<()> {
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
                 if window_id == main_id {
-                    *control_flow = ControlFlow::Exit;
+                    std::process::exit(0);
                 } else if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) {
                     settings = None;
                 }
