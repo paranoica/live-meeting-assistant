@@ -1,0 +1,6 @@
+[Unit]
+Description=Rebuild and reinstall mutter-lma when the repos ship a newer GNOME mutter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mutter-lma-autobuild

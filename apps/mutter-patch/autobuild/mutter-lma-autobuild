@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+user=paranoica
+uid=1000
+patchdir=/home/paranoica/projects/live-meeting-assistant/apps/mutter-patch
+repo=mutter
+patched=mutter-lma
+tag=mutter-lma-autobuild
+
+note() { logger -t "$tag" -- "$*" 2>/dev/null || true; echo "$tag: $*"; }
+
+desktop_note() {
+  runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    notify-send -u critical "LMA" "$1" >/dev/null 2>&1 || true
+}
+
+as_user() { runuser -u "$user" -- "$@"; }
+
+installed=$(pacman -Q "$patched" 2>/dev/null | awk '{print $2}') || { note "$patched not installed; nothing to do"; exit 0; }
+avail=$(LC_ALL=C pacman -Si "$repo" 2>/dev/null | awk -F' *: ' '$1 == "Version" { print $2; exit }')
+[ -n "$avail" ] || { note "no $repo in the repos; nothing to do"; exit 0; }
+
+if [ "$(vercmp "${avail%-*}" "${installed%-*}")" -le 0 ]; then
+  note "up to date ($patched $installed, repo $repo $avail)"
+  exit 0
+fi
+
+note "repo has $repo $avail, installed $patched is $installed; rebuilding"
+cd "$patchdir"
+newver=${avail%-*}
+as_user sed -i "s/^pkgver=.*/pkgver=$newver/; s/^pkgrel=.*/pkgrel=1/" "$patchdir/PKGBUILD"
+if ! as_user makepkg -f --noconfirm --nocheck >"/tmp/$tag-build.log" 2>&1; then
+  note "build failed; keeping $installed (see /tmp/$tag-build.log)"
+  desktop_note "mutter-lma rebuild failed; still on $installed"
+  exit 1
+fi
+
+pkg=$(ls -1t "$patchdir/$patched"-*.pkg.tar.zst 2>/dev/null | grep -v -- '-debug-' | head -1)
+[ -n "$pkg" ] && [ -f "$pkg" ] || { note "no package produced"; exit 1; }
+
+if ! as_user bash "$patchdir/autobuild/self-test.sh" "$pkg"; then
+  note "self-test failed; NOT installing, keeping $installed"
+  desktop_note "mutter-lma self-test failed; still on $installed"
+  exit 1
+fi
+
+prefix=$(mktemp -d "/tmp/$tag-prefix.XXXXXX")
+bsdtar -C "$prefix" -xf "$pkg" 2>/dev/null || true
+if as_user env LD_LIBRARY_PATH="$prefix/usr/lib" bash "$patchdir/test/run.sh" "$prefix/usr/bin/mutter" >"/tmp/$tag-behaviour.log" 2>&1; then
+  note "behaviour test passed"
+else
+  note "behaviour test did not pass (non-blocking; see /tmp/$tag-behaviour.log)"
+fi
+rm -rf "$prefix"
+
+if ! pacman -U --noconfirm "$pkg" >>"/tmp/$tag-build.log" 2>&1; then
+  note "install failed; keeping $installed"
+  desktop_note "mutter-lma install failed; still on $installed"
+  exit 1
+fi
+
+note "installed $patched $avail"
+desktop_note "mutter-lma rebuilt to $avail — log out and back in to load it"
