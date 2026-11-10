@@ -21,10 +21,15 @@
 *{box-sizing:border-box;scrollbar-width:none;-ms-overflow-style:none}
 *::-webkit-scrollbar{width:0;height:0;display:none}
 html,body{height:100%}
-body{margin:0;background:var(--board);color:var(--fg);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;font-size:14px;letter-spacing:-.005em}
+body{margin:0;background:var(--board);color:var(--fg);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;font-size:14px;letter-spacing:-.005em;animation:appIn .17s ease both}
+@keyframes appIn{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){body{animation:none}}
 .ic{display:inline-flex;align-items:center;justify-content:center}.ic svg{display:block}
 
 .app{display:flex;height:100vh;overflow:hidden}
+.winx{position:absolute;top:13px;right:22px;z-index:90;width:30px;height:30px;display:grid;place-items:center;border:0;background:none;border-radius:7px;color:var(--faint);cursor:pointer;transition:background-color .12s,color .12s}
+.winx:hover{background:var(--rec-weak);color:var(--rec)}
+.winx .ic{width:16px;height:16px}
 .side{flex:none;width:216px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px 12px}
 .brand{display:flex;flex-direction:column;align-items:center;gap:9px;padding:12px 10px 16px;margin-bottom:6px;border-bottom:1px solid var(--line-soft);text-align:center}
 .brand .nm{font-size:14px;font-weight:600;line-height:1.15;color:var(--text)}
@@ -34,15 +39,14 @@ body{margin:0;background:var(--board);color:var(--fg);font-family:var(--sans);li
 .nav button[aria-selected=true]{background:var(--inset);color:var(--fg)}
 .nav button .ic{width:16px;height:16px;flex:none;color:var(--faint)}.nav button[aria-selected=true] .ic{color:var(--accent)}.nav button .ic svg{width:16px;height:16px}
 
-.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--panel)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--panel);position:relative}
 .head{display:none}
-.body{flex:1;min-height:0;overflow:auto;padding:22px 26px 36px}
+.body{flex:1;min-height:0;overflow:auto;padding:48px 26px 36px}
 .pane{flex:1;min-height:0;display:flex;flex-direction:column}
 .pane[hidden]{display:none}
 @keyframes pin{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 .pane:not([hidden]){animation:pin .2s ease}
 
-/* grouped list */
 .grp{margin-bottom:20px;max-width:660px}
 .gq{display:inline-grid;place-items:center;vertical-align:middle;width:17px;height:17px;cursor:help;margin:0 0 7px 3px}
 .list{background:var(--group);border:1px solid var(--line);border-radius:10px}
@@ -125,7 +129,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .pickhead{padding:11px 14px 9px}.pickhead .t{font-size:13px;color:var(--fg)}.pickhead .s{font-size:11.5px;color:var(--faint);margin-top:1px;line-height:1.4}
 .pickhead+label{border-top:1px solid var(--line)}
 
-/* profiles */
 .profiles{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .pchip{display:inline-flex;align-items:center;height:30px;padding:0 12px;font-size:12.5px;color:var(--dim);background:var(--inset);border:1px solid var(--line);border-radius:7px;cursor:pointer;overflow:hidden;transition:all .15s}
 .pchip:hover{color:var(--fg);border-color:#333c47}
@@ -136,7 +139,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .padd{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:7px;background:none;border:1px dashed var(--line);color:var(--dim);cursor:pointer;font:13px var(--sans);transition:all .15s}
 .padd:hover{border-color:var(--accent-line);color:var(--accent);border-style:solid;background:var(--accent-weak)}.padd .ic{width:12px;height:12px}
 
-/* models */
 .prov .ct{gap:7px;flex-wrap:nowrap}.prov .mdl{width:168px}
 .prov .key{width:150px;flex:1;min-width:0}
 .custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
@@ -161,7 +163,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .kbd{font-family:var(--mono);font-size:11.5px;color:var(--fg);background:var(--inset);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 7px;white-space:nowrap}
 .about{font-size:13px;color:var(--dim);line-height:1.6;padding:12px 14px}
 
-/* setup */
 .dot{flex:none;width:8px;height:8px;border-radius:50%}.dot.ok{background:var(--good);box-shadow:0 0 0 3px var(--good-weak)}.dot.no{background:var(--rec);box-shadow:0 0 0 3px var(--rec-weak)}
 .srow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line-soft);min-height:46px}.srow:first-child{border-top:0}
 .srow .btn{padding:3px 11px}
@@ -199,8 +200,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <button role="tab" aria-selected="false" data-s="info"><span class="ic" data-i="info"></span><span class="lab">Информация</span></button>
     </nav>
   </aside>
-  <main class="main">
-    <!-- GENERAL -->
+  <main class="main"><button class="winx" data-close title="Закрыть"><span class="ic" data-i="x"></span></button>
+
     <section class="pane" data-pane="general">
       <div class="head"><h2>Основное</h2></div>
       <div class="body">
@@ -225,7 +226,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- ANSWERS -->
     <section class="pane" data-pane="answers" hidden>
       <div class="head"><h2>Ответы и промпты</h2></div>
       <div class="body">
@@ -252,7 +252,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- MODELS -->
     <section class="pane" data-pane="models" hidden>
       <div class="head"><h2>Модели</h2></div>
       <div class="body">
@@ -279,7 +278,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- SPEECH -->
     <section class="pane" data-pane="speech" hidden>
       <div class="head"><h2>Распознавание</h2></div>
       <div class="body">
@@ -301,7 +299,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- KEYS -->
     <section class="pane" data-pane="keys" hidden>
       <div class="head"><h2>Горячие клавиши</h2></div>
       <div class="body">
@@ -321,7 +318,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- SETUP -->
     <section class="pane" data-pane="setup" hidden>
       <div class="head"><h2>Установка</h2></div>
       <div class="body">
@@ -344,7 +340,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- HISTORY -->
     <section class="pane" data-pane="history" hidden>
       <div class="head"><h2>История</h2></div>
       <div class="body">
@@ -363,7 +358,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       </div>
     </section>
 
-    <!-- INFO -->
     <section class="pane" data-pane="info" hidden>
       <div class="head"><h2>Информация</h2></div>
       <div class="body">
@@ -417,13 +411,12 @@ function mk(id){var s=document.createElementNS(ns,"svg");s.setAttribute("viewBox
 document.querySelectorAll("[data-i]").forEach(function(e){if(!e.querySelector("svg"))e.appendChild(mk(e.getAttribute("data-i")));});
 var qmark='<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.5"/><text x="8" y="8" text-anchor="middle" dominant-baseline="central">?</text></svg>';
 document.querySelectorAll(".help,.gq").forEach(function(h){h.innerHTML=qmark;});
-/* tooltips: a single fixed-positioned element so they never clip inside scroll areas */
+
 var tipEl=document.createElement("div");tipEl.className="tip";document.body.appendChild(tipEl);
 function showTip(el){var tx=el.getAttribute("data-tip");if(!tx)return;tipEl.textContent=tx;var r=el.getBoundingClientRect();var tw=tipEl.offsetWidth,th=tipEl.offsetHeight;var left=r.left+r.width/2-tw/2;left=Math.max(8,Math.min(left,window.innerWidth-tw-8));var top=r.top-th-8;if(top<8)top=r.bottom+8;tipEl.style.left=left+"px";tipEl.style.top=top+"px";tipEl.classList.add("show");}
 function hideTip(){tipEl.classList.remove("show");}
 document.querySelectorAll(".help,.gq").forEach(function(el){el.addEventListener("mouseenter",function(){showTip(el);});el.addEventListener("mouseleave",hideTip);});
 
-/* ---- i18n dictionary (RU -> EN). Strings absent here (model names, versions, paths) stay as-is. ---- */
 var DICT={
   "Основное":"General","Ответы и промпты":"Answers & prompts","Модели":"Models","Распознавание":"Recognition",
   "Горячие клавиши":"Hotkeys","Установка":"Setup","История":"History","Информация":"About",
@@ -532,7 +525,6 @@ function regText(el){if(el.closest(".seg-lang"))return;if(el.hasAttribute&&el.ha
 document.querySelectorAll("[data-tip]").forEach(function(el){var k=el.getAttribute("data-tip");if(TIP[k]!=null)TIPS.push({el:el,ru:k,en:TIP[k]});});
 document.querySelectorAll("[placeholder]").forEach(function(el){var k=el.getAttribute("placeholder");if(PH[k]!=null)PHS.push({el:el,ru:k,en:PH[k]});});
 
-/* custom dropdowns (menu is position:fixed so it escapes list/body overflow) */
 function placeMenu(btn,menu){var r=btn.getBoundingClientRect();menu.style.width=r.width+"px";menu.style.left=r.left+"px";var below=window.innerHeight-r.bottom;if(below<250&&r.top>below){menu.style.top="auto";menu.style.bottom=(window.innerHeight-r.top+5)+"px";menu.style.transformOrigin="bottom center";}else{menu.style.bottom="auto";menu.style.top=(r.bottom+5)+"px";menu.style.transformOrigin="top center";}}
 document.querySelectorAll("select.sel").forEach(function(sel){var w=document.createElement("div");w.className="ddwrap";if(sel.classList.contains("wide"))w.classList.add("wide");if(sel.classList.contains("mdl"))w.classList.add("mdl");var b=document.createElement("button");b.type="button";b.className="dd-btn";var v=document.createElement("span");v.className="v";v.textContent=sel.options[sel.selectedIndex].textContent;var ic=document.createElement("span");ic.className="ic";ic.appendChild(mk("chev"));b.append(v,ic);var m=document.createElement("div");m.className="dd-menu";var opts=[];Array.prototype.forEach.call(sel.options,function(o,i){var ob=document.createElement("button");ob.type="button";ob.className="dd-opt";ob.textContent=o.textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");ob.addEventListener("click",function(){sel.selectedIndex=i;v.textContent=o.textContent;m.querySelectorAll(".dd-opt").forEach(function(x){x.removeAttribute("aria-selected")});ob.setAttribute("aria-selected","true");w.classList.remove("open");});m.appendChild(ob);opts.push(ob);
   if(sel.hasAttribute("data-custom")&&o.textContent.trim().indexOf("Своя модель")===0){ob.addEventListener("click",function(){enterCustom(w,sel,v);});}
@@ -544,21 +536,17 @@ document.addEventListener("click",closeDD);
 document.querySelectorAll(".body").forEach(function(b){b.addEventListener("scroll",function(){closeDD();hideTip();});});
 window.addEventListener("resize",function(){closeDD();hideTip();});
 
-/* tabs */
 var tabs=document.querySelectorAll(".nav button[data-s]");tabs.forEach(function(b){b.addEventListener("click",function(){tabs.forEach(function(x){x.setAttribute("aria-selected","false")});b.setAttribute("aria-selected","true");var s=b.getAttribute("data-s");closeDD();document.querySelectorAll(".pane").forEach(function(p){p.hidden=p.getAttribute("data-pane")!==s;});document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true)});});});
 
-/* segmented */
 function seg(g,i){var ind=g.querySelector(".ind"),a=g.querySelector('button[aria-pressed=true]')||g.querySelector("button");if(!ind||!a||!a.offsetWidth)return;if(i)ind.style.transition="none";ind.style.left=a.offsetLeft+"px";ind.style.top=a.offsetTop+"px";ind.style.width=a.offsetWidth+"px";ind.style.height=a.offsetHeight+"px";ind.style.opacity="1";if(i){void ind.offsetWidth;ind.style.transition="";}}
 document.querySelectorAll(".seg").forEach(function(g){var ind=document.createElement("span");ind.className="ind";g.insertBefore(ind,g.firstChild);g.querySelectorAll("button").forEach(function(b,i){b.addEventListener("click",function(){g.querySelectorAll("button").forEach(function(x){x.setAttribute("aria-pressed","false")});b.setAttribute("aria-pressed","true");seg(g);if(g.classList.contains("seg-lang"))setLang(i===1?"en":"ru");});});seg(g,true);});
 window.addEventListener("resize",function(){document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true)})});
 
-/* toggle whole row */
 document.querySelectorAll(".li.tap[data-sw]").forEach(function(r){var i=r.querySelector(".sw input");if(!i)return;r.addEventListener("click",function(e){if(e.target.closest(".help")||e.target.closest(".sw")||i.disabled)return;i.checked=!i.checked;i.dispatchEvent(new Event("change",{bubbles:true}));});});
 var pg=document.querySelector("[data-prompt]");if(pg){var box=document.querySelector("[data-promptbox]");pg.querySelectorAll("button").forEach(function(b,i){b.addEventListener("click",function(){if(box)box.disabled=(i===0);});});}
 document.querySelectorAll(".profiles .pchip").forEach(function(ch){ch.addEventListener("click",function(e){if(e.target.closest(".pdel"))return;document.querySelectorAll(".profiles .pchip").forEach(function(x){x.classList.remove("active")});ch.classList.add("active");});});
 var rp=document.querySelector('[data-parent=rec]'),rc=document.querySelector('[data-child=rec]');if(rp&&rc)rp.addEventListener("change",function(){var on=rp.checked;rc.disabled=!on;rc.closest(".li").classList.toggle("disabled",!on);if(!on)rc.checked=false;});
 
-/* language switch */
 var lang="ru";var STR={ru:{allow:"Разрешить",allowed:"разрешено",requesting:" Запрашиваю…"},en:{allow:"Allow",allowed:"allowed",requesting:" Requesting…"}};
 function sizeL(s){return lang==="en"?s.replace("МБ","MB").replace("КБ","KB").replace("ГБ","GB"):s;}
 function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
@@ -573,39 +561,31 @@ function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
   document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true);});
 }
 
-/* setup sims */
 function swap(row,cls){row.querySelector(".dot").className="dot "+cls;}
 function wireDL(btn){btn.addEventListener("click",function(){var row=btn.closest(".srow"),size=btn.getAttribute("data-size")||"";var pr=document.createElement("div");pr.className="prog";var bar=document.createElement("div");bar.className="bar";var f=document.createElement("i");bar.appendChild(f);var pct=document.createElement("span");pct.className="pct";pct.textContent="0%";pr.append(bar,pct);btn.replaceWith(pr);var p=0,t=setInterval(function(){p=Math.min(100,p+Math.random()*11+4);f.style.width=p+"%";pct.textContent=Math.round(p)+"%";if(p>=100){clearInterval(t);setTimeout(function(){swap(row,"ok");var s=document.createElement("span");s.className="size";s.textContent=sizeL(size);pr.replaceWith(s);},240);}},170);});}
 document.querySelectorAll(".srow .dl").forEach(wireDL);
 var perm=document.querySelector("[data-perm]");if(perm){var pgb=perm.querySelector("[data-grant]");if(pgb)pgb.addEventListener("click",function(){var ld=document.createElement("span");ld.className="spinner";ld.style.width="16px";ld.style.height="16px";ld.style.color="var(--accent)";pgb.replaceWith(ld);setTimeout(function(){swap(perm,"ok");ld.remove();},1500);});}
 
-/* ---- shared icon/button helpers ---- */
 function iconEl(id){var s=document.createElement("span");s.className="ic";s.appendChild(mk(id));return s;}
 function spinEl(){var s=document.createElement("span");s.className="spinner";return s;}
 function setBusy(btn){btn.disabled=true;btn.classList.remove("ok","bad");btn.replaceChildren(spinEl());}
 function setRes(btn,id,cls){btn.disabled=false;btn.classList.remove("ok","bad");if(cls)btn.classList.add(cls);btn.replaceChildren(iconEl(id));}
 
-/* ---- models: custom model entry ---- */
 function enterCustom(w,sel,v){if(w.style.display==="none")return;var box=document.createElement("div");box.className="custbox";box.style.width=w.offsetWidth+"px";var inp=document.createElement("input");inp.className="inp cust";inp.placeholder=lang==="en"?"Custom model id":"Свой id модели";var back=document.createElement("button");back.type="button";back.className="iconbtn";back.title=lang==="en"?"Back":"Назад";back.appendChild(iconEl("back"));box.append(inp,back);w.style.display="none";w.parentNode.insertBefore(box,w);inp.focus();back.addEventListener("click",function(){box.remove();w.style.display="";sel.selectedIndex=0;v.textContent=sel.options[0].textContent;});}
 
-/* ---- models: save key + test connection (mock) ---- */
 document.querySelectorAll("[data-save]").forEach(function(btn){btn.addEventListener("click",function(){setBusy(btn);setTimeout(function(){setRes(btn,"check","ok");},800);});});
 document.querySelectorAll(".prov[data-saved]").forEach(function(row){var sb=row.querySelector("[data-save]");if(sb)setRes(sb,"check","ok");var ki=row.querySelector(".key");if(ki){ki.value="";ki.placeholder="••••••••••••";}});
 function wireTest(btn){btn.addEventListener("click",function(){setBusy(btn);setTimeout(function(){var good=Math.random()>0.25;setRes(btn,good?"check":"x",good?"ok":"bad");setTimeout(function(){setRes(btn,"plug");},1500);},1100);});}
 document.querySelectorAll("[data-test]").forEach(wireTest);
 document.querySelectorAll("[data-addfile]").forEach(function(btn){btn.addEventListener("click",function(){var add=btn.closest(".addrow"),list=add.parentNode;var names=["mistral-7b.Q4_K_M.gguf","phi-4.Q5_K_M.gguf","qwen2.5-14b.Q4_K_M.gguf","llama-3.1-8b.Q6_K.gguf"];var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot ok";var nm=document.createElement("span");nm.className="nm";nm.textContent=names[Math.floor(Math.random()*names.length)];var sz=document.createElement("span");sz.className="size";sz.textContent="GGUF";var t=document.createElement("button");t.className="iconbtn";t.setAttribute("data-test","");t.title=lang==="en"?"Check":"Проверить";t.appendChild(iconEl("plug"));row.append(dot,nm,sz,t);list.insertBefore(row,add);wireTest(t);});});
 
-/* ---- local models: add custom ---- */
 document.querySelectorAll("[data-addmdl]").forEach(function(btn){btn.addEventListener("click",function(){var inp=btn.parentNode.querySelector(".inp");var name=(inp.value||"").trim();if(!name)return;var add=btn.closest(".addrow"),list=add.parentNode;var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot no";var nm=document.createElement("span");nm.className="nm";nm.textContent=name;var dl=document.createElement("button");dl.className="dl";dl.setAttribute("data-size","4.2 ГБ");dl.appendChild(iconEl("download"));row.append(dot,nm,dl);list.insertBefore(row,add);wireDL(dl);inp.value="";inp.focus();});});
 
-/* ---- history row actions (mock) ---- */
 document.querySelectorAll("[data-histdel]").forEach(function(b){b.addEventListener("click",function(){var li=b.closest(".li");li.style.transition="opacity .18s";li.style.opacity="0";setTimeout(function(){li.remove();},180);});});
 document.querySelectorAll("[data-histredo]").forEach(function(b){b.addEventListener("click",function(){if(b.disabled)return;setBusy(b);setTimeout(function(){setRes(b,"retr");},1400);});});
 
-/* ---- info: check updates (mock) ---- */
 var uc=document.querySelector("[data-updcheck]");if(uc)uc.addEventListener("click",function(){setBusy(uc);setTimeout(function(){setRes(uc,"check","ok");uc.title=lang==="en"?"Up to date":"Актуально";},1200);});
 
-/* ---- hotkeys: keycaps + rebind ---- */
 var MACTXT={Alt:"Opt",Meta:"Cmd"};
 var MACICON={Ctrl:"ctrl",Alt:"opt",Shift:"shift",Meta:"cmd"};
 var curOS="linux",capturing=null;
@@ -621,7 +601,6 @@ function onCapKey(e){if(!capturing)return;e.preventDefault();e.stopPropagation()
 function finishCapture(combo){var conflict=null;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.getAttribute("data-keys").split("|").forEach(function(c,ci){if(ct===capturing.ct&&ci===capturing.ci)return;if(c.toLowerCase()===combo.toLowerCase()){var t=ct.closest(".li").querySelector(".t");conflict=t?t.textContent:"?";}});});if(conflict){capturing.p.classList.add("bad");capturing.p.textContent=(lang==="en"?"Used: ":"Занято: ")+conflict;var cap=capturing;setTimeout(function(){if(capturing===cap)cancelCapture();},1700);return;}var parts=capturing.ct.getAttribute("data-keys").split("|");parts[capturing.ci]=combo;capturing.ct.setAttribute("data-keys",parts.join("|"));document.removeEventListener("keydown",onCapKey,true);document.removeEventListener("click",capOff,true);var cap=capturing;capturing=null;fillGroup(cap.ct,cap.g);}
 renderKeys("linux");
 
-/* ---- settings <-> backend bridge (General pane) ---- */
 (function(){
   var post=(window.ipc&&window.ipc.postMessage)?function(m){window.ipc.postMessage(m);}:null;
   var SRC_IDX={mic:0,both:1,system:2}, IDX_SRC=["mic","both","system"];
@@ -640,9 +619,7 @@ renderKeys("linux");
     ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
     loading=false;
   }
-  // Only fields the user actually changed are sent, so a value the UI cannot represent
-  // (language "auto", a context depth or subtitle count outside the offered options) is left
-  // untouched in settings.toml instead of being normalised to a nearest choice on save.
+
   function gather(){
     var o={};
     if(touched.language){var ls=q(".seg-lang"); if(ls)o.language=(segIdx(ls)===0?"ru":"en");}
@@ -658,6 +635,7 @@ renderKeys("linux");
   ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
   if(post)post("ready");
 })();
 })();

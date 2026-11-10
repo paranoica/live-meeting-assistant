@@ -19,3 +19,5 @@ __pycache__/
 /apps/mutter-patch/mutter-lma-debug-*.pkg.tar.*
 # Spike crate build output
 /spikes/*/target/
+
+# Playwright MCP cache and scratch screenshots

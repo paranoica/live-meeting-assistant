@@ -1,13 +1,3 @@
-//! LMA desktop shell: a web UI (WebKitGTK via wry) over the Rust core in `lma-core`.
-//!
-//! The backend (`lma_core::app::core`) runs on a tokio runtime; the overlay is a wry webview.
-//! Backend → UI: every `hub::Update` is serialised to JSON and applied by the page's renderer.
-//! UI → backend: the page posts wire command strings that `control::Command::parse` turns into
-//! commands. Toolkit-free window requests arrive as `ShellEvent`.
-//!
-//! Linux render needs native Wayland: WebKitGTK does not paint under XWayland on this NVIDIA
-//! setup. We force the Wayland GDK backend and disable NVIDIA explicit sync before GTK starts.
-
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
@@ -24,32 +14,29 @@ use lma_core::settings::Settings;
 
 mod settings_bridge;
 
-/// Reverse-DNS app id. The Mutter patch matches the "paranoica" substring in the Wayland app_id
-/// to hide the window from screencast, keep it above, and drop it from the overview and alt-tab.
 const APP_ID: &str = "io.github.paranoica.Lma";
+
+type Rect = (i32, i32, i32, i32);
+type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
 
 const OVERLAY_HTML: &str = include_str!("../ui/overlay.html");
 const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
 
-/// What the backend threads hand to the UI thread (the one that owns the webview).
 enum UserEvent {
-    /// The page's renderer is loaded and ready for updates.
     Ready,
-    /// A `hub::Update` serialised to JSON, to apply in the page.
     Backend(String),
-    /// A toolkit-free window request from the backend.
     Shell(ShellEvent),
-    /// The settings page is loaded and wants its current values.
+    OverlayRects(String),
     SettingsReady,
-    /// The settings page sends changed values as JSON.
     SettingsSave(String),
+    SettingsClose,
+    SettingsDrag,
 }
 
 fn to_json(u: &Update) -> String {
-    let json =
-        serde_json::to_string(u).unwrap_or_else(|_| String::from("{\"type\":\"status\",\"text\":\"\"}"));
-    // U+2028/U+2029 are legal in JSON but are line terminators in JS source; escape them so the
-    // embedded `apply({json})` parses on any engine, not just ES2019+ ones.
+    let json = serde_json::to_string(u)
+        .unwrap_or_else(|_| String::from("{\"type\":\"status\",\"text\":\"\"}"));
+
     if json.contains('\u{2028}') || json.contains('\u{2029}') {
         json.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
     } else {
@@ -57,7 +44,6 @@ fn to_json(u: &Update) -> String {
     }
 }
 
-/// A separate, ordinary window for the settings page. Opened on demand from the overlay.
 fn open_settings(
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
@@ -67,12 +53,32 @@ fn open_settings(
         .with_title("Настройки LMA")
         .with_inner_size(LogicalSize::new(920.0, 680.0))
         .with_min_inner_size(LogicalSize::new(720.0, 520.0))
+        .with_visible(false)
+        .with_focused(true)
+        .with_decorations(false)
         .build(target)?;
-    // The page posts "ready" once, then "settings {json}" on every change.
+
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{CssProviderExt, StyleContextExt, WidgetExt};
+        use tao::platform::unix::WindowExtUnix;
+        let provider = gtk::CssProvider::new();
+        if provider.load_from_data(b"window { background-color: #0e1116; }").is_ok() {
+            window.gtk_window().style_context().add_provider(
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
+    }
+
     let ipc = move |req: Request<String>| {
         let body = req.body().as_str();
         if body == "ready" {
             let _ = proxy.send_event(UserEvent::SettingsReady);
+        } else if body == "close" {
+            let _ = proxy.send_event(UserEvent::SettingsClose);
+        } else if body == "drag" {
+            let _ = proxy.send_event(UserEvent::SettingsDrag);
         } else if let Some(json) = body.strip_prefix("settings ") {
             let _ = proxy.send_event(UserEvent::SettingsSave(json.to_owned()));
         }
@@ -82,12 +88,46 @@ fn open_settings(
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         let vbox = window.default_vbox().ok_or_else(|| anyhow::anyhow!("no gtk vbox"))?;
-        WebViewBuilder::new().with_ipc_handler(ipc).with_html(SETTINGS_HTML).build_gtk(vbox)?
+        WebViewBuilder::new()
+            .with_background_color((14, 17, 22, 255))
+            .with_ipc_handler(ipc)
+            .with_html(SETTINGS_HTML)
+            .build_gtk(vbox)?
     };
     #[cfg(not(target_os = "linux"))]
-    let webview =
-        WebViewBuilder::new().with_ipc_handler(ipc).with_html(SETTINGS_HTML).build(&window)?;
+    let webview = WebViewBuilder::new()
+        .with_background_color((14, 17, 22, 255))
+        .with_ipc_handler(ipc)
+        .with_html(SETTINGS_HTML)
+        .build(&window)?;
     Ok((window, webview))
+}
+
+#[cfg(target_os = "linux")]
+fn window_region(rects: &[(i32, i32, i32, i32)]) -> gtk::cairo::Region {
+    let region = gtk::cairo::Region::create();
+    for &(x, y, w, h) in rects {
+        let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x, y, w, h));
+    }
+    region
+}
+
+#[cfg(target_os = "linux")]
+fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i32)]) {
+    use gtk::prelude::WidgetExt;
+    use tao::platform::unix::WindowExtUnix;
+    window
+        .gtk_window()
+        .input_shape_combine_region(Some(&window_region(rects)));
+}
+
+fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {
+    s.split(';')
+        .filter_map(|r| {
+            let n: Vec<i32> = r.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            if let [x, y, w, h] = n[..] { Some((x, y, w, h)) } else { None }
+        })
+        .collect()
 }
 
 fn main() -> anyhow::Result<()> {
@@ -95,15 +135,12 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info,lma_core=info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
 
-    // WebKitGTK renders on this NVIDIA GPU only under the native Wayland backend; XWayland fails
-    // with GBM buffer errors. These must be set before GTK initialises (tao builds the loop below).
     #[cfg(target_os = "linux")]
     unsafe {
         std::env::set_var("GDK_BACKEND", "wayland");
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
 
-    // The Wayland xdg app_id comes from g_prgname, not from the GApplication id, so set it here.
     #[cfg(target_os = "linux")]
     unsafe {
         unsafe extern "C" {
@@ -113,8 +150,6 @@ fn main() -> anyhow::Result<()> {
         g_set_prgname(name.as_ptr());
     }
 
-    // Config: the file with the settings window's changes laid over it, as the egui app loads it.
-    // A missing file is fine — the core falls back to defaults (placeholder speech recognition).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config_path = args
         .iter()
@@ -152,7 +187,6 @@ fn main() -> anyhow::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // Backend → UI: the current snapshot, then every update. A lagged receiver re-snapshots.
     let (state, mut rx) = hub.subscribe();
     {
         let proxy = proxy.clone();
@@ -177,7 +211,6 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // Window requests from the backend.
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel::<ShellEvent>();
     {
         let proxy = proxy.clone();
@@ -188,25 +221,21 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    // The backend itself.
     let ipc_cmd = cmd_tx.clone();
-    // The settings window reads effective values from the config with settings laid over, and
-    // writes changes back; it needs the base config and where settings.toml lives.
+
     let base_ui = base.clone();
     {
         let hub = hub.clone();
         let opts = Options { config, base, config_path, overlay: true, web: false };
         rt.spawn(async move {
-            if let Err(e) = app::core(opts, hub, Some(shell_tx), (cmd_tx, cmd_rx), settings_rx).await
+            if let Err(e) =
+                app::core(opts, hub, Some(shell_tx), (cmd_tx, cmd_rx), settings_rx).await
             {
                 eprintln!("lma-desktop: backend stopped: {e:#}");
             }
         });
     }
 
-    // Maximised and transparent: the panel sits in a corner of the work area (placed by CSS),
-    // the rest is see-through. Wayland clients cannot position themselves, so a full-area window
-    // is how we control where the overlay lands.
     let window = WindowBuilder::new()
         .with_title("LMA")
         .with_decorations(false)
@@ -215,15 +244,14 @@ fn main() -> anyhow::Result<()> {
         .with_maximized(true)
         .build(&event_loop)
         .unwrap();
-    // Click-through by default: clicks pass to whatever is underneath. Focus makes it clickable.
-    let _ = window.set_ignore_cursor_events(true);
 
-    // UI → backend: the page posts "ready" once, then wire command strings.
     let ready_proxy = proxy.clone();
     let ipc = move |req: Request<String>| {
         let body = req.body().as_str();
         if body == "ready" {
             let _ = ready_proxy.send_event(UserEvent::Ready);
+        } else if let Some(r) = body.strip_prefix("rects ") {
+            let _ = ready_proxy.send_event(UserEvent::OverlayRects(r.to_owned()));
         } else if let Some(cmd) = Command::parse(body) {
             let _ = ipc_cmd.try_send(cmd);
         } else {
@@ -249,16 +277,29 @@ fn main() -> anyhow::Result<()> {
         .with_html(OVERLAY_HTML)
         .build(&window)?;
 
-    // Updates that arrive before the page says "ready" wait here, then flush in order.
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    let clickable = Rc::new(Cell::new(false));
+    let rects: RectList = Rc::new(RefCell::new(Vec::new()));
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        use tao::platform::unix::WindowExtUnix;
+        let gw = window.gtk_window();
+        let r2 = rects.clone();
+        gw.connect_map(move |w| {
+            w.input_shape_combine_region(Some(&window_region(&r2.borrow())));
+        });
+        gw.input_shape_combine_region(Some(&window_region(&rects.borrow())));
+    }
+
     let mut ready = false;
     let mut pending: Vec<String> = Vec::new();
     let mut visible = true;
-    let mut clickable = false;
     let apply = |wv: &wry::WebView, json: &str| {
         let _ = wv.evaluate_script(&format!("window.__lma.apply({json})"));
     };
 
-    // The settings window and its webview, kept alive while open; None when closed.
     let mut settings: Option<(tao::window::Window, wry::WebView)> = None;
     let main_id = window.id();
 
@@ -278,10 +319,22 @@ fn main() -> anyhow::Result<()> {
                     pending.push(json);
                 }
             }
+            Event::UserEvent(UserEvent::OverlayRects(r)) => {
+                #[cfg(target_os = "linux")]
+                if clickable.get() {
+                    let parsed = parse_rects(&r);
+                    *rects.borrow_mut() = parsed.clone();
+                    apply_window_region(&window, &parsed);
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = r;
+            }
             Event::UserEvent(UserEvent::SettingsReady) => {
-                if let Some((_, wv)) = &settings {
+                if let Some((w, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                    w.set_visible(true);
+                    w.set_focus();
                 }
             }
             Event::UserEvent(UserEvent::SettingsSave(json)) => {
@@ -290,6 +343,14 @@ fn main() -> anyhow::Result<()> {
                         let _ = settings_tx.try_send(s);
                     }
                     Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsClose) => {
+                settings = None;
+            }
+            Event::UserEvent(UserEvent::SettingsDrag) => {
+                if let Some((w, _)) = &settings {
+                    let _ = w.drag_window();
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
@@ -313,13 +374,14 @@ fn main() -> anyhow::Result<()> {
                     window.set_visible(visible);
                 }
                 ShellEvent::Focus => {
-                    clickable = !clickable;
-                    let _ = window.set_ignore_cursor_events(!clickable);
-                    let _ = webview.evaluate_script(if clickable {
-                        "document.querySelector('.toolbar').classList.add('focus')"
-                    } else {
-                        "document.querySelector('.toolbar').classList.remove('focus')"
-                    });
+                    let on = !clickable.get();
+                    clickable.set(on);
+                    #[cfg(target_os = "linux")]
+                    if !on {
+                        rects.borrow_mut().clear();
+                        apply_window_region(&window, &[]);
+                    }
+                    let _ = webview.evaluate_script(&format!("window.__lma.focus({on})"));
                 }
                 ShellEvent::OpenSettings => match &settings {
                     Some((w, _)) => {
@@ -327,12 +389,20 @@ fn main() -> anyhow::Result<()> {
                         w.set_focus();
                     }
                     None => match open_settings(target, proxy.clone()) {
-                        Ok(pair) => settings = Some(pair),
+                        Ok(pair) => {
+                            let sz = pair.0.inner_size();
+                            eprintln!(
+                                "lma-desktop: settings window opened id={:?} size={}x{}",
+                                pair.0.id(),
+                                sz.width,
+                                sz.height
+                            );
+                            settings = Some(pair);
+                        }
                         Err(e) => eprintln!("lma-desktop: settings window: {e:#}"),
                     },
                 },
-                // Zoom, opacity and setup land with the overlay-model work; the backend
-                // tolerates a shell that ignores them.
+
                 other => eprintln!("lma-desktop: shell event not handled yet: {other:?}"),
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {

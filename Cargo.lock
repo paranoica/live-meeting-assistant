@@ -2749,11 +2749,13 @@ name = "lma-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gtk",
  "lma-core",
  "serde_json",
  "tao",
  "tokio",
  "tracing-subscriber",
+ "webkit2gtk",
  "wry",
 ]
 

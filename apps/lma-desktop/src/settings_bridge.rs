@@ -1,16 +1,9 @@
-//! Bridge between the settings page (`ui/settings.html`) and the `Settings` layer.
-//!
-//! The page shows effective values (the config with `settings.toml` laid over it) and sends back
-//! only the General pane for now. A field equal to the config's own value is left out of
-//! `settings.toml`, so the file stays just the user's changes.
-
 use std::path::Path;
 
 use lma_core::config::{AudioSource, Config};
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
-/// Current effective General-pane values as JSON for `window.__lmaSettings.load(...)`.
 pub fn current_general_json(base: &Config, path: &Path) -> String {
     let cfg = Settings::load(path).merged(base).unwrap_or_else(|_| base.clone());
     json!({
@@ -26,12 +19,6 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
     .to_string()
 }
 
-/// Lay the page's General values over the existing `settings.toml` and write it back. Returns the
-/// full `Settings` so the running app can apply it. A value equal to the config default clears its
-/// override.
-///
-/// # Errors
-/// When the JSON is malformed or the file cannot be written.
 pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Settings> {
     let v: Value = serde_json::from_str(page)?;
     let mut s = Settings::load(path);
@@ -43,10 +30,10 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
         let n = n as usize;
         s.subtitle_lines = (n != base.overlay.subtitle_lines).then_some(n);
     }
-    if let Some(src) = v.get("source").cloned() {
-        if let Ok(src) = serde_json::from_value::<AudioSource>(src) {
-            s.source = (src != base.audio.source).then_some(src);
-        }
+    if let Some(src) = v.get("source").cloned()
+        && let Ok(src) = serde_json::from_value::<AudioSource>(src)
+    {
+        s.source = (src != base.audio.source).then_some(src);
     }
     if let Some(secs) = v.get("context_secs").and_then(Value::as_u64) {
         let secs = secs as u32;
