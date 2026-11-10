@@ -341,7 +341,7 @@ impl Default for OverlayConfig {
             top_margin: 48,
             opacity: 1.0,
             font_size: 14.0,
-            subtitle_lines: 0,
+            subtitle_lines: 4,
             hide_from_screencast: true,
             language: "en".into(),
         }

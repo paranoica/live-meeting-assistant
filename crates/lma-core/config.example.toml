@@ -101,7 +101,7 @@ height = 420          # how tall the card grows before it scrolls
 top_margin = 48       # top centre, below the GNOME top bar
 opacity = 1.0         # 0.2..1 for the whole window; Ctrl+Alt+[ and ] change it live
 font_size = 14.0
-subtitle_lines = 0    # recent speech above the answer; 0 hides it
+subtitle_lines = 4    # recent speech above the answer; 0 hides it
 language = "ru"       # "ru", "en" or "auto" (from the locale)
 hide_from_screencast = true   # honoured only by the patched Mutter (apps/mutter-patch)
 
