@@ -138,6 +138,15 @@ fn view_script(opacity: f64, zoom: f64) -> String {
     format!("window.__lma.view({opacity:.3},{zoom:.3})")
 }
 
+fn exit_now() -> ! {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::_exit(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::exit(0)
+}
+
 fn main() -> anyhow::Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info,lma_core=info"));
@@ -402,7 +411,7 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
-                ShellEvent::Quit => std::process::exit(0),
+                ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
                     let _ = webview.evaluate_script(
                         "document.getElementById('qpill').classList.add('show');\
@@ -468,7 +477,7 @@ fn main() -> anyhow::Result<()> {
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
                 if window_id == main_id {
-                    std::process::exit(0);
+                    exit_now();
                 } else if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) {
                     settings = None;
                 }
