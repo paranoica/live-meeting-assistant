@@ -390,7 +390,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
   }
 
   function renderSubs() {
-    var subs = (s.subtitles || []).slice(-keep);
+    var subs = keep > 0 ? (s.subtitles || []).slice(-keep) : [];
     var box = $("subs"), seen = new Set(), prev = null;
     var fresh = [];
     subs.forEach(function (x) {
@@ -696,7 +696,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     if (z != null) a.style.zoom = z;
     if (document.querySelector(".toolbar.focus")) sendRects();
   }
-  window.__lma = { apply: apply, focus: focusMode, view: view };
+  function setSubs(n) { keep = n | 0; renderSubs(); updateEmpty(); }
+  window.__lma = { apply: apply, focus: focusMode, view: view, subs: setSubs };
   updateEmpty();
 
   try {

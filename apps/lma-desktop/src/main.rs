@@ -180,6 +180,7 @@ fn main() -> anyhow::Result<()> {
         .thread_name("lma-rt")
         .build()?;
     let init_opacity = config.overlay.opacity as f64;
+    let init_subs = config.overlay.subtitle_lines;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
     let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
@@ -322,6 +323,7 @@ fn main() -> anyhow::Result<()> {
                     apply(&webview, &json);
                 }
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                let _ = webview.evaluate_script(&format!("window.__lma.subs({init_subs})"));
             }
             Event::UserEvent(UserEvent::Backend(json)) => {
                 if ready {
@@ -351,6 +353,8 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsSave(json)) => {
                 match settings_bridge::save_general(&base_ui, &settings_path, &json) {
                     Ok(s) => {
+                        let n = s.subtitle_lines.unwrap_or(base_ui.overlay.subtitle_lines);
+                        let _ = webview.evaluate_script(&format!("window.__lma.subs({n})"));
                         let _ = settings_tx.try_send(s);
                     }
                     Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
