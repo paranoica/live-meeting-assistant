@@ -133,6 +133,11 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info,lma_core=info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
 
+    lma_core::stt::worker::remember_exe();
+    if std::env::args().nth(1).as_deref() == Some("stt-worker") {
+        return lma_core::stt::worker::serve();
+    }
+
     #[cfg(target_os = "linux")]
     unsafe {
         std::env::set_var("GDK_BACKEND", "wayland");
