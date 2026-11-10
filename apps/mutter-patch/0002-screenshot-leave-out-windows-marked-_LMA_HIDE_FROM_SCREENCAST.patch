@@ -1,29 +1,8 @@
-From 32ec8665aae94f9e235334bf6d9d979d3c87bfee Mon Sep 17 00:00:00 2001
-From: paranoica <paranoica@localhost>
-Date: Sat, 7 Nov 2026 04:14:15 +0300
-Subject: [PATCH] screenshot: Leave out windows marked
- _LMA_HIDE_FROM_SCREENCAST
-
-Screenshots of the stage (org.gnome.Shell.Screenshot, the Screenshot portal,
-the interactive screenshot UI) are painted through
-clutter_stage_paint_to_buffer() and clutter_stage_paint_to_content(). Both
-now add CLUTTER_PAINT_FLAG_NO_HIDDEN_FROM_SCREENCAST, so the windows left out
-of screencasts are left out of screenshots too. Screencasts paint through
-clutter_stage_paint_to_framebuffer_clipped() and are not affected.
----
- clutter/clutter/clutter-stage.c | 8 ++++++--
- 1 file changed, 6 insertions(+), 2 deletions(-)
-
 diff --git a/clutter/clutter/clutter-stage.c b/clutter/clutter/clutter-stage.c
-index 055d02ef9e..794df3ad19 100644
+index 055d02ef9e..2ac482e161 100644
 --- a/clutter/clutter/clutter-stage.c
 +++ b/clutter/clutter/clutter-stage.c
-@@ -2785,10 +2785,13 @@ clutter_stage_paint_to_buffer (ClutterStage        *stage,
-   if (!cogl_framebuffer_allocate (framebuffer, error))
-     return FALSE;
- 
-+  /* Only screenshots take this way; screencasts paint through
-+   * clutter_stage_paint_to_framebuffer_clipped and choose for themselves. */
+@@ -2788,7 +2788,8 @@ clutter_stage_paint_to_buffer (ClutterStage        *stage,
    clutter_stage_paint_to_framebuffer (stage, framebuffer,
                                        rect, scale,
                                        color_state,
@@ -33,7 +12,7 @@ index 055d02ef9e..794df3ad19 100644
  
    bitmap = cogl_bitmap_new_for_data (cogl_context,
                                       texture_width, texture_height,
-@@ -2862,7 +2865,8 @@ clutter_stage_paint_to_content (ClutterStage        *stage,
+@@ -2862,7 +2863,8 @@ clutter_stage_paint_to_content (ClutterStage        *stage,
    clutter_stage_paint_to_framebuffer (stage, framebuffer,
                                        rect, scale,
                                        color_state,
@@ -43,6 +22,3 @@ index 055d02ef9e..794df3ad19 100644
  
    return clutter_texture_content_new_from_texture (cogl_offscreen_get_texture (offscreen),
                                                     NULL);
--- 
-2.56.0
-

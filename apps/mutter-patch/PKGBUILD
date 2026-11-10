@@ -1,8 +1,3 @@
-# Based on Arch Linux's mutter 51.1-1 PKGBUILD
-# (https://gitlab.archlinux.org/archlinux/packaging/packages/mutter, commit 5a2ad17).
-# Maintainer of the original: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
-# Maintainer of the original: Fabian Bornschein <fabiscafe@archlinux.org>
-
 pkgname=mutter-lma
 _pkgname=mutter
 pkgver=51.1
@@ -77,16 +72,11 @@ makedepends=(
   sysprof
   wayland-protocols
 )
-# gnome-shell depends on "mutter" and "libmutter-51.so"; the patch keeps the
-# soname and the exported ABI unchanged, so both are provided here.
 provides=("mutter=$pkgver" libmutter-51.so)
 conflicts=(mutter)
 optdepends=(
   'bash-completion: Bash completions for gdctl'
 )
-# gitlab.gnome.org rejects some HTTP clients; the GitHub mirrors carry the
-# same tags and commits. Mutter tags use SSH signatures which makepkg does
-# not verify, as in the Arch package.
 source=(
   "git+https://github.com/GNOME/mutter.git#tag=$pkgver"
   "git+https://github.com/GNOME/gvdb.git#commit=b54bc5da25127ef416858a3ad92e57159ff565b3"
@@ -98,11 +88,11 @@ source=(
 )
 b2sums=('0064caf6a85d9cb42d9544ad2dab31ef158a957d20d5a99aabe27f40986f128714f97a5cbe970c1aba1cb9c86f0b94f2f279a22072bbfefb9c0c7e715d7a411f'
         'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
-        'c2c53b043b0cb265d15cdcbef16113186f53df62c8d168595cf5a3fcf524db9c502ce76e3201a3e4e4d0e4113bff9d4bee0200972150d932afff0ed77e53a182'
-        'e722e9def43c10e341368c3349d394fe72774e7ea04676b970118754ce47ff82da1296f2a1b5bbeaeaae20270a9c9581c38374ccb686b632a6dedc4fa9e19203'
-        '9342170cb28020afa0f1677a4589821d88971ba59468d837305641afe8577a7e269d78e115f85f520ebc49ef0b1414686797a982d77bbafe0bc289b195a1e48a'
-        'aa76be138afe1745f209e02c93a64242dd7ccf7877a0be342e0545e85c6c6274fd0fe8c31512cdd8b59726d5c9e3f113af63591102fe467ebd4be6717f99e62a'
-        'b5804797510faa898877b6be271e893b8e2cb569aa6d8887e61d6528cd0860363c13ef405c54c85c1f8f48964b08d06be513630bfa8f62eafffd77fc4ef0883e')
+        'a7eaaaf2fc4b54280f93fd1174d1347f03182f75a2d5603df544351864fee0c63b1e463c86618b242816ef40422d5996ac54b11e59c0f034e22274268ce62cfc'
+        'c6f95a6b5bc98f43ff3c8df1ff367b8e5488b141849e7b386aec7a227d1a95d07d7576e7f2059afa00b5a05e706d2e76b6a4bb05bb461a3ec6b4cd9225094065'
+        'ff5873225110721ad54ea40d0eec2a3526f55ca1e59b1256c579e0a962925a3bfbe84199f07b508f73ecab1b8eb0c47721712787ca19655bd60dcfc04a6483ed'
+        '4610ddc24e4d9f7e8e361c3cdccfa06dca3a5acb741ffdebbff20f3718cf0115d3a78e804846bb94048b8adbaa323a35607863693cf59a9982893663c1ef6f21'
+        '859c597ef47f4ec2099ccf439232776a4c0282c229dd45c0036e0979c5b5df48422c63b0783ad1acec6af2ce16d68281c568388488ac02a91791ef2e1024358f')
 
 prepare() {
   cd $_pkgname
@@ -123,7 +113,6 @@ build() {
   CFLAGS="${CFLAGS/-O2/-O3} -fno-semantic-interposition"
   LDFLAGS+=" -Wl,-Bsymbolic-functions"
 
-  # Inject gvdb
   export MESON_PACKAGE_CACHE_DIR="$srcdir"
 
   arch-meson $_pkgname build "${meson_options[@]}"
@@ -133,8 +122,6 @@ build() {
 package() {
   meson install -C build --no-rebuild --destdir "$pkgdir"
 
-  # These files belong to mutter-devkit, which keeps working on top of this
-  # package through provides=mutter; shipping them here would conflict.
   rm -r "$pkgdir"/usr/lib/mutter-devkit
   rm "$pkgdir"/usr/share/applications/org.gnome.Mutter.Mdk.desktop
   rm "$pkgdir"/usr/share/icons/hicolor/scalable/apps/org.gnome.Mutter.Mdk.Devel.svg
@@ -142,5 +129,3 @@ package() {
   rm "$pkgdir"/usr/share/icons/hicolor/symbolic/apps/org.gnome.Mutter.Mdk-symbolic.svg
   find "$pkgdir"/usr/share -type d -empty -delete
 }
-
-# vim:set sw=2 sts=-1 et:
