@@ -1,0 +1,7 @@
+{
+  "uuid": "lma-stealth@paranoica",
+  "name": "LMA Stealth",
+  "description": "Hides the microphone indicator and suppresses the screenshot flash and sound, so the LMA overlay leaves no visible trace while it captures audio and the screen.",
+  "shell-version": ["51"],
+  "version": 1
+}
