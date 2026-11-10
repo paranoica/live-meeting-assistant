@@ -313,6 +313,12 @@ fn main() -> anyhow::Result<()> {
     let mut visible = true;
     let mut opacity = init_opacity;
     let mut zoom = 1.0f64;
+
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::signal(libc::SIGTERM, libc::SIG_DFL);
+    }
     let apply = |wv: &wry::WebView, json: &str| {
         let _ = wv.evaluate_script(&format!("window.__lma.apply({json})"));
     };

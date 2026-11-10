@@ -2750,6 +2750,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gtk",
+ "libc",
  "lma-core",
  "serde_json",
  "tao",
