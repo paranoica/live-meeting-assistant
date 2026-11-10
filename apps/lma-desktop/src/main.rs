@@ -64,10 +64,10 @@ fn open_settings(
         use tao::platform::unix::WindowExtUnix;
         let provider = gtk::CssProvider::new();
         if provider.load_from_data(b"window { background-color: #0e1116; }").is_ok() {
-            window.gtk_window().style_context().add_provider(
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
+            window
+                .gtk_window()
+                .style_context()
+                .add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
     }
 
@@ -116,9 +116,7 @@ fn window_region(rects: &[(i32, i32, i32, i32)]) -> gtk::cairo::Region {
 fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i32)]) {
     use gtk::prelude::WidgetExt;
     use tao::platform::unix::WindowExtUnix;
-    window
-        .gtk_window()
-        .input_shape_combine_region(Some(&window_region(rects)));
+    window.gtk_window().input_shape_combine_region(Some(&window_region(rects)));
 }
 
 fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {

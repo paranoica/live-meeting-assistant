@@ -21,7 +21,13 @@ if(window.ipc)window.ipc.postMessage('ready');
 </script></body></html>"#;
 
 #[cfg(target_os = "linux")]
-fn set_window_rect<W: gtk::prelude::IsA<gtk::Widget>>(w: &W, x: i32, y: i32, width: i32, height: i32) {
+fn set_window_rect<W: gtk::prelude::IsA<gtk::Widget>>(
+    w: &W,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
     use gtk::prelude::WidgetExt;
     let region =
         gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(x, y, width, height));
@@ -106,10 +112,7 @@ fn main() -> anyhow::Result<()> {
         set_window_rect(&gtk_win, RX, RY, RW, RH);
     }
 
-    eprintln!(
-        "CT-READY pid={} app_id={app_id} rect={RX},{RY},{RW}x{RH}",
-        std::process::id()
-    );
+    eprintln!("CT-READY pid={} app_id={app_id} rect={RX},{RY},{RW}x{RH}", std::process::id());
     event_loop.run(move |event, _, cf| {
         *cf = ControlFlow::Wait;
         if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
