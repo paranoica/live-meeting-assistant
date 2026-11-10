@@ -374,6 +374,7 @@ pub mod whisper {
             language: &str,
             prompt: String,
         ) -> anyhow::Result<Self> {
+            whisper_rs::install_logging_hooks();
             let gpu = device.is_some();
             let load = |model: &Path| -> anyhow::Result<WhisperState> {
                 let mut params = WhisperContextParameters::default();
