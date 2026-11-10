@@ -89,8 +89,7 @@
   let lang = stored || ((navigator.language || "").startsWith("ru") ? "ru" : "en");
   let s = null, conn = "connecting", recBase = 0, recAt = 0;
   const keep = 4;
-  // Same rule as the server: the final text replaces the draft of the same utterance, never
-  // the other way round, and lines stay in utterance order.
+
   function withSubtitle(subs, u) {
     const line = { id: u.id, who: u.who, text: u.text, draft: u.draft, voice: u.voice };
     const old = subs.findIndex((x) => x.id === u.id);
@@ -106,10 +105,8 @@
 
   const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
 
-  // Inline Markdown into DOM nodes; text only ever goes in through textContent.
   const common = "`[^`]+`|\\*\\*[^*\\s](?:[^*]*[^*\\s])?\\*\\*|__[^_\\s](?:[^_]*[^_\\s])?__|\\*[^*\\s](?:[^*]*[^*\\s])?\\*";
-  // Lookbehind keeps snake_case words plain; browsers without it (Safari before 16.4) would
-  // reject the whole script, so they get the pattern without single-underscore emphasis.
+
   const re = (() => {
     try { return new RegExp(`(${common}|(?<![\\p{L}\\p{N}])_[^_\\s](?:[^_]*[^_\\s])?_(?![\\p{L}\\p{N}]))`, "u"); }
     catch (e) { return new RegExp(`(${common})`, "u"); }
@@ -202,8 +199,6 @@
     tick();
   };
 
-  // Earlier answers fold to one line; the ones a reader opened stay open across updates. The
-  // feed only changes with a full snapshot, so streamed pieces do not rebuild it.
   const open = new Set();
   let turnsStale = true;
   const renderTurns = (t) => {

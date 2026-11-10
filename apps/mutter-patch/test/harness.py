@@ -27,7 +27,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import Gio, GLib, Gst  # noqa: E402
+from gi.repository import Gio, GLib, Gst
 
 SCREEN_W, SCREEN_H = 1280, 720
 PROP_NAME = b"_LMA_HIDE_FROM_SCREENCAST"
@@ -39,8 +39,6 @@ MAGENTA = (255, 0, 255)
 CYAN = (0, 255, 255)
 YELLOW = (255, 255, 0)
 WINDOW_PIXELS = 320 * 240
-# Every window is 320x240; a window counts as visible above this many pixels
-# so that a few accidentally similar background pixels cannot pass for it.
 PRESENT_MIN_PIXELS = WINDOW_PIXELS // 2
 ABSENT_MAX_PIXELS = 0
 
@@ -233,7 +231,6 @@ class FrameSink:
         self.size = (0, 0)
         self.serial = 0
         if dmabuf:
-            # DMA-BUF buffers make mutter use its blit and scanout-copy paths.
             source = (
                 f"pipewiresrc path={node_id} do-timestamp=true "
                 "! video/x-raw(memory:DMABuf) ! glupload ! glcolorconvert "
@@ -461,9 +458,6 @@ def main() -> int:
         spawn("wireplumber", ["wireplumber"])
 
         env_dump = work / "mutter-child.env"
-        # An uninstalled mutter from a meson build dir launches
-        # ./src/frames/mutter-x11-frames relative to its working directory and
-        # crashes when it is missing, so run it from the build dir.
         build_dir = Path(args.mutter).resolve().parent.parent
         mutter_cwd = (
             build_dir if (build_dir / "src" / "frames" / "mutter-x11-frames").exists() else None
@@ -503,8 +497,6 @@ def main() -> int:
 
         x11 = X11(display)
         x11.wait_for_wm(30)
-        # The first override-redirect window mapped after Xwayland starts is
-        # not composited (seen with stock mutter 51.1 too), so burn one.
         warmup = x11.create_window(0, 0, (1, 2, 3), override_redirect=True, hide=None)
         time.sleep(1)
         x11.destroy(warmup)
@@ -518,10 +510,6 @@ def main() -> int:
 
         def step(check: Check, action) -> None:
             serial, _, _ = sink.latest()
-            # "Absent" must be seen in a frame produced after the action, or a
-            # frame from before the window was mapped would satisfy it.
-            # "Present" can never be satisfied by a stale frame here, and a
-            # stream that never hid the window rightly passes it.
             if check.expect_present:
                 serial -= 1
             if os.environ.get("LMA_TEST_DEBUG"):
@@ -567,9 +555,6 @@ def main() -> int:
                 orw2=x11.create_window(600, 300, CYAN, override_redirect=True, hide=1)
             ),
         )
-        # The hidden window must not have been culled away from the screen
-        # path: removing the property brings it into the stream, which only
-        # works if it kept being composited normally.
         step(
             Check("pre-hidden OR window appears once the property is removed", CYAN, True),
             lambda: x11.delete_hide(holder["orw2"]),
@@ -603,9 +588,6 @@ def main() -> int:
             Check("managed window with property is hidden", YELLOW, False),
             map_managed_yellow_hidden,
         )
-        # The hidden yellow window is opaque and stacked above the cyan one in
-        # the same window group; without disabling occlusion culling the
-        # covered part of the cyan window would be missing from the stream.
         step(
             Check(
                 "hidden window does not cut a hole into the window below",

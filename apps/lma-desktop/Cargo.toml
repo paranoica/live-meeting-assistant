@@ -16,8 +16,6 @@ tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 tao = { version = "0.31", features = ["rwh_06"] }
 wry = "0.52"
 
-# Linux/Wayland click-through for the overlay: tao shapes only the toplevel window, so the
-# WebKitGTK child webview keeps swallowing the pointer. We shape the webview widget directly.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 webkit2gtk = "2.0"

@@ -1,5 +1,3 @@
-// Spike v2: diagnose WebKitGTK render on NVIDIA. Distinctive layers to see what paints.
-// Run: GDK_BACKEND=x11 [WEBKIT_*] ./target/debug/tauri-stealth-spike
 
 use tao::{
     dpi::LogicalSize,
@@ -17,8 +15,7 @@ const HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"></head>
 </body></html>"#;
 
 fn main() -> wry::Result<()> {
-    // The Wayland xdg app_id comes from g_prgname (the program name), not from
-    // the GApplication id. Set it so our Mutter patch (matches "paranoica") hides us.
+
     unsafe {
         extern "C" {
             fn g_set_prgname(prgname: *const std::os::raw::c_char);

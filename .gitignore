@@ -1,23 +1,16 @@
 __pycache__/
 .ruff_cache/
 
-# LMA build output
 /apps/lma/target/
 /apps/mutter-patch/build/
 /apps/mutter-patch/src/
 /apps/mutter-patch/pkg/
 /apps/mutter-patch/*.pkg.tar.*
 
-# Working notes for the assistant
-
-# Workspace build output (target moved to repo root)
 /target/
-# Mutter patch: makepkg git checkouts and logs (regenerable)
 /apps/mutter-patch/mutter/
 /apps/mutter-patch/gvdb/
 /apps/mutter-patch/*.log
 /apps/mutter-patch/mutter-lma-debug-*.pkg.tar.*
-# Spike crate build output
 /spikes/*/target/
 
-# Playwright MCP cache and scratch screenshots

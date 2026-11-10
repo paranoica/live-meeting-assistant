@@ -1,7 +1,3 @@
-# Interview cases for the Hint prompt, run by `cargo test --release -- --ignored bench_hints
-# --nocapture` against the local models. The CV and the client are made up. Each case is a
-# meeting so far, the last line from Them being what the hint is about, and what a right hint
-# has to say, for the person reading the answers.
 
 cv = """
 Алексей Смирнов — backend-разработчик, 7 лет в разработке.
@@ -76,7 +72,6 @@ lines = [
 ]
 right = "no question: two lines on what was said (daily releases, on-call, team of 5+2)"
 
-# Cases for the other kinds of call; `LMA_HINT_PRESETS=behavioural,sales` runs only those.
 
 [[case]]
 name = "conflict"
