@@ -292,7 +292,7 @@ pub(super) fn spawn_recogniser(
             let t = Instant::now();
             let text = engine.as_mut().and_then(|e| match e.hear(&job.audio) {
                 Ok(h) => {
-                    tracing::debug!(?pass, ms = t.elapsed().as_millis(), lang = ?h.lang, "heard");
+                    tracing::info!(?pass, ms = t.elapsed().as_millis(), chars = h.text.chars().count(), "heard");
                     Some(h.text).filter(|t| !t.trim().is_empty())
                 }
                 Err(e) => {
