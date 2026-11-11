@@ -42,6 +42,15 @@ impl Dialect for OpenAi {
         HttpRequest { url: format!("{base}/chat/completions"), headers, body }
     }
 
+    fn check(&self, cfg: &ProviderConfig, key: Option<&str>) -> HttpRequest {
+        let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
+        let mut headers: Vec<(String, String)> = Vec::new();
+        if let Some(key) = key {
+            headers.push(("authorization".to_owned(), format!("Bearer {key}")));
+        }
+        HttpRequest { url: format!("{base}/models"), headers, body: Value::Null }
+    }
+
     fn parse(&self, event: &SseEvent) -> Parsed {
         let data = event.data.trim();
         if data == "[DONE]" {

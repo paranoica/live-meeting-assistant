@@ -278,6 +278,13 @@ pub(super) fn spawn_recogniser(
                 None
             }
         };
+        if let Some(e) = engine.as_mut() {
+            let warm = vec![0.0f32; SAMPLE_RATE as usize / 2];
+            let t = Instant::now();
+            if e.hear(&warm).is_ok() {
+                tracing::info!(?pass, ms = t.elapsed().as_millis(), "speech recognition warmed");
+            }
+        }
         if pass == Pass::Final {
             left.loaded.store(true, Ordering::SeqCst);
         }

@@ -237,10 +237,10 @@ async fn pull(
     Ok(())
 }
 
-pub async fn warm(root: &str, model: &str, keep: Duration) -> anyhow::Result<()> {
+pub async fn warm(root: &str, model: &str) -> anyhow::Result<()> {
     let resp = reqwest::Client::new()
         .post(format!("{root}/api/generate"))
-        .json(&serde_json::json!({ "model": model, "keep_alive": format!("{}s", keep.as_secs()) }))
+        .json(&serde_json::json!({ "model": model, "keep_alive": -1 }))
         .timeout(Duration::from_secs(120))
         .send()
         .await?;
@@ -429,6 +429,7 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("serve")
         .env("OLLAMA_HOST", format!("http://{addr}"))
+        .env("OLLAMA_KEEP_ALIVE", "-1")
         .stdin(std::process::Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);

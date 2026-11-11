@@ -78,6 +78,7 @@ pub enum Parsed {
 pub trait Dialect: Send + Sync {
     fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest;
     fn parse(&self, event: &SseEvent) -> Parsed;
+    fn check(&self, cfg: &ProviderConfig, key: Option<&str>) -> HttpRequest;
 }
 
 fn dialect(kind: Kind) -> &'static dyn Dialect {
@@ -85,6 +86,23 @@ fn dialect(kind: Kind) -> &'static dyn Dialect {
         Kind::Anthropic => &anthropic::Anthropic,
         Kind::Openai => &openai::OpenAi,
         Kind::Gemini => &gemini::Gemini,
+    }
+}
+
+pub async fn check_connection(cfg: &ProviderConfig) -> Result<(), String> {
+    let key = resolve_key(cfg).ok().flatten();
+    let req = dialect(cfg.kind).check(cfg, key.as_deref());
+    let client = reqwest::Client::new();
+    let mut rb = client.get(&req.url);
+    for (k, v) in &req.headers {
+        rb = rb.header(k, v);
+    }
+    let resp =
+        rb.timeout(Duration::from_secs(10)).send().await.map_err(|e| e.to_string())?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", resp.status()))
     }
 }
 

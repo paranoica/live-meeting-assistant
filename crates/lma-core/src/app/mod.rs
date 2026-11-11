@@ -75,6 +75,14 @@ struct Core {
     ollama: crate::local::Server,
 }
 
+pub fn warmup_enabled() -> bool {
+    match std::env::var("LMA_WARMUP").as_deref() {
+        Ok("1") | Ok("true") | Ok("on") => true,
+        Ok("0") | Ok("false") | Ok("off") | Ok("") => false,
+        _ => !cfg!(debug_assertions),
+    }
+}
+
 pub async fn core(
     opts: Options,
     hub: Hub,
@@ -229,6 +237,88 @@ pub async fn core(
         ollama: crate::local::Server::start(),
     };
     core.warm_local();
+
+    if warmup_enabled() {
+        let hub = core.hub.clone();
+        let loaded = core.feed.lanes.left.loaded.clone();
+        let local = local_model(&core.cfg);
+        let server = core.ollama.clone();
+        let missing = crate::setup::missing_for(&core.cfg.stt);
+        let cloud: Vec<crate::llm::ProviderConfig> = core
+            .cfg
+            .ordered_providers()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| !crate::local::is_ollama(p))
+            .collect();
+        tokio::spawn(async move {
+            tracing::info!("startup: begin");
+            hub.boot("Проверка окружения", 4);
+            let cpus = std::thread::available_parallelism().map_or(0, |n| n.get());
+            tracing::info!(os = std::env::consts::OS, arch = std::env::consts::ARCH, cpus, "startup: environment");
+            if !missing.is_empty() {
+                tracing::warn!(?missing, "startup: speech models are not installed");
+            }
+            tokio::time::sleep(Duration::from_millis(350)).await;
+
+            let mut pct: u8 = 10;
+            hub.boot("Загрузка распознавания речи", pct);
+            tracing::info!("startup: loading speech recognition");
+            let began = Instant::now();
+            while !loaded.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                pct = pct.saturating_add(2).min(60);
+                hub.boot("Загрузка распознавания речи", pct);
+                if began.elapsed() > Duration::from_secs(60) {
+                    break;
+                }
+            }
+            tracing::info!(secs = began.elapsed().as_secs_f32(), "startup: speech recognition ready");
+
+            hub.boot("Подготовка модели ответов", 72);
+            if let Some((root, model)) = local {
+                tracing::info!(%model, "startup: preparing answer model");
+                let t = Instant::now();
+                let fut = async {
+                    let _ = server.ensure(&root).await;
+                    crate::local::warm(&root, &model).await
+                };
+                tokio::pin!(fut);
+                let mut p: u8 = 72;
+                loop {
+                    tokio::select! {
+                        r = &mut fut => {
+                            match r {
+                                Ok(()) => tracing::info!(%model, secs = t.elapsed().as_secs_f32(), "startup: answer model ready"),
+                                Err(e) => tracing::warn!(%model, "startup: answer model not ready: {e:#}"),
+                            }
+                            break;
+                        }
+                        () = tokio::time::sleep(Duration::from_millis(400)) => {
+                            p = p.saturating_add(1).min(96);
+                            hub.boot("Подготовка модели ответов", p);
+                        }
+                    }
+                }
+            }
+
+            if !cloud.is_empty() {
+                hub.boot("Проверка облачных моделей", 88);
+                tracing::info!(providers = cloud.len(), "startup: checking cloud providers");
+                for p in &cloud {
+                    match crate::llm::check_connection(p).await {
+                        Ok(()) => tracing::info!(provider = %p.name, "startup: cloud provider reachable"),
+                        Err(e) => tracing::warn!(provider = %p.name, "startup: cloud provider unreachable: {e}"),
+                    }
+                }
+            }
+
+            hub.boot("Готово", 100);
+            tokio::time::sleep(Duration::from_millis(550)).await;
+            hub.boot_done();
+            tracing::info!("startup: ready");
+        });
+    }
 
     if !crate::setup::missing_for(&core.cfg.stt).is_empty() {
         core.hub.notice(Some(
@@ -588,8 +678,6 @@ impl Core {
     }
 
     fn warm_local(&mut self) {
-        const KEEP: Duration = Duration::from_secs(600);
-
         const AGAIN: Duration = Duration::from_secs(240);
         self.learn_windows();
         let next = local_model(&self.cfg);
@@ -619,7 +707,7 @@ impl Core {
                         continue;
                     }
                 }
-                match crate::local::warm(&root, &model, KEEP).await {
+                match crate::local::warm(&root, &model).await {
                     Ok(()) => {
                         let tokens = crate::local::window(&root, &model).await;
                         tracing::info!(%model, ?tokens, "local model loaded");

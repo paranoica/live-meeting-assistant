@@ -52,6 +52,15 @@ impl Dialect for Anthropic {
         HttpRequest { url: format!("{base}/v1/messages"), headers, body }
     }
 
+    fn check(&self, cfg: &ProviderConfig, key: Option<&str>) -> HttpRequest {
+        let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
+        let mut headers = vec![("anthropic-version".to_owned(), API_VERSION.to_owned())];
+        if let Some(key) = key {
+            headers.push(("x-api-key".to_owned(), key.to_owned()));
+        }
+        HttpRequest { url: format!("{base}/v1/models"), headers, body: Value::Null }
+    }
+
     fn parse(&self, event: &SseEvent) -> Parsed {
         let Ok(v) = serde_json::from_str::<Value>(&event.data) else {
             return Parsed::Ignore;

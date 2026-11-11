@@ -44,8 +44,16 @@ pub struct Turn {
 
 pub const MAX_TURNS: usize = 40;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Boot {
+    pub stage: String,
+    pub pct: u8,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ViewState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boot: Option<Boot>,
     pub subtitles: VecDeque<Subtitle>,
 
     pub turns: Arc<Vec<Turn>>,
@@ -102,6 +110,7 @@ pub enum Update {
     AnswerEnd,
     Status { text: String },
     Error { text: String },
+    Boot { boot: Option<Boot> },
 }
 
 type Notify = Box<dyn Fn(&ViewState) + Send + Sync>;
@@ -342,6 +351,15 @@ impl Hub {
 
     pub fn status(&self, text: &str) {
         self.apply(Update::Status { text: text.to_owned() }, |s| s.status = text.to_owned());
+    }
+
+    pub fn boot(&self, stage: &str, pct: u8) {
+        let b = Boot { stage: stage.to_owned(), pct };
+        self.apply(Update::Boot { boot: Some(b.clone()) }, |s| s.boot = Some(b));
+    }
+
+    pub fn boot_done(&self) {
+        self.apply(Update::Boot { boot: None }, |s| s.boot = None);
     }
 
     pub fn error(&self, text: &str) {
