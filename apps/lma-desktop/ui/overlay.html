@@ -466,14 +466,23 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     a.onfinish = a.oncancel = function () { c.remove(); updateEmpty(); };
   }
   function fadeThenCollapse(c, after) {
-    function done() { c.remove(); updateEmpty(); if (after) after(); }
+    var fade, col, dead = false;
+    function done() { if (dead) return; dead = true; c.remove(); updateEmpty(); if (after) after(); }
+    c._undelete = function () {
+      dead = true;
+      if (fade) { try { fade.cancel(); } catch (e) {} }
+      if (col) { try { col.cancel(); } catch (e) {} }
+      c.style.overflow = ""; c.style.opacity = ""; c.style.height = ""; c.style.marginTop = "";
+      c._deleting = false; c._undelete = null;
+    };
     if (reduceMotion || !c.animate) { done(); return; }
-    var fade = c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease", fill: "forwards" });
+    fade = c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease", fill: "forwards" });
     fade.oncancel = done;
     fade.onfinish = function () {
+      if (dead) return;
       var h = c.getBoundingClientRect().height;
       c.style.overflow = "hidden";
-      var col = c.animate([{ height: h + "px", marginTop: "0px" }, { height: "0px", marginTop: "-9px" }],
+      col = c.animate([{ height: h + "px", marginTop: "0px" }, { height: "0px", marginTop: "-9px" }],
         { duration: 190, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" });
       col.onfinish = col.oncancel = done;
     };
@@ -516,7 +525,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     subs.forEach(function (x) {
       seen.add(x.id);
       var b = subEls.get(x.id);
-      if (b) { if (b._sig !== sigOf(x)) fillBubble(b, x); }
+      if (b) { if (b._deleting && b._undelete) b._undelete(); if (b._sig !== sigOf(x)) fillBubble(b, x); }
       else { b = newBubble(x); subEls.set(x.id, b); fresh.push(b); }
       var inPlace = prev ? b.previousSibling === prev : b === box.firstChild;
       if (!inPlace) box.insertBefore(b, prev ? prev.nextSibling : box.firstChild);
@@ -871,7 +880,14 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     keep = nn; renderSubs(); updateEmpty();
   }
   window.__lma = { apply: apply, focus: focusMode, view: view, subs: setSubs, ask: openQ };
-  updateEmpty();
+  (function warmOverlay() {
+    var ov = document.querySelector(".overlay");
+    if (!ov || reduceMotion || !ov.animate) { updateEmpty(); return; }
+    ov.style.display = ""; ov.style.opacity = "0.001";
+    void ov.offsetHeight;
+    var w = ov.animate([{ opacity: 0.001 }, { opacity: 0 }], { duration: 32 });
+    w.onfinish = w.oncancel = function () { ov.style.opacity = ""; ov.style.display = "none"; updateEmpty(); };
+  })();
 
   try {
     var lastW = 0;
