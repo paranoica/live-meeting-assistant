@@ -34,6 +34,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub enabled: BTreeMap<String, bool>,
 
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<CustomProvider>,
+
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hotkeys: BTreeMap<String, String>,
 
@@ -48,6 +51,15 @@ pub struct Settings {
 
     pub record_sound: Option<bool>,
     pub wait_for: Option<WaitFor>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomProvider {
+    pub name: String,
+    pub base_url: String,
+    pub model: String,
+    pub key_env: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,7 +186,32 @@ impl Settings {
             }
             None => llm.profile.clear(),
         }
+        for c in &self.custom {
+            if c.name.is_empty() || llm.providers.iter().any(|p| p.name == c.name) {
+                continue;
+            }
+            llm.providers.push(crate::llm::ProviderConfig {
+                name: c.name.clone(),
+                kind: crate::llm::Kind::Openai,
+                model: c.model.clone(),
+                base_url: Some(c.base_url.clone()),
+                api_key_env: c.key_env.clone(),
+                images: false,
+                max_tokens: None,
+                effort: None,
+                fallbacks: true,
+                enabled: true,
+                extra_body: None,
+            });
+        }
         set(&mut llm.order, self.order.as_ref());
+        if !llm.order.is_empty() {
+            for c in &self.custom {
+                if !c.name.is_empty() && !llm.order.contains(&c.name) {
+                    llm.order.push(c.name.clone());
+                }
+            }
+        }
         for p in &mut llm.providers {
             set(&mut p.model, self.models.get(&p.name));
             set(&mut p.images, self.images.get(&p.name));
@@ -412,6 +449,38 @@ mod tests {
         assert_eq!(cfg.llm.preset, "interview");
         assert!(!cfg.llm.remember);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_custom_provider_joins_the_providers_and_the_order_and_obeys_the_toggle() {
+        let mut base = Config::default();
+        base.llm.providers = vec![provider("claude", "opus")];
+        base.llm.order = vec!["claude".into()];
+        let s = Settings {
+            custom: vec![CustomProvider {
+                name: "local".into(),
+                base_url: "http://127.0.0.1:8080/v1".into(),
+                model: "qwen".into(),
+                key_env: None,
+            }],
+            ..Settings::default()
+        };
+        let cfg = s.merged(&base).unwrap();
+        let p = cfg.llm.providers.iter().find(|p| p.name == "local").expect("custom present");
+        assert_eq!(p.base_url.as_deref(), Some("http://127.0.0.1:8080/v1"));
+        assert!(matches!(p.kind, crate::llm::Kind::Openai));
+        assert_eq!(p.model, "qwen");
+        assert_eq!(p.api_key_env, None, "keyless custom stays keyless");
+        assert!(p.enabled, "a freshly added custom provider is on");
+        assert!(cfg.llm.order.contains(&"local".to_owned()), "name appended to the order");
+
+        let s2 = Settings { enabled: [("local".to_owned(), false)].into(), ..s };
+        let cfg2 = s2.merged(&base).unwrap();
+        assert!(!cfg2.llm.providers.iter().find(|p| p.name == "local").unwrap().enabled);
+        assert!(
+            cfg2.active_providers().unwrap().iter().all(|p| p.name != "local"),
+            "a disabled custom provider is out of the chain"
+        );
     }
 
     #[test]

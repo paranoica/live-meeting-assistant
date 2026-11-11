@@ -145,6 +145,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov.drag{opacity:.45}.prov.over{box-shadow:inset 0 2px 0 var(--accent)}
 .prov .imgbtn{color:var(--faint)}.prov .imgbtn.on{color:var(--accent);background:var(--accent-weak)}
 .iconbtn:disabled{opacity:.3;pointer-events:none}
+.addprov{color:var(--accent);align-self:flex-start}
+.apform{display:flex;flex-direction:column;gap:8px;padding:4px 0 2px}.apform .aprow{display:flex;gap:8px}
+.prov.custom .cbase{font-family:var(--mono);font-size:10.5px;color:var(--faint)}.prov.custom .cmodel{width:150px;flex:1;min-width:0}
 .prov .ld{display:flex;align-items:center;gap:9px}.prov .ensw{flex:none}
 .prov.off .ct{opacity:.4}.prov.off .ld .t{opacity:.55}
 .locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
@@ -274,6 +277,16 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li prov" data-provider="gemini"><div class="ld"><div class="t">gemini</div></div><div class="ct"><select class="sel mdl" data-custom><option>gemini-2.5-pro</option><option>gemini-2.5-flash</option><option>gemini-2.0-flash</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="deepseek"><div class="ld"><div class="t">deepseek</div></div><div class="ct"><select class="sel mdl" data-custom><option>deepseek-reasoner</option><option>deepseek-chat</option><option>deepseek-v3.2</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="grok"><div class="ld"><div class="t">grok</div></div><div class="ct"><select class="sel mdl" data-custom><option>grok-4</option><option>grok-4-mini</option><option>grok-3</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <button class="btn addprov" data-addprov><span class="ic" data-i="plus"></span>Добавить провайдера</button>
+          <div class="apform" data-apform hidden>
+            <input class="inp" data-ap="name" placeholder="Название, напр. local">
+            <input class="inp" data-ap="base" placeholder="Базовый URL, напр. http://localhost:8080/v1">
+            <input class="inp" data-ap="model" placeholder="Модель, напр. qwen2.5">
+            <input class="inp" data-ap="key" placeholder="API-ключ (если сервер требует)">
+            <div class="aprow"><button class="btn" data-ap-add>Добавить</button><button class="btn" data-ap-cancel>Отмена</button></div>
+          </div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="pickhead"><div class="t">Локальные модели</div></div>
@@ -622,15 +635,23 @@ renderKeys("linux");
     if(d.providers){
       provAll=d.providers.map(function(p){return p.name;});
       var provs={}; d.providers.forEach(function(p){provs[p.name]=p;});
-      document.querySelectorAll('.prov[data-provider]').forEach(function(row){
+      document.querySelectorAll('.prov[data-provider]:not(.custom)').forEach(function(row){
         var nm=row.getAttribute('data-provider'), p=provs[nm];
-        if(!p||p.local){row.style.display='none';return;}
+        if(!p||p.local||p.custom){row.style.display='none';return;}
         row.style.display='';
         row.setAttribute('data-env',p.env||'');
         var ki=row.querySelector('.key'); if(ki){ki.value='';ki.placeholder=p.has_key?'••••••••••••':'API-ключ';}
         var sb=row.querySelector('[data-save]'); if(sb)setRes(sb,p.has_key?'check':'save',p.has_key?'ok':'');
         var tb=row.querySelector('[data-test]'); if(tb)setRes(tb,'plug');
         var ms=row.querySelector('select.mdl'); if(ms&&p.model){for(var mi=0;mi<ms.options.length;mi++){if(ms.options[mi].textContent.trim()===p.model){setDrop(ms,mi);break;}}}
+        var it=row.querySelector('[data-img]'); if(it)it.classList.toggle('on',!!p.images);
+        var en=row.querySelector('[data-en]'); if(en)en.checked=!!p.enabled; row.classList.toggle('off',!p.enabled);
+      });
+      var customs=d.providers.filter(function(p){return p.custom;});
+      renderCustom(customs);
+      customs.forEach(function(p){
+        var row=document.querySelector('.prov.custom[data-provider="'+(window.CSS&&CSS.escape?CSS.escape(p.name):p.name)+'"]');
+        if(!row)return;
         var it=row.querySelector('[data-img]'); if(it)it.classList.toggle('on',!!p.images);
         var en=row.querySelector('[data-en]'); if(en)en.checked=!!p.enabled; row.classList.toggle('off',!p.enabled);
       });
@@ -704,7 +725,7 @@ renderKeys("linux");
     ["preset","answer_language","answer_format"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
     if(touched.about){o.about=aboutVal;}
     if(touched.prompt){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
-    if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cust=row.querySelector('.custbox .cust');var m=null;if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
+    if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cm=row.querySelector('.cmodel');var cust=row.querySelector('.custbox .cust');var m=null;if(cm){m=cm.value.trim();}else if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
     if(touched.order){o.order=provOrder();}
     if(touched.images){var im={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-img]');if(t)im[row.getAttribute('data-provider')]=t.classList.contains('on');});o.images=im;}
     if(touched.enabled){var en={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-en]');if(t)en[row.getAttribute('data-provider')]=!!t.checked;});o.enabled=en;}
@@ -715,22 +736,53 @@ renderKeys("linux");
   window.__lmaSettings={load:applyGeneral};
   document.querySelectorAll('.prov[data-provider] [data-save]').forEach(function(btn){btn.addEventListener("click",function(){var row=btn.closest(".prov");var env=row.getAttribute("data-env");if(!env||!post)return;var ki=row.querySelector(".key");var key=ki?ki.value.trim():"";post("save-key "+env+" "+key);setRes(btn,"check","ok");if(ki){ki.value="";ki.placeholder=key?"••••••••••••":"API-ключ";}});});
   document.querySelectorAll('.prov[data-provider] [data-test]').forEach(function(btn){btn.addEventListener("click",function(){if(!post)return;var row=btn.closest(".prov");setBusy(btn);post("test-provider "+row.getAttribute("data-provider"));});});
-  (function(){
-    var list=q('[data-provlist]'); if(!list)return; var dragRow=null;
-    function clearOver(){list.querySelectorAll('.over').forEach(function(x){x.classList.remove('over');});}
+  var provList=q('[data-provlist]'); var provDragRow=null;
+  function provClearOver(){if(provList)provList.querySelectorAll('.over').forEach(function(x){x.classList.remove('over');});}
+  function enhanceProvRows(){
+    if(!provList)return;
     document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){
       if(!row.querySelector('.grip')){var g=document.createElement('span');g.className='grip';g.appendChild(iconEl('grip'));g.title=lang==='en'?'Drag to reorder':'Перетащите, чтобы изменить приоритет';g.setAttribute('draggable','true');row.insertBefore(g,row.firstChild);
-        g.addEventListener('dragstart',function(e){dragRow=row;row.classList.add('drag');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',row.getAttribute('data-provider'));}catch(_){}} );
-        g.addEventListener('dragend',function(){row.classList.remove('drag');clearOver();dragRow=null;});}
+        g.addEventListener('dragstart',function(e){provDragRow=row;row.classList.add('drag');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',row.getAttribute('data-provider'));}catch(_){}} );
+        g.addEventListener('dragend',function(){row.classList.remove('drag');provClearOver();provDragRow=null;});}
       var ld=row.querySelector('.ld');
       if(ld&&!row.querySelector('[data-en]')){var elab=document.createElement('label');elab.className='sw ensw';elab.title=lang==='en'?'Use this provider':'Использовать этого провайдера';var ecb=document.createElement('input');ecb.type='checkbox';ecb.setAttribute('data-en','');var etr=document.createElement('span');etr.className='tr';var ekn=document.createElement('span');ekn.className='kn';elab.append(ecb,etr,ekn);ld.insertBefore(elab,ld.firstChild);ecb.addEventListener('change',function(){row.classList.toggle('off',!ecb.checked);if(loading)return;touched.enabled=true;push();});}
       var ct=row.querySelector('.ct');
       if(ct&&!row.querySelector('[data-img]')){var ib=document.createElement('button');ib.className='iconbtn imgbtn';ib.setAttribute('data-img','');ib.title=lang==='en'?'Send the screen capture to this provider':'Отправлять этому провайдеру скриншот экрана';ib.appendChild(iconEl('eye'));ct.appendChild(ib);ib.addEventListener('click',function(){ib.classList.toggle('on');if(loading)return;touched.images=true;push();});}
-      row.addEventListener('dragover',function(e){if(!dragRow)return;e.preventDefault();e.dataTransfer.dropEffect='move';if(dragRow!==row)row.classList.add('over');});
-      row.addEventListener('dragleave',function(){row.classList.remove('over');});
-      row.addEventListener('drop',function(e){if(!dragRow)return;e.preventDefault();row.classList.remove('over');if(dragRow===row)return;var rect=row.getBoundingClientRect();var after=(e.clientY-rect.top)>rect.height/2;list.insertBefore(dragRow,after?row.nextSibling:row);touched.order=true;push();});
+      if(!row.__dragWired){row.__dragWired=1;
+        row.addEventListener('dragover',function(e){if(!provDragRow)return;e.preventDefault();e.dataTransfer.dropEffect='move';if(provDragRow!==row)row.classList.add('over');});
+        row.addEventListener('dragleave',function(){row.classList.remove('over');});
+        row.addEventListener('drop',function(e){if(!provDragRow)return;e.preventDefault();row.classList.remove('over');if(provDragRow===row)return;var rect=row.getBoundingClientRect();var after=(e.clientY-rect.top)>rect.height/2;provList.insertBefore(provDragRow,after?row.nextSibling:row);touched.order=true;push();});}
     });
-  })();
+  }
+  function renderCustom(list){
+    if(!provList)return;
+    provList.querySelectorAll('.prov.custom').forEach(function(r){r.remove();});
+    (list||[]).forEach(function(p){
+      var row=document.createElement('div');row.className='li prov custom';row.setAttribute('data-provider',p.name);
+      var ld=document.createElement('div');ld.className='ld';var t=document.createElement('div');t.className='t';t.textContent=p.name;var cb=document.createElement('span');cb.className='cbase';cb.textContent=p.base_url||'';t.appendChild(cb);ld.appendChild(t);
+      var ct=document.createElement('div');ct.className='ct';
+      var mi=document.createElement('input');mi.className='inp cmodel';mi.placeholder=lang==='en'?'model':'модель';mi.value=p.model||'';mi.addEventListener('input',function(){if(loading)return;touched.models=true;push();});
+      var test=document.createElement('button');test.className='iconbtn';test.title=lang==='en'?'Test connection':'Проверить подключение';test.appendChild(iconEl('plug'));test.addEventListener('click',function(){if(!post)return;setBusy(test);post('test-provider '+p.name);});
+      var del=document.createElement('button');del.className='iconbtn';del.title=lang==='en'?'Remove provider':'Удалить провайдера';del.appendChild(iconEl('x'));del.addEventListener('click',function(){if(post)post('remove-provider '+p.name);});
+      ct.append(mi,test,del);row.append(ld,ct);provList.appendChild(row);
+    });
+    enhanceProvRows();
+  }
+  enhanceProvRows();
+  var apOpen=q('[data-addprov]'),apForm=q('[data-apform]');
+  if(apOpen&&apForm){
+    function apClose(){apForm.hidden=true;apOpen.style.display='';apForm.querySelectorAll('.inp').forEach(function(i){i.value='';});}
+    apOpen.addEventListener('click',function(){apForm.hidden=false;apOpen.style.display='none';var n=apForm.querySelector('[data-ap=name]');if(n)n.focus();});
+    var apCancel=apForm.querySelector('[data-ap-cancel]');if(apCancel)apCancel.addEventListener('click',apClose);
+    var apAdd=apForm.querySelector('[data-ap-add]');
+    if(apAdd)apAdd.addEventListener('click',function(){
+      var g=function(k){var el=apForm.querySelector('[data-ap="'+k+'"]');return el?el.value.trim():'';};
+      var name=g('name'),base=g('base');
+      if(!name||!base||!post){var el=apForm.querySelector('[data-ap="'+(name?'base':'name')+'"]');if(el)el.focus();return;}
+      post('add-provider '+JSON.stringify({name:name,base_url:base,model:g('model'),key:g('key')}));
+      apClose();
+    });
+  }
   document.querySelectorAll('.prov[data-provider] select.mdl').forEach(function(sel){var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.models=true;setTimeout(push,0);});});});
   window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+r.name+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
   var hFolder=q('[data-histfolder]'); if(hFolder)hFolder.addEventListener("click",function(){if(post)post("open-sessions");});

@@ -228,6 +228,8 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "images": p.images,
             "enabled": p.enabled,
             "local": lma_core::local::is_ollama(p),
+            "custom": settings.custom.iter().any(|c| c.name == p.name),
+            "base_url": p.base_url,
             "has_key": lma_core::llm::resolve_key(p).ok().flatten().is_some(),
         })).collect::<Vec<Value>>(),
         "system": system_info(),

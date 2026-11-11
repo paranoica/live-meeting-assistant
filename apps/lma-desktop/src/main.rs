@@ -52,6 +52,8 @@ enum UserEvent {
     SettingsRebind(String, String),
     SettingsSuppress(bool),
     SettingsHistRefresh,
+    SettingsAddProvider(String),
+    SettingsRemoveProvider(String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -93,6 +95,14 @@ fn ensure_ollama(
         });
         *cell = Some(o);
     }
+}
+
+fn synth_env(name: &str) -> String {
+    let tail: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect();
+    format!("LMA_CUSTOM_{tail}")
 }
 
 fn session_dir(name: &str) -> Option<std::path::PathBuf> {
@@ -173,6 +183,10 @@ fn open_settings(
             }
         } else if body == "hist-refresh" {
             let _ = proxy.send_event(UserEvent::SettingsHistRefresh);
+        } else if let Some(json) = body.strip_prefix("add-provider ") {
+            let _ = proxy.send_event(UserEvent::SettingsAddProvider(json.to_owned()));
+        } else if let Some(name) = body.strip_prefix("remove-provider ") {
+            let _ = proxy.send_event(UserEvent::SettingsRemoveProvider(name.trim().to_owned()));
         } else if let Some(cmd) = body.strip_prefix("profile ") {
             let _ = proxy.send_event(UserEvent::SettingsProfile(cmd.to_owned()));
         } else if let Some(doc) = body.strip_prefix("pick-doc ") {
@@ -583,7 +597,10 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::SettingsTest(name)) => {
-                if let Some(p) = base_ui.llm.providers.iter().find(|p| p.name == name).cloned() {
+                let cfg = Settings::load(&settings_path)
+                    .merged(&base_ui)
+                    .unwrap_or_else(|_| base_ui.clone());
+                if let Some(p) = cfg.llm.providers.iter().find(|p| p.name == name).cloned() {
                     let proxy = proxy.clone();
                     rt.spawn(async move {
                         let (ok, msg) = match lma_core::llm::check_connection(&p).await {
@@ -654,6 +671,60 @@ fn main() -> anyhow::Result<()> {
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::sessions_payload();
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.hist({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsAddProvider(json)) => {
+                let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                let field = |k| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                let name = field("name").to_owned();
+                let base_url = field("base_url").to_owned();
+                let model = field("model").to_owned();
+                let key = field("key").to_owned();
+                let mut s = Settings::load(&settings_path);
+                let taken = base_ui.llm.providers.iter().any(|p| p.name == name)
+                    || s.custom.iter().any(|c| c.name == name);
+                if !name.is_empty() && !base_url.is_empty() && !taken {
+                    let key_env = (!key.is_empty()).then(|| {
+                        let env = synth_env(&name);
+                        lma_core::save_key(env.clone(), Some(key));
+                        env
+                    });
+                    s.custom.push(lma_core::settings::CustomProvider {
+                        name,
+                        base_url,
+                        model,
+                        key_env,
+                    });
+                    if let Err(e) = s.save(&settings_path) {
+                        eprintln!("lma-desktop: add provider: {e:#}");
+                    }
+                    let _ = settings_tx.try_send(s);
+                }
+                if let Some((_, wv)) = &settings {
+                    let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsRemoveProvider(name)) => {
+                let mut s = Settings::load(&settings_path);
+                if let Some(pos) = s.custom.iter().position(|c| c.name == name) {
+                    if let Some(env) = s.custom.remove(pos).key_env {
+                        lma_core::save_key(env, None);
+                    }
+                    s.enabled.remove(&name);
+                    s.images.remove(&name);
+                    s.models.remove(&name);
+                    if let Some(order) = s.order.as_mut() {
+                        order.retain(|n| n != &name);
+                    }
+                    if let Err(e) = s.save(&settings_path) {
+                        eprintln!("lma-desktop: remove provider: {e:#}");
+                    }
+                    let _ = settings_tx.try_send(s);
+                    if let Some((_, wv)) = &settings {
+                        let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                        let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                    }
                 }
             }
             Event::UserEvent(UserEvent::SettingsSetupRefresh) => {
