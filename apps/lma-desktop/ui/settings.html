@@ -637,7 +637,23 @@ renderKeys("linux");
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
   var rv=q('[data-reset=view]'); if(rv)rv.addEventListener("click",function(){if(post)post("reset-view");});
-  var ra=q('[data-reset=all]'); if(ra)ra.addEventListener("click",function(){if(post&&confirm("Сбросить все настройки к значениям по умолчанию?"))post("reset-all");});
+  function askConfirm(text,onYes){
+    var ov=document.createElement("div");
+    ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:999;animation:cfIn .12s ease";
+    var box=document.createElement("div");
+    box.style.cssText="background:var(--card,#141922);border:1px solid var(--line,#2a313c);border-radius:12px;padding:18px;width:320px;max-width:calc(100vw - 32px);box-shadow:0 16px 48px rgba(0,0,0,.6)";
+    var msg=document.createElement("div"); msg.textContent=text; msg.style.cssText="margin-bottom:16px;line-height:1.45;font-size:13.5px";
+    var row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;justify-content:flex-end";
+    var cancel=document.createElement("button"); cancel.textContent="Отмена"; cancel.className="btn";
+    var ok=document.createElement("button"); ok.textContent="Сбросить"; ok.className="btn danger";
+    row.appendChild(cancel); row.appendChild(ok); box.appendChild(msg); box.appendChild(row); ov.appendChild(box); document.body.appendChild(ov);
+    function close(){ov.remove();}
+    cancel.onclick=close; ok.onclick=function(){close();onYes();};
+    ov.onclick=function(e){if(e.target===ov)close();};
+    document.addEventListener("keydown",function esc(e){if(e.key==="Escape"){close();document.removeEventListener("keydown",esc);}});
+    ok.focus();
+  }
+  var ra=q('[data-reset=all]'); if(ra)ra.addEventListener("click",function(){if(post)askConfirm("Сбросить все настройки к значениям по умолчанию?",function(){post("reset-all");});});
   if(post)post("ready");
 })();
 })();

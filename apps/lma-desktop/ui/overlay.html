@@ -209,8 +209,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
   });
   var qinput = $("qinput");
   qinput.addEventListener("keydown", function (e) {
-    if (e.key === "Enter") { var t = qinput.value.trim(); if (t) send("question " + t); qinput.value = ""; qinput.blur(); }
-    else if (e.key === "Escape") { qinput.value = ""; qinput.blur(); }
+    if (e.key === "Enter") { var t = qinput.value.trim(); if (t) send("question " + t); qinput.value = ""; qinput.blur(); $("qpill").classList.remove("show"); }
+    else if (e.key === "Escape") { qinput.value = ""; qinput.blur(); $("qpill").classList.remove("show"); }
   });
 
   var s = null, recBase = 0, recAt = 0;
