@@ -60,6 +60,46 @@ fn system_info() -> &'static Value {
     })
 }
 
+pub fn sessions_root() -> std::path::PathBuf {
+    Config::data_dir().join("sessions")
+}
+
+fn humanize_name(name: &str) -> String {
+    match name.split_once('_') {
+        Some((d, t)) => format!("{d} {}", t.split('-').take(2).collect::<Vec<_>>().join(":")),
+        None => name.to_owned(),
+    }
+}
+
+fn human_size(b: u64) -> String {
+    if b >= 1 << 20 {
+        format!("{:.1} MB", b as f64 / (1u64 << 20) as f64)
+    } else if b >= 1 << 10 {
+        format!("{} KB", b / 1024)
+    } else {
+        format!("{b} B")
+    }
+}
+
+fn sessions_json() -> Vec<Value> {
+    lma_core::session::list(&sessions_root())
+        .into_iter()
+        .take(50)
+        .map(|p| {
+            let t = p.first.trim_start_matches('#').trim();
+            let title = if t.is_empty() { p.name.clone() } else { t.to_owned() };
+            json!({
+                "name": p.name,
+                "title": title,
+                "date": humanize_name(&p.name),
+                "size": human_size(p.bytes),
+                "sound": p.sound,
+                "live": p.live,
+            })
+        })
+        .collect()
+}
+
 pub fn current_general_json(base: &Config, path: &Path) -> String {
     let cfg = Settings::load(path).merged(base).unwrap_or_else(|_| base.clone());
     json!({
@@ -90,6 +130,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "has_key": lma_core::llm::resolve_key(p).ok().flatten().is_some(),
         })).collect::<Vec<Value>>(),
         "system": system_info(),
+        "sessions": sessions_json(),
     })
     .to_string()
 }

@@ -344,16 +344,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="head"><h2>История</h2></div>
       <div class="body">
         <div class="grp">
-          <div class="toolbar"><button class="btn"><span class="ic" data-i="retr"></span>Обновить</button><button class="btn"><span class="ic" data-i="folder"></span>Открыть папку</button></div>
-          <div class="list" data-hist>
-            <div class="li"><div class="ld"><div class="t">Собеседование · Яндекс</div><div class="s">2026-11-07 13:40 · 31 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-            <div class="li"><div class="ld"><div class="t">System design · Avito</div><div class="s">2026-11-06 18:05 · 52 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-            <div class="li"><div class="ld"><div class="t">Рабочая встреча</div><div class="s">2026-11-05 11:02 · 48 мин · без звука</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-            <div class="li"><div class="ld"><div class="t">Поведенческое интервью · Ozon</div><div class="s">2026-11-04 10:15 · 44 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-            <div class="li"><div class="ld"><div class="t">Live-coding · стартап</div><div class="s">2026-11-02 16:30 · 1 ч 12 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-            <div class="li"><div class="ld"><div class="t">Разговор по-английски</div><div class="s">2026-10-31 20:00 · 26 мин · без звука</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-            <div class="li"><div class="ld"><div class="t">Продажи · демо</div><div class="s">2026-10-29 14:20 · 38 мин · со звуком</div></div><div class="ct"><button class="iconbtn" data-histopen title="Открыть папку"><span class="ic" data-i="folder"></span></button><button class="iconbtn" data-histredo title="Распознать заново"><span class="ic" data-i="retr"></span></button><button class="iconbtn" data-histdel title="Удалить"><span class="ic" data-i="trash"></span></button></div></div>
-          </div>
+          <div class="toolbar"><button class="btn" data-histrefresh><span class="ic" data-i="retr"></span>Обновить</button><button class="btn" data-histfolder><span class="ic" data-i="folder"></span>Открыть папку</button></div>
+          <div class="list" data-hist></div>
         </div>
       </div>
     </section>
@@ -641,7 +633,28 @@ renderKeys("linux");
       });
     }
     if(d.system){var sys=d.system;function inf(k,v){var el=q('[data-info='+k+']');if(el&&v!=null&&v!=='')el.textContent=v;}inf('version',sys.version);inf('os',sys.os);inf('cpu',sys.cpu);inf('gpu',sys.gpu);inf('ram',sys.ram);var pl=q('[data-info=platform]');if(pl){var ss=sys.session?sys.session.charAt(0).toUpperCase()+sys.session.slice(1):'';pl.textContent='GNOME'+(ss?' / '+ss:'');}}
+    if(d.sessions)renderHist(d.sessions);
     loading=false;
+  }
+  function histRow(s){
+    var li=document.createElement("div");li.className="li";
+    var ld=document.createElement("div");ld.className="ld";
+    var t=document.createElement("div");t.className="t";t.textContent=s.title||s.name;
+    var sub=document.createElement("div");sub.className="s";
+    var snd=s.sound?(lang==="en"?"with audio":"со звуком"):(lang==="en"?"no audio":"без звука");
+    sub.textContent=(s.date||s.name)+" · "+(s.size||"")+" · "+snd+(s.live?(lang==="en"?" · recording":" · идёт запись"):"");
+    ld.append(t,sub);
+    var ct=document.createElement("div");ct.className="ct";
+    var open=document.createElement("button");open.className="iconbtn";open.title=lang==="en"?"Open folder":"Открыть папку";open.appendChild(iconEl("folder"));
+    open.addEventListener("click",function(){if(post)post("open-session "+s.name);});
+    var del=document.createElement("button");del.className="iconbtn";del.title=lang==="en"?"Delete":"Удалить";del.appendChild(iconEl("trash"));
+    del.addEventListener("click",function(){if(s.live)return;askConfirm({ru:"Удалить запись созвона?",en:"Delete this session?"},{ru:(s.title||s.name)+" будет удалён с диска без возврата.",en:(s.title||s.name)+" will be permanently deleted from disk."},function(){if(post)post("delete-session "+s.name);li.remove();});});
+    ct.append(open,del);li.append(ld,ct);return li;
+  }
+  function renderHist(list){
+    var box=document.querySelector("[data-hist]");if(!box)return;box.replaceChildren();
+    if(!list.length){var e=document.createElement("div");e.className="li";e.style.opacity=".6";e.textContent=(lang==="en"?"No saved sessions yet.":"Пока нет сохранённых созвонов.");box.appendChild(e);return;}
+    list.forEach(function(s){box.appendChild(histRow(s));});
   }
 
   function gather(){
@@ -668,6 +681,8 @@ renderKeys("linux");
   document.querySelectorAll('.prov[data-provider] [data-test]').forEach(function(btn){btn.addEventListener("click",function(){if(!post)return;var row=btn.closest(".prov");setBusy(btn);post("test-provider "+row.getAttribute("data-provider"));});});
   document.querySelectorAll('.prov[data-provider] select.mdl').forEach(function(sel){var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.models=true;setTimeout(push,0);});});});
   window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+r.name+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
+  var hFolder=q('[data-histfolder]'); if(hFolder)hFolder.addEventListener("click",function(){if(post)post("open-sessions");});
+  var hRefresh=q('[data-histrefresh]'); if(hRefresh)hRefresh.addEventListener("click",function(){if(post)post("ready");});
   ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});

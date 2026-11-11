@@ -48,6 +48,19 @@ fn to_json(u: &Update) -> String {
     }
 }
 
+fn open_path(p: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new("xdg-open").arg(p).spawn().map(|_| ())
+}
+
+fn session_dir(name: &str) -> Option<std::path::PathBuf> {
+    let name = name.trim();
+    if name.is_empty() || name.contains('/') || name.contains("..") {
+        return None;
+    }
+    let dir = settings_bridge::sessions_root().join(name);
+    dir.is_dir().then_some(dir)
+}
+
 fn open_settings(
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
@@ -95,6 +108,16 @@ fn open_settings(
             lma_core::save_key(var.to_owned(), (!key.is_empty()).then(|| key.to_owned()));
         } else if let Some(name) = body.strip_prefix("test-provider ") {
             let _ = proxy.send_event(UserEvent::SettingsTest(name.trim().to_owned()));
+        } else if body == "open-sessions" {
+            let _ = open_path(&settings_bridge::sessions_root());
+        } else if let Some(name) = body.strip_prefix("open-session ")
+            && let Some(dir) = session_dir(name)
+        {
+            let _ = open_path(&dir);
+        } else if let Some(name) = body.strip_prefix("delete-session ")
+            && let Some(dir) = session_dir(name)
+        {
+            let _ = std::fs::remove_dir_all(dir);
         }
     };
     #[cfg(target_os = "linux")]
