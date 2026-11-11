@@ -74,8 +74,6 @@ fn open_url(url: &str) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
 }
 
-/// Resolve the shared Ollama handle once and push its changes to the settings
-/// webview. Called lazily so a run without a local provider costs nothing.
 fn ensure_ollama(
     cell: &mut Option<lma_core::local::Ollama>,
     cfg: &Config,
@@ -153,7 +151,9 @@ fn open_settings(
         } else if let Some(name) = body.strip_prefix("test-provider ") {
             let _ = proxy.send_event(UserEvent::SettingsTest(name.trim().to_owned()));
         } else if body == "open-sessions" {
-            let _ = open_path(&settings_bridge::sessions_root());
+            let root = settings_bridge::sessions_root();
+            let _ = std::fs::create_dir_all(&root);
+            let _ = open_path(&root);
         } else if let Some(name) = body.strip_prefix("open-session ")
             && let Some(dir) = session_dir(name)
         {
@@ -664,9 +664,6 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = s.save(&settings_path) {
                     eprintln!("lma-desktop: save hotkey: {e:#}");
                 }
-                // No settings_tx here: a rebind must not restart STT/capture. The
-                // live effect is the GNOME shortcut; the saved file is read at the
-                // next start (the portal cannot rebind at runtime anyway).
                 let _ = lma_core::gnome_keys::set_one(&id, &accel);
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);

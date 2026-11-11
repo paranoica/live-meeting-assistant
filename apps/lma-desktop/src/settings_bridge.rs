@@ -12,7 +12,14 @@ fn gpu_name() -> Option<String> {
     {
         let s = String::from_utf8_lossy(&out.stdout);
         if let Some(t) = s.lines().next().map(str::trim).filter(|t| !t.is_empty()) {
-            return Some(t.replace(", ", " · "));
+            let mut parts = t.splitn(2, ',').map(str::trim);
+            let name = parts.next().unwrap_or(t);
+            let mem = parts
+                .next()
+                .and_then(|m| m.trim_end_matches("MiB").trim().parse::<f64>().ok())
+                .map(|mib| format!(" · {:.0} GB", mib / 1024.0))
+                .unwrap_or_default();
+            return Some(format!("{name}{mem}"));
         }
     }
     if let Ok(out) = std::process::Command::new("lspci").output() {
@@ -33,13 +40,14 @@ fn system_info() -> &'static Value {
     SYS.get_or_init(|| {
         let line = |file: &str, key: &str| {
             std::fs::read_to_string(file).ok().and_then(|s| {
-                s.lines()
-                    .find_map(|l| l.strip_prefix(key).map(|v| v.trim_start_matches(':').trim().to_owned()))
+                s.lines().find_map(|l| {
+                    l.strip_prefix(key)
+                        .map(|v| v.trim().trim_start_matches(['=', ':']).trim().trim_matches('"').to_owned())
+                })
             })
         };
-        let os = line("/etc/os-release", "PRETTY_NAME")
-            .map(|v| v.trim_matches('"').to_owned())
-            .unwrap_or_else(|| std::env::consts::OS.to_owned());
+        let os =
+            line("/etc/os-release", "PRETTY_NAME").unwrap_or_else(|| std::env::consts::OS.to_owned());
         let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
         let cpu = match line("/proc/cpuinfo", "model name") {
             Some(m) => format!("{m} · {cores} cores"),
@@ -108,10 +116,6 @@ fn sessions_json() -> Vec<Value> {
         .collect()
 }
 
-/// Real install state of the models and the environment checks.
-///
-/// Calls `setup::checks()`, which probes the GPU in a subprocess, so run it off
-/// the UI thread.
 pub fn setup_json() -> String {
     use lma_core::setup::{self, Need};
     let dir = setup::models_dir();
@@ -135,10 +139,6 @@ pub fn setup_json() -> String {
     json!({ "models": models, "checks": checks }).to_string()
 }
 
-/// The local (Ollama) model block: the installed catalog, what is pulling, and
-/// whether the engine answers. `status` is a snapshot read from the shared
-/// `Ollama` handle — passing it in (instead of calling `Ollama::shared`, which
-/// triggers a refresh) keeps this free of the refresh→on_change→refresh loop.
 pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> String {
     use lma_core::local;
     let Some(p) = cfg.llm.providers.iter().find(|p| local::is_ollama(p)) else {
@@ -152,8 +152,6 @@ pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> Str
             names.push(n.clone());
         }
     }
-    // A custom tag being pulled is in neither the catalog nor `installed` yet —
-    // give it a row so its progress shows.
     if let Some((pulling, _)) = &st.pulling
         && !names.iter().any(|n| n == pulling)
     {
@@ -467,7 +465,6 @@ mod tests {
         let v2: Value = serde_json::from_str(&local_json(&no_local, None)).unwrap();
         assert_eq!(v2["configured"], false);
 
-        // a custom tag being pulled gets a row even before it is installed
         let pulling = local::Status {
             up: Some(true),
             installed: vec![],
@@ -612,7 +609,6 @@ mod tests {
             assert!(m["required"].is_boolean());
             assert!(m["ru"].is_string() && m["en"].is_string());
         }
-        // The required models come straight from MODELS; keep the flag honest.
         let required = models.iter().filter(|m| m["required"] == true).count();
         let want = lma_core::setup::MODELS
             .iter()

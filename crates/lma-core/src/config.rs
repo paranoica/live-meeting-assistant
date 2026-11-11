@@ -392,7 +392,6 @@ pub struct HotkeyConfig {
 }
 
 impl HotkeyConfig {
-    /// The accelerator field for a shortcut id (as used by `app::shortcuts`).
     pub fn get(&self, id: &str) -> Option<&str> {
         Some(match id {
             "ask" => &self.ask,
@@ -411,7 +410,6 @@ impl HotkeyConfig {
         })
     }
 
-    /// Rebind one shortcut by id. Returns false for an unknown id.
     pub fn set(&mut self, id: &str, accel: String) -> bool {
         let slot = match id {
             "ask" => &mut self.ask,

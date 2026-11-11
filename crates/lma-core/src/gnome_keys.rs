@@ -1,13 +1,3 @@
-//! LMA's actions as GNOME custom keyboard shortcuts.
-//!
-//! The XDG GlobalShortcuts portal only takes a *preferred* trigger — GNOME
-//! ignores it and binds nothing an app asks for, so there is no in-app rebind
-//! through the portal. GNOME's own custom keybindings are writable, though:
-//! each one runs a command, and `lma <command>` reaches the running app over
-//! the control socket. Writing our shortcuts there gives working, GNOME-native
-//! bindings the user can also re-bind in Settings → Keyboard.
-//!
-//! Toolkit-free on purpose (lma-core has no GTK): we drive the `gsettings` CLI.
 
 use std::process::Command as Proc;
 
@@ -17,7 +7,6 @@ const BASE: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const SUB: &str = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";
 const ROOT: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings";
 
-/// A shortcut to write: (relocatable dconf path, display name, command, accel).
 pub struct Entry {
     pub path: String,
     pub name: String,
@@ -29,10 +18,6 @@ fn path_for(id: &str) -> String {
     format!("{ROOT}/lma-{id}/")
 }
 
-/// The shortcuts to write, taken from the same list the portal registers.
-///
-/// The command is the absolute path of this binary plus the action, so the
-/// shortcut works even when `lma` is not on the session's PATH.
 pub fn entries(cfg: &Config) -> Vec<Entry> {
     let bin = std::env::current_exe()
         .ok()
@@ -49,13 +34,10 @@ pub fn entries(cfg: &Config) -> Vec<Entry> {
         .collect()
 }
 
-/// The (id, accelerator) of every shortcut, for showing and rebinding in the UI.
 pub fn accels(h: &crate::config::HotkeyConfig) -> Vec<(&'static str, String)> {
     crate::app::shortcuts(h).into_iter().map(|s| (s.id, s.trigger)).collect()
 }
 
-/// Rewrite one shortcut's binding live, but only if `setup-keys` already wrote
-/// it (so we never create a half-entry). Returns whether gsettings was touched.
 pub fn set_one(id: &str, accel: &str) -> anyhow::Result<bool> {
     let path = path_for(id);
     if !parse_list(&gget(BASE, "custom-keybindings")?).contains(&path) {
@@ -65,7 +47,6 @@ pub fn set_one(id: &str, accel: &str) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-/// Keep the user's own custom keybindings, drop any stale LMA ones, add ours.
 pub fn merge(current: &[String], ours: &[String]) -> Vec<String> {
     let mut out: Vec<String> =
         current.iter().filter(|p| !p.contains("/lma-")).cloned().collect();
@@ -77,12 +58,10 @@ pub fn merge(current: &[String], ours: &[String]) -> Vec<String> {
     out
 }
 
-/// A GVariant string literal, single-quoted with `\` and `'` escaped.
 fn gvar_str(s: &str) -> String {
     format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// A GVariant `as` array literal: `['a', 'b']` (or `@as []` when empty).
 fn gvar_list(paths: &[String]) -> String {
     if paths.is_empty() {
         return "@as []".to_owned();
@@ -91,7 +70,6 @@ fn gvar_list(paths: &[String]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-/// Parse what `gsettings get … custom-keybindings` prints back.
 fn parse_list(s: &str) -> Vec<String> {
     let s = s.trim().strip_prefix("@as ").unwrap_or(s.trim());
     let inner = s.trim().trim_start_matches('[').trim_end_matches(']');
@@ -122,9 +100,6 @@ fn gget(schema: &str, key: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Write every LMA shortcut as a GNOME custom keybinding. Returns the entries
-/// written so the caller can report them. Needs a live GNOME session with
-/// `gsettings`.
 pub fn apply(cfg: &Config) -> anyhow::Result<Vec<Entry>> {
     let entries = entries(cfg);
     for e in &entries {
@@ -139,7 +114,6 @@ pub fn apply(cfg: &Config) -> anyhow::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Remove LMA's shortcuts, keeping the user's own.
 pub fn clear(cfg: &Config) -> anyhow::Result<usize> {
     let entries = entries(cfg);
     let current = parse_list(&gget(BASE, "custom-keybindings")?);
@@ -166,7 +140,6 @@ mod tests {
         assert!(ask.command.ends_with(" ask"), "command runs the `ask` action: {}", ask.command);
         assert_eq!(ask.accel, "<Control><Alt>space", "the config trigger is already a GNOME accel");
         assert!(ask.name.starts_with("LMA: "));
-        // every command's action is a word the control socket understands
         for e in &es {
             let action = e.command.rsplit(' ').next().expect("an action word");
             assert!(crate::control::Command::parse(action).is_some(), "{}", e.command);
@@ -183,7 +156,6 @@ mod tests {
         assert!(merged.contains(&foreign.to_owned()), "the user's own shortcut is kept");
         assert!(!merged.iter().any(|p| p.contains("/lma-old/")), "the stale LMA entry is dropped");
         assert!(merged.contains(&path_for("ask")) && merged.contains(&path_for("solve")));
-        // idempotent: applying twice does not duplicate
         assert_eq!(merge(&merged, &ours), merged);
     }
 

@@ -153,6 +153,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .iconbtn .ic{width:15px;height:15px}.iconbtn .ic svg{width:15px;height:15px}
 .iconbtn.ok{color:var(--good);border-color:var(--good-weak);background:var(--good-weak)}
 .iconbtn.bad{color:var(--rec);border-color:var(--rec-weak);background:var(--rec-weak)}
+.iconbtn.danger:hover{color:var(--rec);border-color:var(--rec-weak);background:var(--rec-weak)}
 .iconbtn:disabled{cursor:default}
 .fstat{width:18px;height:18px}.fstat.ok{color:var(--good)}.fstat.no{color:var(--mute)}.fstat svg{width:18px;height:18px}
 .addrow{display:flex;gap:7px;align-items:center;padding:10px 14px;border-top:1px solid var(--line-soft)}.addrow .inp{flex:1;min-width:0;width:auto}
@@ -553,10 +554,8 @@ function enterCustom(w,sel,v){if(w.style.display==="none")return;var box=documen
 
 
 
-document.querySelectorAll("[data-histdel]").forEach(function(b){b.addEventListener("click",function(){var li=b.closest(".li");li.style.transition="opacity .18s";li.style.opacity="0";setTimeout(function(){li.remove();},180);});});
-document.querySelectorAll("[data-histredo]").forEach(function(b){b.addEventListener("click",function(){if(b.disabled)return;setBusy(b);setTimeout(function(){setRes(b,"retr");},1400);});});
 
-var uc=document.querySelector("[data-updcheck]");if(uc)uc.addEventListener("click",function(){setBusy(uc);setTimeout(function(){setRes(uc,"check","ok");uc.title=lang==="en"?"Up to date":"Актуально";},1200);});
+var uc=document.querySelector("[data-updcheck]");if(uc)uc.addEventListener("click",function(){if(uc.disabled)return;setBusy(uc);setTimeout(function(){setRes(uc,"check","ok");uc.title=lang==="en"?"Up to date":"Актуально";setTimeout(function(){setRes(uc,"refresh");uc.title=lang==="en"?"Check for updates":"Проверить обновления";},1800);},900);});
 var orb=document.querySelector("[data-openrepo]");if(orb){orb.title=lang==="en"?"Open repository":"Открыть репозиторий";orb.addEventListener("click",function(){if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("open-repo");});}
 
 var MACTXT={Alt:"Opt",Meta:"Cmd"};
@@ -667,8 +666,8 @@ renderKeys("linux");
     var ct=document.createElement("div");ct.className="ct";
     var open=document.createElement("button");open.className="iconbtn";open.title=lang==="en"?"Open folder":"Открыть папку";open.appendChild(iconEl("folder"));
     open.addEventListener("click",function(){if(post)post("open-session "+s.name);});
-    var del=document.createElement("button");del.className="iconbtn";del.title=lang==="en"?"Delete":"Удалить";del.appendChild(iconEl("trash"));
-    del.addEventListener("click",function(){if(s.live)return;askConfirm({ru:"Удалить запись созвона?",en:"Delete this session?"},{ru:(s.title||s.name)+" будет удалён с диска без возврата.",en:(s.title||s.name)+" will be permanently deleted from disk."},function(){if(post)post("delete-session "+s.name);li.remove();});});
+    var del=document.createElement("button");del.className="iconbtn danger";del.title=lang==="en"?"Delete":"Удалить";del.appendChild(iconEl("trash"));
+    del.addEventListener("click",function(){if(s.live)return;if(post)post("delete-session "+s.name);li.style.transition="opacity .16s";li.style.opacity="0";setTimeout(function(){li.remove();},160);});
     ct.append(open,del);li.append(ld,ct);return li;
   }
   function renderHist(list){

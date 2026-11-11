@@ -312,7 +312,6 @@ mod tests {
         s.apply(&mut cfg);
         assert_eq!(cfg.hotkeys.ask, "<Control><Alt>x");
         assert_eq!(cfg.hotkeys.solve, Config::default().hotkeys.solve, "others untouched");
-        // an unknown id is ignored, not a panic
         let bad = Settings { hotkeys: [("nope".to_owned(), "x".to_owned())].into(), ..Settings::default() };
         let mut cfg2 = Config::default();
         bad.apply(&mut cfg2);
