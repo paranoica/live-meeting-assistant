@@ -243,7 +243,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник промпта<span class="help" data-tip="Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.">?</span></div></div><div class="ct"><div class="seg" data-prompt><button aria-pressed="true">Системный</button><button aria-pressed="false">Свой</button></div></div></div>
-          <div class="li stack"><textarea class="inp" data-promptbox disabled placeholder="Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную."></textarea><div class="ct" style="justify-content:space-between;width:100%"><span style="display:inline-flex;align-items:center;gap:7px"><button class="btn"><span class="ic" data-i="user"></span>О себе…</button><span class="help" data-tip="Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.">?</span></span><span class="val">0 / 10000</span></div></div>
+          <div class="li stack"><textarea class="inp" data-promptbox disabled placeholder="Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную."></textarea><div class="ct" style="justify-content:space-between;width:100%"><span style="display:inline-flex;align-items:center;gap:7px"><button class="btn" data-aboutbtn><span class="ic" data-i="user"></span>О себе…</button><span class="help" data-tip="Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.">?</span></span><span class="val">0 / 10000</span></div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat ok" data-i="check" title="Файл загружен"></span><button class="btn">Выбрать файл…</button></div></div>
@@ -598,7 +598,7 @@ renderKeys("linux");
   var ENG_IDX={hybrid:0,whisper:1,parakeet:2}, IDX_ENG=["hybrid","whisper","parakeet"];
   var SLANG_IDX={auto:0,ru:1,en:2}, IDX_SLANG=["auto","ru","en"];
   var WAIT_IDX={final:0,draft:1,speculate:2}, IDX_WAIT=["final","draft","speculate"];
-  var loading=false, touched={};
+  var loading=false, touched={}, aboutVal="";
   function q(s){return document.querySelector(s);}
   function setSeg(g,i){if(!g)return;g.querySelectorAll("button").forEach(function(b,idx){b.setAttribute("aria-pressed",idx===i?"true":"false");});if(typeof seg==="function")seg(g);}
   function segIdx(g){var bs=[].slice.call(g.querySelectorAll("button"));return bs.findIndex(function(b){return b.getAttribute("aria-pressed")==="true";});}
@@ -633,6 +633,7 @@ renderKeys("linux");
       });
     }
     if(d.system){var sys=d.system;function inf(k,v){var el=q('[data-info='+k+']');if(el&&v!=null&&v!=='')el.textContent=v;}inf('version',sys.version);inf('os',sys.os);inf('cpu',sys.cpu);inf('gpu',sys.gpu);inf('ram',sys.ram);var pl=q('[data-info=platform]');if(pl){var ss=sys.session?sys.session.charAt(0).toUpperCase()+sys.session.slice(1):'';pl.textContent='GNOME'+(ss?' / '+ss:'');}}
+    if(d.about!=null)aboutVal=d.about;
     if(d.sessions)renderHist(d.sessions);
     loading=false;
   }
@@ -671,6 +672,7 @@ renderKeys("linux");
     if(touched.dictionaries){var dc=q('[data-set=dictionaries]'); if(dc){var arr=[]; dc.querySelectorAll('input[data-dict]').forEach(function(c){if(c.checked)arr.push(c.getAttribute('data-dict'));}); o.dictionaries=arr;}}
     if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
     ["preset","answer_language","answer_format"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
+    if(touched.about){o.about=aboutVal;}
     if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cust=row.querySelector('.custbox .cust');var m=null;if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
     return o;
   }
@@ -683,6 +685,26 @@ renderKeys("linux");
   window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+r.name+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
   var hFolder=q('[data-histfolder]'); if(hFolder)hFolder.addEventListener("click",function(){if(post)post("open-sessions");});
   var hRefresh=q('[data-histrefresh]'); if(hRefresh)hRefresh.addEventListener("click",function(){if(post)post("ready");});
+  function editAbout(){
+    var en=lang==="en";
+    var ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;z-index:999;transition:background .17s ease";
+    var box=document.createElement("div");box.style.cssText="background:var(--card,#141922);border:1px solid var(--line,#2a313c);border-radius:14px;padding:18px;width:460px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,.65);opacity:0;transform:translateY(8px) scale(.97);transition:opacity .16s ease,transform .19s cubic-bezier(.2,.85,.25,1)";
+    var h=document.createElement("div");h.textContent=en?"About me":"О себе";h.style.cssText="font-size:15px;font-weight:600;margin-bottom:4px";
+    var m=document.createElement("div");m.textContent=en?"A short bio: name, experience, key projects. The AI uses it to answer in your voice.":"Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.";m.style.cssText="color:var(--faint,#8a93a0);font-size:12.5px;line-height:1.4;margin-bottom:12px";
+    var ta=document.createElement("textarea");ta.className="inp";ta.value=aboutVal;ta.maxLength=10000;ta.style.cssText="width:100%;min-height:150px;max-height:48vh;resize:vertical;line-height:1.5";
+    var cnt=document.createElement("div");cnt.className="val";cnt.style.cssText="text-align:right;margin:6px 0 12px";function upd(){cnt.textContent=ta.value.length+" / 10000";}upd();ta.addEventListener("input",upd);
+    var row=document.createElement("div");row.style.cssText="display:flex;gap:8px;justify-content:flex-end";
+    var cancel=document.createElement("button");cancel.textContent=en?"Cancel":"Отмена";cancel.className="btn";
+    var save=document.createElement("button");save.textContent=en?"Save":"Сохранить";save.className="btn";save.style.background="var(--accent,#5b9dff)";save.style.color="#0b0f16";
+    row.append(cancel,save);box.append(h,m,ta,cnt,row);ov.appendChild(box);document.body.appendChild(ov);
+    requestAnimationFrame(function(){ov.style.background="rgba(0,0,0,.45)";box.style.opacity="1";box.style.transform="none";});
+    function close(){ov.style.background="rgba(0,0,0,0)";box.style.opacity="0";box.style.transform="translateY(8px) scale(.97)";setTimeout(function(){ov.remove();},180);}
+    cancel.addEventListener("click",close);
+    ov.addEventListener("click",function(e){if(e.target===ov)close();});
+    save.addEventListener("click",function(){aboutVal=ta.value;touched.about=true;push();close();});
+    ta.focus();
+  }
+  var aboutBtn=q('[data-aboutbtn]'); if(aboutBtn)aboutBtn.addEventListener("click",editAbout);
   ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});

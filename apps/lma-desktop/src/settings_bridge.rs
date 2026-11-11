@@ -120,6 +120,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "preset": cfg.llm.preset,
         "answer_language": cfg.llm.answer_language,
         "answer_format": cfg.llm.answer_format,
+        "about": cfg.llm.about,
         "order": cfg.llm.order,
         "providers": cfg.llm.providers.iter().map(|p| json!({
             "name": p.name,
@@ -201,6 +202,9 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     {
         s.answers_mut().answer_format = (af != base.llm.answer_format).then_some(af);
     }
+    if let Some(a) = v.get("about").and_then(Value::as_str) {
+        s.answers_mut().about = (a != base.llm.about).then(|| a.to_owned());
+    }
     if let Some(models) = v.get("models").and_then(Value::as_object) {
         for (name, mv) in models {
             let Some(m) = mv.as_str() else { continue };
@@ -263,12 +267,13 @@ mod tests {
     fn answers_fields_round_trip_and_defaults_are_not_stored() {
         let base = Config::default();
         let path = tmp("answers");
-        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed" })
+        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed", "about": "Go backend, 5 years" })
             .to_string();
         let s = save_general(&base, &path, &page).unwrap();
         assert_eq!(s.answers.preset.as_deref(), Some("sales"));
         assert_eq!(s.answers.answer_language, Some(AnswerLanguage::Ru));
         assert_eq!(s.answers.answer_format, Some(AnswerFormat::Detailed));
+        assert_eq!(s.answers.about.as_deref(), Some("Go backend, 5 years"));
 
         let same = json!({ "preset": base.llm.preset, "answer_format": "brief" }).to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
