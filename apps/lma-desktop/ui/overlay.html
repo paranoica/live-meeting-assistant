@@ -644,9 +644,17 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       }
     }
   }
+  function applyHotkeys(map) {
+    if (!map) return;
+    document.querySelectorAll("#toolbar .seg[data-cmd]").forEach(function (seg) {
+      var k = seg.querySelector(".lab .k"), cmd = seg.getAttribute("data-cmd");
+      if (k && map[cmd]) k.textContent = map[cmd];
+    });
+  }
   function fullRender() {
     if (!s) return;
     document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
+    applyHotkeys(s.hotkeys);
     renderSubs(); renderAnswers(); updateEmpty(); tick();
   }
 
