@@ -24,6 +24,15 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "preset": cfg.llm.preset,
         "answer_language": cfg.llm.answer_language,
         "answer_format": cfg.llm.answer_format,
+        "order": cfg.llm.order,
+        "providers": cfg.llm.providers.iter().map(|p| json!({
+            "name": p.name,
+            "model": p.model,
+            "env": p.api_key_env,
+            "images": p.images,
+            "local": lma_core::local::is_ollama(p),
+            "has_key": lma_core::llm::resolve_key(p).ok().flatten().is_some(),
+        })).collect::<Vec<Value>>(),
     })
     .to_string()
 }
@@ -94,6 +103,22 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     {
         s.answers_mut().answer_format = (af != base.llm.answer_format).then_some(af);
     }
+    if let Some(models) = v.get("models").and_then(Value::as_object) {
+        for (name, mv) in models {
+            let Some(m) = mv.as_str() else { continue };
+            let base_model =
+                base.llm.providers.iter().find(|p| &p.name == name).map(|p| p.model.as_str());
+            if base_model == Some(m) {
+                s.models.remove(name);
+            } else {
+                s.models.insert(name.clone(), m.to_owned());
+            }
+        }
+    }
+    if let Some(ord) = v.get("order").and_then(Value::as_array) {
+        let o: Vec<String> = ord.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect();
+        s.order = (!o.is_empty() && o != base.llm.order).then_some(o);
+    }
 
     s.save(path)?;
     Ok(s)
@@ -151,6 +176,40 @@ mod tests {
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!((s2.answers.preset, s2.answers.answer_format), (None, None));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn prov(name: &str, model: &str) -> lma_core::llm::ProviderConfig {
+        serde_json::from_value(json!({ "name": name, "kind": "openai", "model": model })).unwrap()
+    }
+
+    #[test]
+    fn provider_models_and_order_round_trip() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("claude", "opus"), prov("ollama", "gemma")];
+        base.llm.order = vec!["claude".into(), "ollama".into()];
+        let path = tmp("models");
+        let page = json!({ "models": { "claude": "sonnet" }, "order": ["ollama", "claude"] })
+            .to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.models.get("claude").map(String::as_str), Some("sonnet"));
+        assert_eq!(s.order, Some(vec!["ollama".to_owned(), "claude".to_owned()]));
+
+        let same = json!({ "models": { "claude": "opus" } }).to_string();
+        let s2 = save_general(&base, &path, &same).unwrap();
+        assert_eq!(s2.models.get("claude"), None, "a model equal to the config is not an override");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn current_json_lists_the_configured_providers() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("claude", "opus")];
+        let v: Value = serde_json::from_str(&current_general_json(&base, &tmp("prov"))).unwrap();
+        let ps = v["providers"].as_array().unwrap();
+        assert_eq!(ps.len(), 1);
+        assert_eq!(ps[0]["name"], "claude");
+        assert_eq!(ps[0]["model"], "opus");
+        assert_eq!(ps[0]["has_key"], false);
     }
 
     #[test]

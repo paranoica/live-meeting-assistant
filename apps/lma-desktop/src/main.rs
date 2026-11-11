@@ -33,6 +33,8 @@ enum UserEvent {
     SettingsDrag,
     SettingsResetView,
     SettingsResetAll,
+    SettingsTest(String),
+    SettingsTestResult(String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -87,6 +89,12 @@ fn open_settings(
             let _ = proxy.send_event(UserEvent::SettingsResetAll);
         } else if let Some(json) = body.strip_prefix("settings ") {
             let _ = proxy.send_event(UserEvent::SettingsSave(json.to_owned()));
+        } else if let Some(rest) = body.strip_prefix("save-key ") {
+            let (var, key) = rest.split_once(' ').unwrap_or((rest, ""));
+            let key = key.trim();
+            lma_core::save_key(var.to_owned(), (!key.is_empty()).then(|| key.to_owned()));
+        } else if let Some(name) = body.strip_prefix("test-provider ") {
+            let _ = proxy.send_event(UserEvent::SettingsTest(name.trim().to_owned()));
         }
     };
     #[cfg(target_os = "linux")]
@@ -441,6 +449,25 @@ fn main() -> anyhow::Result<()> {
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsTest(name)) => {
+                if let Some(p) = base_ui.llm.providers.iter().find(|p| p.name == name).cloned() {
+                    let proxy = proxy.clone();
+                    rt.spawn(async move {
+                        let (ok, msg) = match lma_core::llm::check_connection(&p).await {
+                            Ok(()) => (true, String::new()),
+                            Err(e) => (false, e),
+                        };
+                        let payload =
+                            serde_json::json!({ "name": p.name, "ok": ok, "msg": msg }).to_string();
+                        let _ = proxy.send_event(UserEvent::SettingsTestResult(payload));
+                    });
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsTestResult(json)) => {
+                if let Some((_, wv)) = &settings {
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.testResult({json})"));
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {

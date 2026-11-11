@@ -21,3 +21,7 @@ pub mod web;
 pub mod wer;
 
 pub(crate) use lma_platform::secrets as keys;
+
+pub fn save_key(var: String, key: Option<String>) {
+    keys::Saver::default().save(var, key, || {});
+}
