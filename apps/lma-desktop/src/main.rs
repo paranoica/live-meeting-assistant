@@ -364,7 +364,7 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::OverlayRects(r)) => {
                 #[cfg(target_os = "linux")]
-                if clickable.get() {
+                {
                     let parsed = parse_rects(&r);
                     if *rects.borrow() != parsed {
                         *rects.borrow_mut() = parsed.clone();
@@ -423,10 +423,7 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::Shell(e)) => match e {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
-                    let _ = webview.evaluate_script(
-                        "document.getElementById('qpill').classList.add('show');\
-                         document.getElementById('qinput').focus();",
-                    );
+                    let _ = webview.evaluate_script("window.__lma.ask()");
                 }
                 ShellEvent::ShotHide => {
                     visible = false;
@@ -443,11 +440,6 @@ fn main() -> anyhow::Result<()> {
                 ShellEvent::Focus => {
                     let on = !clickable.get();
                     clickable.set(on);
-                    #[cfg(target_os = "linux")]
-                    if !on {
-                        rects.borrow_mut().clear();
-                        apply_window_region(&window, &[]);
-                    }
                     let _ = webview.evaluate_script(&format!("window.__lma.focus({on})"));
                 }
                 ShellEvent::OpenSettings => match &settings {
