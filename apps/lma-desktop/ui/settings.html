@@ -362,15 +362,15 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="head"><h2>Информация</h2></div>
       <div class="body">
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Версия</div></div><div class="ct"><span class="val">0.1.0</span><button class="iconbtn" data-updcheck title="Проверить обновления"><span class="ic" data-i="refresh"></span></button></div></div>
+          <div class="li"><div class="ld"><div class="t">Версия</div></div><div class="ct"><span class="val" data-info="version">0.1.0</span><button class="iconbtn" data-updcheck title="Проверить обновления"><span class="ic" data-i="refresh"></span></button></div></div>
           <div class="li"><div class="ld"><div class="t">Репозиторий</div></div><div class="ct"><span class="val">github.com/paranoica/live-meeting-assistant</span><button class="iconbtn" data-openlog title="Открыть лог"><span class="ic" data-i="ext"></span></button></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Платформа</div></div><div class="ct"><span class="val">GNOME / Wayland</span></div></div>
-          <div class="li"><div class="ld"><div class="t">Операционная система</div></div><div class="ct"><span class="val">Arch Linux</span></div></div>
-          <div class="li"><div class="ld"><div class="t">Процессор</div></div><div class="ct"><span class="val">AMD Ryzen 7 5800X · 8 ядер</span></div></div>
-          <div class="li"><div class="ld"><div class="t">Видеокарта</div></div><div class="ct"><span class="val">NVIDIA RTX 3060 · 12 ГБ</span></div></div>
-          <div class="li"><div class="ld"><div class="t">Оперативная память</div></div><div class="ct"><span class="val">32 ГБ</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Платформа</div></div><div class="ct"><span class="val" data-info="platform">GNOME / Wayland</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Операционная система</div></div><div class="ct"><span class="val" data-info="os">—</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Процессор</div></div><div class="ct"><span class="val" data-info="cpu">—</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Видеокарта</div></div><div class="ct"><span class="val" data-info="gpu">—</span></div></div>
+          <div class="li"><div class="ld"><div class="t">Оперативная память</div></div><div class="ct"><span class="val" data-info="ram">—</span></div></div>
         </div></div>
       </div>
     </section>
@@ -520,7 +520,7 @@ var PH={
 
 function firstText(el){for(var n=el.firstChild;n;n=n.nextSibling){if(n.nodeType===3&&n.nodeValue.trim())return n;}return null;}
 var TXT=[],TIPS=[],PHS=[],OPTS=[],RELABEL=[];
-function regText(el){if(el.closest(".seg-lang"))return;if(el.hasAttribute&&el.hasAttribute("data-grant"))return;var n=firstText(el);if(!n)return;var k=n.nodeValue.trim();if(DICT[k]!=null)TXT.push({node:n,ru:n.nodeValue,en:DICT[k]});}
+function regText(el){if(el.closest(".seg-lang"))return;if(el.hasAttribute&&(el.hasAttribute("data-grant")||el.hasAttribute("data-info")))return;var n=firstText(el);if(!n)return;var k=n.nodeValue.trim();if(DICT[k]!=null)TXT.push({node:n,ru:n.nodeValue,en:DICT[k]});}
 [".nav .lab",".li .t",".li .s",".pickhead .t",".pickhead .s",".pick .pt",".pick .ps",".btn",".padd",".pchip",".chip",".about",".val",".srow .nm",".srow .size",".seg button"].forEach(function(sel){document.querySelectorAll(sel).forEach(regText);});
 document.querySelectorAll("[data-tip]").forEach(function(el){var k=el.getAttribute("data-tip");if(TIP[k]!=null)TIPS.push({el:el,ru:k,en:TIP[k]});});
 document.querySelectorAll("[placeholder]").forEach(function(el){var k=el.getAttribute("placeholder");if(PH[k]!=null)PHS.push({el:el,ru:k,en:PH[k]});});
@@ -640,6 +640,7 @@ renderKeys("linux");
         var ms=row.querySelector('select.mdl'); if(ms&&p.model){for(var mi=0;mi<ms.options.length;mi++){if(ms.options[mi].textContent.trim()===p.model){setDrop(ms,mi);break;}}}
       });
     }
+    if(d.system){var sys=d.system;function inf(k,v){var el=q('[data-info='+k+']');if(el&&v!=null&&v!=='')el.textContent=v;}inf('version',sys.version);inf('os',sys.os);inf('cpu',sys.cpu);inf('gpu',sys.gpu);inf('ram',sys.ram);var pl=q('[data-info=platform]');if(pl){var ss=sys.session?sys.session.charAt(0).toUpperCase()+sys.session.slice(1):'';pl.textContent='GNOME'+(ss?' / '+ss:'');}}
     loading=false;
   }
 

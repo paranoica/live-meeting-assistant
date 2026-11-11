@@ -4,6 +4,62 @@ use lma_core::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFo
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
+fn gpu_name() -> Option<String> {
+    if let Ok(out) = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=name,memory.total", "--format=csv,noheader"])
+        .output()
+        && out.status.success()
+    {
+        let s = String::from_utf8_lossy(&out.stdout);
+        if let Some(t) = s.lines().next().map(str::trim).filter(|t| !t.is_empty()) {
+            return Some(t.replace(", ", " · "));
+        }
+    }
+    if let Ok(out) = std::process::Command::new("lspci").output() {
+        let s = String::from_utf8_lossy(&out.stdout);
+        if let Some(name) = s
+            .lines()
+            .find(|l| l.contains("VGA") || l.contains("3D controller"))
+            .and_then(|line| line.split(": ").nth(1))
+        {
+            return Some(name.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn system_info() -> &'static Value {
+    static SYS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SYS.get_or_init(|| {
+        let line = |file: &str, key: &str| {
+            std::fs::read_to_string(file).ok().and_then(|s| {
+                s.lines()
+                    .find_map(|l| l.strip_prefix(key).map(|v| v.trim_start_matches(':').trim().to_owned()))
+            })
+        };
+        let os = line("/etc/os-release", "PRETTY_NAME")
+            .map(|v| v.trim_matches('"').to_owned())
+            .unwrap_or_else(|| std::env::consts::OS.to_owned());
+        let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+        let cpu = match line("/proc/cpuinfo", "model name") {
+            Some(m) => format!("{m} · {cores} cores"),
+            None => format!("{cores} cores"),
+        };
+        let ram = line("/proc/meminfo", "MemTotal")
+            .and_then(|v| v.trim_end_matches("kB").trim().parse::<u64>().ok())
+            .map(|kb| format!("{:.0} GB", kb as f64 / 1024.0 / 1024.0));
+        let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+        json!({
+            "os": os,
+            "cpu": cpu,
+            "ram": ram,
+            "gpu": gpu_name(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "session": session,
+        })
+    })
+}
+
 pub fn current_general_json(base: &Config, path: &Path) -> String {
     let cfg = Settings::load(path).merged(base).unwrap_or_else(|_| base.clone());
     json!({
@@ -33,6 +89,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "local": lma_core::local::is_ollama(p),
             "has_key": lma_core::llm::resolve_key(p).ok().flatten().is_some(),
         })).collect::<Vec<Value>>(),
+        "system": system_info(),
     })
     .to_string()
 }
