@@ -263,6 +263,17 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
             }
         }
     }
+    if let Some(imgs) = v.get("images").and_then(Value::as_object) {
+        for (name, iv) in imgs {
+            let Some(on) = iv.as_bool() else { continue };
+            let base_img = base.llm.providers.iter().find(|p| &p.name == name).map(|p| p.images);
+            if base_img == Some(on) {
+                s.images.remove(name);
+            } else {
+                s.images.insert(name.clone(), on);
+            }
+        }
+    }
     if let Some(ord) = v.get("order").and_then(Value::as_array) {
         let o: Vec<String> = ord.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect();
         s.order = (!o.is_empty() && o != base.llm.order).then_some(o);
@@ -346,6 +357,23 @@ mod tests {
         let same = json!({ "models": { "claude": "opus" } }).to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!(s2.models.get("claude"), None, "a model equal to the config is not an override");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn provider_images_flag_round_trips_and_applies() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("claude", "opus"), prov("gemini", "2.5")];
+        let def = base.llm.providers[0].images;
+        let path = tmp("images");
+        let page = json!({ "images": { "claude": !def, "gemini": def } }).to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.images.get("claude"), Some(&!def), "a changed flag is stored");
+        assert_eq!(s.images.get("gemini"), None, "a flag equal to the config is not stored");
+        let mut cfg = base.clone();
+        s.apply(&mut cfg);
+        assert_eq!(cfg.llm.providers[0].images, !def, "apply flips the provider's images flag");
+        assert_eq!(cfg.llm.providers[1].images, def, "the untouched provider keeps its flag");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

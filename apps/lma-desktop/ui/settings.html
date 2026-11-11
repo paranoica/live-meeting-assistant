@@ -141,6 +141,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 
 .prov .ct{gap:7px;flex-wrap:nowrap}.prov .mdl{width:168px}
 .prov .key{width:150px;flex:1;min-width:0}
+.prov{cursor:default}.prov .grip{display:inline-grid;place-items:center;width:18px;height:22px;color:var(--faint);cursor:grab;flex:none;margin-right:-4px}.prov .grip:active{cursor:grabbing}.prov .grip .ic{width:16px;height:16px}
+.prov.drag{opacity:.45}.prov.over{box-shadow:inset 0 2px 0 var(--accent)}
+.prov .imgsw{margin-left:2px}
 .custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
 .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;border:1px solid var(--line);background:var(--inset);color:var(--faint);cursor:pointer;flex:none;transition:background-color .15s,border-color .15s,color .15s}
 .iconbtn:hover{border-color:#333c47;color:var(--fg);background:var(--row-hov)}.iconbtn:active{transform:scale(.94)}
@@ -249,12 +252,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
     <section class="pane" data-pane="models" hidden>
       <div class="head"><h2>Модели</h2></div>
       <div class="body">
-        <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Основная модель<span class="help" data-tip="Главная модель, которая отвечает на запросы.">?</span></div></div><div class="ct"><select class="sel wide" data-custom><option selected>claude-opus-5-5</option><option>claude-sonnet-5-5</option><option>gpt-5</option><option>gemini-2.5-pro</option><option>deepseek-reasoner</option><option>grok-4</option><option>Своя модель…</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Резервная модель<span class="help" data-tip="Подключается, если основная недоступна или вернула ошибку.">?</span></div></div><div class="ct"><select class="sel wide" data-custom><option>Нет</option><option selected>gpt-5</option><option>claude-sonnet-5-5</option><option>gemini-2.5-flash</option><option>deepseek-chat</option><option>Своя модель…</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Локальная резервная<span class="help" data-tip="Запускается офлайн, если нет интернета или облачные модели недоступны.">?</span></div></div><div class="ct"><select class="sel wide"><option>Нет</option><option selected>gemma3:4b</option><option>qwen2.5:7b</option><option>llama3.1:8b</option></select></div></div>
-        </div></div>
-        <div class="grp"><div class="list">
+        <div class="grp">
+          <div class="pickhead"><div class="t">Провайдеры и приоритет</div><div class="s">Перетащите строки: кто выше — к тому обращаемся первым. Тумблер — отправлять ли этому провайдеру скриншот экрана.</div></div>
+          <div class="list" data-provlist>
           <div class="li prov" data-provider="claude"><div class="ld"><div class="t">claude</div></div><div class="ct"><select class="sel mdl" data-custom><option>claude-opus-5-5</option><option>claude-sonnet-5-5</option><option>claude-haiku-5-5</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="openai"><div class="ld"><div class="t">openai</div></div><div class="ct"><select class="sel mdl" data-custom><option>gpt-5</option><option>gpt-5-mini</option><option>gpt-5-nano</option><option>o4-mini</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="gemini"><div class="ld"><div class="t">gemini</div></div><div class="ct"><select class="sel mdl" data-custom><option>gemini-2.5-pro</option><option>gemini-2.5-flash</option><option>gemini-2.0-flash</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
@@ -438,7 +438,8 @@ var DICT={
   "Как в разговоре":"As in the call","Русский":"Russian",
   "Краткие тезисы":"Brief points","Развернуто":"Detailed","По-человечески":"Natural speech",
   "Гибрид":"Hybrid","Только Whisper":"Whisper only","Только Parakeet":"Parakeet only","Авто":"Auto",
-  "Основная модель":"Primary model","Резервная модель":"Fallback model","Локальная резервная":"Local fallback",
+  "Провайдеры и приоритет":"Providers and priority",
+  "Перетащите строки: кто выше — к тому обращаемся первым. Тумблер — отправлять ли этому провайдеру скриншот экрана.":"Drag the rows: the higher one is tried first. The toggle sends the screen capture to that provider.",
   "Движок локальных моделей":"Local model runtime","Файл…":"File…",
   "Своя модель…":"Custom model…","Нет":"None",
   "Операционная система":"Operating system","Процессор":"Processor","Видеокарта":"Graphics card","Оперативная память":"Memory",
@@ -575,7 +576,9 @@ renderKeys("linux");
   var ENG_IDX={hybrid:0,whisper:1,parakeet:2}, IDX_ENG=["hybrid","whisper","parakeet"];
   var SLANG_IDX={auto:0,ru:1,en:2}, IDX_SLANG=["auto","ru","en"];
   var WAIT_IDX={final:0,draft:1,speculate:2}, IDX_WAIT=["final","draft","speculate"];
-  var loading=false, touched={}, aboutVal="";
+  var loading=false, touched={}, aboutVal="", provAll=[];
+  function reorderProv(order){var list=q('[data-provlist]');if(!list)return;order.forEach(function(nm){var row=list.querySelector('.prov[data-provider="'+nm+'"]');if(row)list.appendChild(row);});}
+  function provOrder(){var shown=[];document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(r){if(r.style.display!=='none')shown.push(r.getAttribute('data-provider'));});var hidden=provAll.filter(function(n){return shown.indexOf(n)<0;});return shown.concat(hidden);}
   function q(s){return document.querySelector(s);}
   function setSeg(g,i){if(!g)return;g.querySelectorAll("button").forEach(function(b,idx){b.setAttribute("aria-pressed",idx===i?"true":"false");});if(typeof seg==="function")seg(g);}
   function segIdx(g){var bs=[].slice.call(g.querySelectorAll("button"));return bs.findIndex(function(b){return b.getAttribute("aria-pressed")==="true";});}
@@ -597,6 +600,7 @@ renderKeys("linux");
     var wd=q('[data-set=words]'); if(wd&&d.words!=null){wd.value=d.words;}
     ["preset","answer_language","answer_format"].forEach(function(k){var sel=q('[data-set='+k+']'); if(sel&&d[k]!=null)setDropId(sel,d[k]);});
     if(d.providers){
+      provAll=d.providers.map(function(p){return p.name;});
       var provs={}; d.providers.forEach(function(p){provs[p.name]=p;});
       document.querySelectorAll('.prov[data-provider]').forEach(function(row){
         var nm=row.getAttribute('data-provider'), p=provs[nm];
@@ -607,7 +611,9 @@ renderKeys("linux");
         var sb=row.querySelector('[data-save]'); if(sb)setRes(sb,p.has_key?'check':'save',p.has_key?'ok':'');
         var tb=row.querySelector('[data-test]'); if(tb)setRes(tb,'plug');
         var ms=row.querySelector('select.mdl'); if(ms&&p.model){for(var mi=0;mi<ms.options.length;mi++){if(ms.options[mi].textContent.trim()===p.model){setDrop(ms,mi);break;}}}
+        var it=row.querySelector('[data-img]'); if(it)it.checked=!!p.images;
       });
+      if(d.order&&d.order.length)reorderProv(d.order);
     }
     if(d.system){var sys=d.system;function inf(k,v){var el=q('[data-info='+k+']');if(el&&v!=null&&v!=='')el.textContent=v;}inf('version',sys.version);inf('os',sys.os);inf('cpu',sys.cpu);inf('gpu',sys.gpu);inf('ram',sys.ram);var pl=q('[data-info=platform]');if(pl){var ss=sys.session?sys.session.charAt(0).toUpperCase()+sys.session.slice(1):'';pl.textContent='GNOME'+(ss?' / '+ss:'');}}
     if(d.about!=null)aboutVal=d.about;
@@ -676,6 +682,8 @@ renderKeys("linux");
     if(touched.about){o.about=aboutVal;}
     if(touched.prompt){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
     if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cust=row.querySelector('.custbox .cust');var m=null;if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
+    if(touched.order){o.order=provOrder();}
+    if(touched.images){var im={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-img]');if(t)im[row.getAttribute('data-provider')]=!!t.checked;});o.images=im;}
     return o;
   }
   var timer=null;
@@ -683,6 +691,20 @@ renderKeys("linux");
   window.__lmaSettings={load:applyGeneral};
   document.querySelectorAll('.prov[data-provider] [data-save]').forEach(function(btn){btn.addEventListener("click",function(){var row=btn.closest(".prov");var env=row.getAttribute("data-env");if(!env||!post)return;var ki=row.querySelector(".key");var key=ki?ki.value.trim():"";post("save-key "+env+" "+key);setRes(btn,"check","ok");if(ki){ki.value="";ki.placeholder=key?"••••••••••••":"API-ключ";}});});
   document.querySelectorAll('.prov[data-provider] [data-test]').forEach(function(btn){btn.addEventListener("click",function(){if(!post)return;var row=btn.closest(".prov");setBusy(btn);post("test-provider "+row.getAttribute("data-provider"));});});
+  (function(){
+    var list=q('[data-provlist]'); if(!list)return; var dragRow=null;
+    function clearOver(){list.querySelectorAll('.over').forEach(function(x){x.classList.remove('over');});}
+    document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){
+      if(!row.querySelector('.grip')){var g=document.createElement('span');g.className='grip';g.appendChild(iconEl('grip'));g.title=lang==='en'?'Drag to reorder':'Перетащите, чтобы изменить приоритет';g.setAttribute('draggable','true');row.insertBefore(g,row.firstChild);
+        g.addEventListener('dragstart',function(e){dragRow=row;row.classList.add('drag');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',row.getAttribute('data-provider'));}catch(_){}} );
+        g.addEventListener('dragend',function(){row.classList.remove('drag');clearOver();dragRow=null;});}
+      var ct=row.querySelector('.ct');
+      if(ct&&!row.querySelector('[data-img]')){var lab=document.createElement('label');lab.className='sw imgsw';lab.title=lang==='en'?'Send the screen capture to this provider':'Отправлять этому провайдеру скриншот экрана';var cb=document.createElement('input');cb.type='checkbox';cb.setAttribute('data-img','');var tr=document.createElement('span');tr.className='tr';var kn=document.createElement('span');kn.className='kn';lab.append(cb,tr,kn);ct.appendChild(lab);cb.addEventListener('change',function(){if(loading)return;touched.images=true;push();});}
+      row.addEventListener('dragover',function(e){if(!dragRow)return;e.preventDefault();e.dataTransfer.dropEffect='move';if(dragRow!==row)row.classList.add('over');});
+      row.addEventListener('dragleave',function(){row.classList.remove('over');});
+      row.addEventListener('drop',function(e){if(!dragRow)return;e.preventDefault();row.classList.remove('over');if(dragRow===row)return;var rect=row.getBoundingClientRect();var after=(e.clientY-rect.top)>rect.height/2;list.insertBefore(dragRow,after?row.nextSibling:row);touched.order=true;push();});
+    });
+  })();
   document.querySelectorAll('.prov[data-provider] select.mdl').forEach(function(sel){var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.models=true;setTimeout(push,0);});});});
   window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+r.name+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
   var hFolder=q('[data-histfolder]'); if(hFolder)hFolder.addEventListener("click",function(){if(post)post("open-sessions");});
