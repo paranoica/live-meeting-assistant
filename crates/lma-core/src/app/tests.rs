@@ -1009,7 +1009,18 @@ fn core(cfg: Config) -> Core {
         warmed: None,
         windows: Arc::default(),
         ollama: crate::local::Server::start(),
+        paused: false,
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suppress_input_toggles_the_pause_flag() {
+    let mut c = core(Config::default());
+    assert!(!c.paused, "not paused by default");
+    assert_eq!(c.handle(Command::SuppressInput(true)), "ok");
+    assert!(c.paused);
+    c.handle(Command::SuppressInput(false));
+    assert!(!c.paused);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

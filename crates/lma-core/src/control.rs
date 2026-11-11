@@ -42,6 +42,8 @@ pub enum Command {
     ResetView,
 
     ConfigureKeys,
+
+    SuppressInput(bool),
 }
 
 impl Command {
@@ -133,6 +135,7 @@ impl Command {
             Self::Settings => "settings",
             Self::ResetView => "reset-view",
             Self::ConfigureKeys => "configure-keys",
+            Self::SuppressInput(_) => "suppress-input",
         }
     }
 }

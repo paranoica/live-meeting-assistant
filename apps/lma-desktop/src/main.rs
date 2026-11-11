@@ -51,6 +51,7 @@ enum UserEvent {
     SettingsLocalPull(String),
     SettingsLocalUse(String),
     SettingsRebind(String, String),
+    SettingsSuppress(bool),
 }
 
 fn to_json(u: &Update) -> String {
@@ -187,6 +188,8 @@ fn open_settings(
         {
             let _ = proxy
                 .send_event(UserEvent::SettingsRebind(id.to_owned(), accel.trim().to_owned()));
+        } else if let Some(on) = body.strip_prefix("keys-capture ") {
+            let _ = proxy.send_event(UserEvent::SettingsSuppress(on.trim() == "1"));
         }
     };
     #[cfg(target_os = "linux")]
@@ -532,6 +535,7 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsClose) => {
                 settings = None;
+                let _ = settings_cmd.try_send(Command::SuppressInput(false));
             }
             Event::UserEvent(UserEvent::SettingsDrag) => {
                 if let Some((w, _)) = &settings {
@@ -610,6 +614,9 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsConfigureKeys) => {
                 let _ = settings_cmd.try_send(Command::ConfigureKeys);
+            }
+            Event::UserEvent(UserEvent::SettingsSuppress(on)) => {
+                let _ = settings_cmd.try_send(Command::SuppressInput(on));
             }
             Event::UserEvent(UserEvent::SettingsSetupRefresh) => {
                 let proxy = proxy.clone();

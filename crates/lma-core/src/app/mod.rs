@@ -73,6 +73,8 @@ struct Core {
     windows: Arc<Mutex<std::collections::HashMap<String, usize>>>,
 
     ollama: crate::local::Server,
+
+    paused: bool,
 }
 
 pub fn warmup_enabled() -> bool {
@@ -235,6 +237,7 @@ pub async fn core(
         warmed: None,
         windows: Arc::default(),
         ollama: crate::local::Server::start(),
+        paused: false,
     };
     core.warm_local();
 
@@ -332,7 +335,11 @@ pub async fn core(
         tokio::select! {
             Some((cmd, reply)) = req_rx.recv() => {
                 let quit = cmd == Command::Quit;
-                let text = core.handle(cmd);
+                let text = if core.paused && !quit {
+                    "ok ignored while rebinding".into()
+                } else {
+                    core.handle(cmd)
+                };
                 let _ = reply.send(text);
                 if quit { break; }
             }
@@ -571,6 +578,10 @@ impl Core {
                 }
                 None => "err global shortcuts are off ([hotkeys] portal = false)".into(),
             },
+            Command::SuppressInput(on) => {
+                self.paused = on;
+                "ok".into()
+            }
             Command::ResetView => self.to_shell(ShellEvent::ResetView),
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
             Command::Status => {
