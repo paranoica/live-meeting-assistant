@@ -177,6 +177,8 @@ pub enum AnswerFormat {
 
     Natural,
 
+    Detailed,
+
     Prompt,
 }
 
@@ -223,6 +225,11 @@ impl LlmConfig {
             AnswerFormat::Natural => lines.push(
                 "Answer in a few natural sentences the participant can say out loud; no lists \
                  unless asked."
+                    .to_owned(),
+            ),
+            AnswerFormat::Detailed => lines.push(
+                "Answer in depth: explain the reasoning, cover the main points, edge cases and \
+                 trade-offs; structured and thorough."
                     .to_owned(),
             ),
             AnswerFormat::Prompt => {}
@@ -661,11 +668,17 @@ mod tests {
         assert!(s.contains("say out loud") && !s.contains("at most 5"), "{s}");
         assert!(s.contains("write it in Go"), "{s}");
         assert!(s.contains("backend, 5 years"), "{s}");
+        llm.answer_format = AnswerFormat::Detailed;
+        let s = llm.system();
+        assert!(s.contains("in depth") && !s.contains("say out loud") && !s.contains("at most 5"), "{s}");
         llm.answer_format = AnswerFormat::Prompt;
         llm.code_language = "  ".into();
         let s = llm.system();
         assert!(
-            !s.contains("at most 5") && !s.contains("say out loud") && !s.contains("write it in")
+            !s.contains("at most 5")
+                && !s.contains("say out loud")
+                && !s.contains("in depth")
+                && !s.contains("write it in")
         );
     }
 
