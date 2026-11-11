@@ -348,7 +348,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
     hint.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
     solve.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
-    del.addEventListener("click", function (e) { e.stopPropagation(); subEls.delete(x.id); send("drop-subtitle " + x.id); collapseRemove(b); });
+    del.addEventListener("click", function (e) { e.stopPropagation(); send("drop-subtitle " + x.id); });
     fillBubble(b, x);
     return b;
   }
@@ -428,7 +428,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       if (!inPlace) box.insertBefore(b, prev ? prev.nextSibling : box.firstChild);
       prev = b;
     });
-    subEls.forEach(function (b, id) { if (!seen.has(id)) { b.remove(); subEls.delete(id); } });
+    var allIds = new Set((s.subtitles || []).map(function (x) { return x.id; }));
+    subEls.forEach(function (b, id) { if (!seen.has(id)) { subEls.delete(id); if (allIds.has(id)) b.remove(); else collapseRemove(b); } });
     classifyBubbles();
     if (fresh.length <= 2) fresh.forEach(animateIn);
     capAnswers();
