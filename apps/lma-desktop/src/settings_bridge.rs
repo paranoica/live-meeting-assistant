@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use lma_core::config::{AudioSource, Config};
+use lma_core::config::{AudioSource, Config, WaitFor};
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
@@ -15,6 +15,12 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "remember": cfg.llm.remember,
         "save_sessions": cfg.session.save,
         "record_sound": cfg.session.sound,
+        "engine": cfg.stt.engine,
+        "show_drafts": cfg.stt.show_drafts,
+        "speech_language": cfg.stt.language,
+        "wait_for": cfg.llm.wait_for,
+        "dictionaries": cfg.stt.dictionaries,
+        "words": cfg.stt.words,
     })
     .to_string()
 }
@@ -51,7 +57,77 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     if let Some(b) = v.get("record_sound").and_then(Value::as_bool) {
         s.record_sound = (b != base.session.sound).then_some(b);
     }
+    if let Some(e) = v.get("engine").and_then(Value::as_str) {
+        s.engine = (e != base.stt.engine).then(|| e.to_owned());
+    }
+    if let Some(b) = v.get("show_drafts").and_then(Value::as_bool) {
+        s.show_drafts = (b != base.stt.show_drafts).then_some(b);
+    }
+    if let Some(l) = v.get("speech_language").and_then(Value::as_str) {
+        s.speech_language = (l != base.stt.language).then(|| l.to_owned());
+    }
+    if let Some(wf) = v.get("wait_for").cloned()
+        && let Ok(wf) = serde_json::from_value::<WaitFor>(wf)
+    {
+        s.wait_for = (wf != base.llm.wait_for).then_some(wf);
+    }
+    if let Some(arr) = v.get("dictionaries").and_then(Value::as_array) {
+        let d: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect();
+        s.dictionaries = (d != base.stt.dictionaries).then_some(d);
+    }
+    if let Some(w) = v.get("words").and_then(Value::as_str) {
+        s.words = (w != base.stt.words).then(|| w.to_owned());
+    }
 
     s.save(path)?;
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir()
+            .join(format!("lma-bridge-{}-{name}", std::process::id()))
+            .join("settings.toml")
+    }
+
+    #[test]
+    fn speech_fields_round_trip_and_only_changes_are_stored() {
+        let base = Config::default();
+        let path = tmp("speech");
+        let page = json!({
+            "engine": "parakeet",
+            "show_drafts": !base.stt.show_drafts,
+            "speech_language": "ru",
+            "wait_for": "speculate",
+            "dictionaries": ["it", "med"],
+            "words": "LMA, Иванов",
+        })
+        .to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.engine.as_deref(), Some("parakeet"));
+        assert_eq!(s.show_drafts, Some(!base.stt.show_drafts));
+        assert_eq!(s.speech_language.as_deref(), Some("ru"));
+        assert_eq!(s.wait_for, Some(WaitFor::Speculate));
+        assert_eq!(s.dictionaries, Some(vec!["it".to_owned(), "med".to_owned()]));
+        assert_eq!(s.words.as_deref(), Some("LMA, Иванов"));
+
+        let same = json!({ "engine": base.stt.engine, "words": base.stt.words }).to_string();
+        let s2 = save_general(&base, &path, &same).unwrap();
+        assert_eq!((s2.engine, s2.words), (None, None), "a value equal to the config is not an override");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn current_json_carries_the_effective_speech_config() {
+        let base = Config::default();
+        let v: Value =
+            serde_json::from_str(&current_general_json(&base, &tmp("cur"))).unwrap();
+        assert_eq!(v["engine"], base.stt.engine);
+        assert_eq!(v["speech_language"], base.stt.language);
+        assert_eq!(v["show_drafts"], base.stt.show_drafts);
+        assert_eq!(v["wait_for"], "final");
+    }
 }

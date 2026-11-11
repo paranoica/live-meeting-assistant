@@ -282,19 +282,19 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="head"><h2>Распознавание</h2></div>
       <div class="body">
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Движок распознавания<span class="help" data-tip="Гибрид: быстрый черновик на процессоре, затем точный текст на видеокарте.">?</span></div></div><div class="ct"><select class="sel"><option>Гибрид</option><option>Только Whisper</option><option>Только Parakeet</option></select></div></div>
-          <div class="li tap" data-sw><div class="ld"><div class="t">Показывать черновик в субтитрах<span class="help" data-tip="Показывать быстрый черновик, пока готовится точный текст. Иначе строка появится только финальной.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li"><div class="ld"><div class="t">Движок распознавания<span class="help" data-tip="Гибрид: быстрый черновик на процессоре, затем точный текст на видеокарте.">?</span></div></div><div class="ct"><select class="sel" data-set="engine"><option>Гибрид</option><option>Только Whisper</option><option>Только Parakeet</option></select></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Показывать черновик в субтитрах<span class="help" data-tip="Показывать быстрый черновик, пока готовится точный текст. Иначе строка появится только финальной.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="show_drafts" checked><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
-        <div class="grp"><div class="list pick">
+        <div class="grp"><div class="list pick" data-set="wait_for">
           <div class="pickhead"><div class="t">Когда отвечать на запрос</div><div class="s">Что ИИ берет за основу ответа: быстрый черновик или уже уточненный точный текст.</div></div>
           <label><input type="radio" name="strat" checked><span><span class="pt">Точный ответ</span><span class="ps">Ждет финальный текст с видеокарты, без ошибок распознавания, но на ~секунду позже.</span></span></label>
           <label><input type="radio" name="strat"><span><span class="pt">Быстрый ответ</span><span class="ps">Отвечает сразу по черновику с процессора, быстрее всех, но возможны ошибки в терминах.</span></span></label>
           <label><input type="radio" name="strat"><span><span class="pt">Быстрый, потом уточнить</span><span class="ps">Сначала быстрый ответ по черновику, затем он уточняется по точному тексту.</span></span></label>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Язык речи<span class="help" data-tip="«Авто» определяет русский или английский в каждой фразе.">?</span></div></div><div class="ct"><select class="sel"><option>Авто</option><option>Русский</option><option>English</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Словари терминов<span class="help" data-tip="Подсказывают распознаванию термины выбранных тем, меньше ошибок в словах.">?</span></div></div><div class="ct"><div class="chips"><label class="chip"><input type="checkbox" checked><span class="tk ic" data-i="check"></span>IT</label><label class="chip"><input type="checkbox"><span class="tk ic" data-i="check"></span>Медицина</label></div></div></div>
-          <div class="li stack"><div class="ld"><div class="t">Свои слова<span class="help" data-tip="Проекты, фамилии и аббревиатуры через запятую.">?</span></div></div><textarea class="inp" placeholder="Проекты, фамилии и аббревиатуры через запятую"></textarea></div>
+          <div class="li"><div class="ld"><div class="t">Язык речи<span class="help" data-tip="«Авто» определяет русский или английский в каждой фразе.">?</span></div></div><div class="ct"><select class="sel" data-set="speech_language"><option>Авто</option><option>Русский</option><option>English</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Словари терминов<span class="help" data-tip="Подсказывают распознаванию термины выбранных тем, меньше ошибок в словах.">?</span></div></div><div class="ct"><div class="chips" data-set="dictionaries"><label class="chip"><input type="checkbox" data-dict="it" checked><span class="tk ic" data-i="check"></span>IT</label><label class="chip"><input type="checkbox" data-dict="med"><span class="tk ic" data-i="check"></span>Медицина</label></div></div></div>
+          <div class="li stack"><div class="ld"><div class="t">Свои слова<span class="help" data-tip="Проекты, фамилии и аббревиатуры через запятую.">?</span></div></div><textarea class="inp" data-set="words" placeholder="Проекты, фамилии и аббревиатуры через запятую"></textarea></div>
         </div></div>
       </div>
     </section>
@@ -605,6 +605,9 @@ renderKeys("linux");
   var post=(window.ipc&&window.ipc.postMessage)?function(m){window.ipc.postMessage(m);}:null;
   var SRC_IDX={mic:0,both:1,system:2}, IDX_SRC=["mic","both","system"];
   var CTX_IDX={0:0,60:1,300:2}, IDX_CTX=[0,60,300];
+  var ENG_IDX={hybrid:0,whisper:1,parakeet:2}, IDX_ENG=["hybrid","whisper","parakeet"];
+  var SLANG_IDX={auto:0,ru:1,en:2}, IDX_SLANG=["auto","ru","en"];
+  var WAIT_IDX={final:0,draft:1,speculate:2}, IDX_WAIT=["final","draft","speculate"];
   var loading=false, touched={};
   function q(s){return document.querySelector(s);}
   function setSeg(g,i){if(!g)return;g.querySelectorAll("button").forEach(function(b,idx){b.setAttribute("aria-pressed",idx===i?"true":"false");});if(typeof seg==="function")seg(g);}
@@ -617,6 +620,12 @@ renderKeys("linux");
     var src=q('[data-set=source]'); if(src&&d.source!=null){setDrop(src,SRC_IDX[d.source]!=null?SRC_IDX[d.source]:1);}
     var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
     ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
+    var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
+    var sdr=q('[data-set=show_drafts]'); if(sdr&&d.show_drafts!=null){sdr.checked=!!d.show_drafts;}
+    var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); if(wf.length&&d.wait_for!=null){var wi=WAIT_IDX[d.wait_for]!=null?WAIT_IDX[d.wait_for]:0; wf.forEach(function(r,i){r.checked=(i===wi);});}
+    var dc=q('[data-set=dictionaries]'); if(dc&&d.dictionaries!=null){var set={}; d.dictionaries.forEach(function(x){set[x]=1;}); dc.querySelectorAll('input[data-dict]').forEach(function(c){c.checked=!!set[c.getAttribute('data-dict')];});}
+    var wd=q('[data-set=words]'); if(wd&&d.words!=null){wd.value=d.words;}
     loading=false;
   }
 
@@ -627,6 +636,12 @@ renderKeys("linux");
     if(touched.source){var src=q('[data-set=source]'); if(src&&src.selectedIndex>=0)o.source=IDX_SRC[src.selectedIndex];}
     if(touched.context_secs){var ctx=q('[data-set=context_secs]'); if(ctx&&ctx.selectedIndex>=0)o.context_secs=IDX_CTX[ctx.selectedIndex];}
     ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
+    if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
+    if(touched.show_drafts){var sdr=q('[data-set=show_drafts]'); if(sdr)o.show_drafts=!!sdr.checked;}
+    if(touched.wait_for){var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); var wi=-1; wf.forEach(function(r,i){if(r.checked)wi=i;}); if(wi>=0)o.wait_for=IDX_WAIT[wi];}
+    if(touched.dictionaries){var dc=q('[data-set=dictionaries]'); if(dc){var arr=[]; dc.querySelectorAll('input[data-dict]').forEach(function(c){if(c.checked)arr.push(c.getAttribute('data-dict'));}); o.dictionaries=arr;}}
+    if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
     return o;
   }
   var timer=null;
@@ -634,7 +649,11 @@ renderKeys("linux");
   window.__lmaSettings={load:applyGeneral};
   ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
-  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});
+  var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});
+  document.querySelectorAll('[data-set=dictionaries] input[data-dict]').forEach(function(c){c.addEventListener("change",function(){if(loading)return;touched.dictionaries=true;push();});});
+  document.querySelectorAll('[data-set=wait_for] input[name=strat]').forEach(function(r){r.addEventListener("change",function(){if(loading)return;touched.wait_for=true;push();});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
   var rv=q('[data-reset=view]'); if(rv)rv.addEventListener("click",function(){if(post)post("reset-view");});
   function askConfirm(title,desc,onYes){
