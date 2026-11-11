@@ -1,5 +1,5 @@
 diff --git a/src/wayland/meta-wayland-actor-surface.c b/src/wayland/meta-wayland-actor-surface.c
-index d1e1d7709b..4bbb5c13c4 100644
+index d1e1d7709b..e7f503ebfe 100644
 --- a/src/wayland/meta-wayland-actor-surface.c
 +++ b/src/wayland/meta-wayland-actor-surface.c
 @@ -19,6 +19,8 @@
@@ -11,7 +11,17 @@ index d1e1d7709b..4bbb5c13c4 100644
  #include "wayland/meta-wayland-actor-surface.h"
  
  #include "backends/meta-backend-private.h"
-@@ -220,7 +222,22 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
+@@ -26,6 +28,9 @@
+ #include "compositor/meta-surface-actor-wayland.h"
+ #include "compositor/meta-window-actor-wayland.h"
+ #include "wayland/meta-wayland-buffer.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-pointer.h"
++#include "wayland/meta-wayland-seat.h"
+ #include "wayland/meta-wayland-surface-private.h"
+ #include "wayland/meta-window-wayland.h"
+ 
+@@ -220,7 +225,26 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
    if (!META_IS_XWAYLAND_SURFACE (surface_role))
  #endif
    {
@@ -30,6 +40,10 @@ index d1e1d7709b..4bbb5c13c4 100644
 +        input_region = mtk_region_copy (toplevel->input_region);
 +        mtk_region_intersect_rectangle (input_region, &surface_rect);
 +        meta_surface_actor_set_input_region (surface_actor, input_region);
++
++        if (surface->compositor && surface->compositor->seat &&
++            surface->compositor->seat->pointer)
++          meta_wayland_pointer_invalidate_focus (surface->compositor->seat->pointer);
 +      }
 +    else if (surface->input_region)
        {
