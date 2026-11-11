@@ -31,6 +31,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, bool>,
 
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hotkeys: BTreeMap<String, String>,
+
     pub engine: Option<String>,
 
     pub speech_language: Option<String>,
@@ -173,6 +176,9 @@ impl Settings {
             set(&mut p.model, self.models.get(&p.name));
             set(&mut p.images, self.images.get(&p.name));
         }
+        for (id, accel) in &self.hotkeys {
+            cfg.hotkeys.set(id, accel.clone());
+        }
         set(&mut cfg.stt.engine, self.engine.as_ref());
         set(&mut cfg.stt.language, self.speech_language.as_ref());
         set(&mut cfg.stt.dictionaries, self.dictionaries.as_ref());
@@ -271,6 +277,27 @@ mod tests {
         Settings { remember: Some(false), ..Settings::default() }.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.trim(), "remember = false", "nothing but what was changed");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_rebound_hotkey_round_trips_and_applies() {
+        let path = tmp("keys");
+        let s = Settings {
+            hotkeys: [("ask".to_owned(), "<Control><Alt>x".to_owned())].into(),
+            ..Settings::default()
+        };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        let mut cfg = Config::default();
+        s.apply(&mut cfg);
+        assert_eq!(cfg.hotkeys.ask, "<Control><Alt>x");
+        assert_eq!(cfg.hotkeys.solve, Config::default().hotkeys.solve, "others untouched");
+        // an unknown id is ignored, not a panic
+        let bad = Settings { hotkeys: [("nope".to_owned(), "x".to_owned())].into(), ..Settings::default() };
+        let mut cfg2 = Config::default();
+        bad.apply(&mut cfg2);
+        assert_eq!(format!("{:?}", cfg2.hotkeys), format!("{:?}", Config::default().hotkeys));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

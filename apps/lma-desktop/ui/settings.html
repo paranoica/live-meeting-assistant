@@ -159,6 +159,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 
 .keygrp{display:inline-flex;align-items:center;gap:4px;border-radius:7px;padding:2px;cursor:pointer;transition:background-color .14s,box-shadow .14s}
 .keygrp:hover{background:var(--inset)}
+.keygrp.capturing{box-shadow:0 0 0 1px var(--accent-line)}
+.kbd.cap{color:var(--accent);border-color:var(--accent-line);border-style:solid;border-bottom-width:1px}
+.kbd.cap.bad{color:var(--rec);border-color:var(--rec)}
 .kbd.kcap-ic{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
 .kbd .kcap{width:13px;height:13px;display:inline-flex}.kbd .kcap svg{width:13px;height:13px;display:block}
 
@@ -298,16 +301,16 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="head"><h2>Горячие клавиши</h2></div>
       <div class="body">
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Ответ по разговору</div></div><div class="ct" data-keys="Ctrl+Alt+Space"></div></div>
-          <div class="li"><div class="ld"><div class="t">Ввести вопрос</div></div><div class="ct" data-keys="Ctrl+Alt+Return"></div></div>
-          <div class="li"><div class="ld"><div class="t">Решить с экрана</div></div><div class="ct" data-keys="Ctrl+Alt+S"></div></div>
-          <div class="li"><div class="ld"><div class="t">Запись / пауза</div></div><div class="ct" data-keys="Ctrl+Alt+R"></div></div>
-          <div class="li"><div class="ld"><div class="t">Показать / скрыть</div></div><div class="ct" data-keys="Ctrl+Alt+H"></div></div>
-          <div class="li"><div class="ld"><div class="t">Фокус на окно</div></div><div class="ct" data-keys="Ctrl+Alt+F"></div></div>
-          <div class="li"><div class="ld"><div class="t">Новый разговор</div></div><div class="ct" data-keys="Ctrl+Alt+C"></div></div>
-          <div class="li"><div class="ld"><div class="t">Настройки</div></div><div class="ct" data-keys="Ctrl+Alt+,"></div></div>
-          <div class="li"><div class="ld"><div class="t">Масштаб ±</div></div><div class="ct" data-keys="Ctrl+Alt+=|Ctrl+Alt+−"></div></div>
-          <div class="li"><div class="ld"><div class="t">Плотнее / прозрачнее</div></div><div class="ct" data-keys="Ctrl+Alt+]|Ctrl+Alt+["></div></div>
+          <div class="li"><div class="ld"><div class="t">Ответ по разговору</div></div><div class="ct" data-keyids="ask" data-keys="Ctrl+Alt+Space"></div></div>
+          <div class="li"><div class="ld"><div class="t">Ввести вопрос</div></div><div class="ct" data-keyids="question" data-keys="Ctrl+Alt+Return"></div></div>
+          <div class="li"><div class="ld"><div class="t">Решить с экрана</div></div><div class="ct" data-keyids="solve" data-keys="Ctrl+Alt+S"></div></div>
+          <div class="li"><div class="ld"><div class="t">Запись / пауза</div></div><div class="ct" data-keyids="record" data-keys="Ctrl+Alt+R"></div></div>
+          <div class="li"><div class="ld"><div class="t">Показать / скрыть</div></div><div class="ct" data-keyids="toggle" data-keys="Ctrl+Alt+H"></div></div>
+          <div class="li"><div class="ld"><div class="t">Фокус на окно</div></div><div class="ct" data-keyids="focus" data-keys="Ctrl+Alt+F"></div></div>
+          <div class="li"><div class="ld"><div class="t">Новый разговор</div></div><div class="ct" data-keyids="clear" data-keys="Ctrl+Alt+C"></div></div>
+          <div class="li"><div class="ld"><div class="t">Настройки</div></div><div class="ct" data-keyids="settings" data-keys="Ctrl+Alt+,"></div></div>
+          <div class="li"><div class="ld"><div class="t">Масштаб ±</div></div><div class="ct" data-keyids="zoom_in|zoom_out" data-keys="Ctrl+Alt+=|Ctrl+Alt+−"></div></div>
+          <div class="li"><div class="ld"><div class="t">Плотнее / прозрачнее</div></div><div class="ct" data-keyids="opacity_up|opacity_down" data-keys="Ctrl+Alt+]|Ctrl+Alt+["></div></div>
         </div></div>
         <div class="toolbar" data-gnome style="margin-top:12px;margin-bottom:0"><button class="btn"><span class="ic" data-i="ext"></span>Открыть сочетания в GNOME</button></div>
       </div>
@@ -562,7 +565,19 @@ var curOS="linux";
 function openGnomeKeys(){if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("configure-keys");}
 function dispTok(t){return (curOS==="mac"&&MACTXT[t])?MACTXT[t]:t;}
 function kcap(tok){var k=document.createElement("span");k.className="kbd";if(curOS==="mac"&&MACICON[tok]){k.classList.add("kcap-ic");k.title=tok;var ic=document.createElement("span");ic.className="kcap";ic.appendChild(mk(MACICON[tok]));k.appendChild(ic);}else{k.textContent=tok;}return k;}
-function renderKeys(os){curOS=os;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.replaceChildren();ct.getAttribute("data-keys").split("|").forEach(function(combo,ci){var g=document.createElement("span");g.className="keygrp";g.setAttribute("data-ci",ci);g.title=lang==="en"?"Change in GNOME settings":"Изменить в настройках GNOME";combo.split("+").forEach(function(tok){g.appendChild(kcap(tok));});g.addEventListener("click",function(e){e.stopPropagation();openGnomeKeys();});ct.appendChild(g);});});var gt=document.querySelector("[data-gnome]");if(gt){gt.style.display=(os==="linux")?"":"none";var gb=gt.querySelector("button");if(gb&&!gb.__wired){gb.__wired=1;gb.addEventListener("click",openGnomeKeys);}}}
+var KEYNAME={space:"Space",Return:"Return",equal:"=",minus:"−",plus:"+",bracketright:"]",bracketleft:"[",comma:",",period:".",slash:"/",semicolon:";",apostrophe:"'",grave:"`",backslash:"\\",Up:"Up",Down:"Down",Left:"Left",Right:"Right"};
+var MODNAME={Control:"Ctrl",Primary:"Ctrl",Alt:"Alt",Shift:"Shift",Super:"Super",Meta:"Super"};
+function gnomeToDisplay(a){if(!a)return "";var mods=[];var rest=a.replace(/<([^>]+)>/g,function(_,m){if(MODNAME[m])mods.push(MODNAME[m]);return "";}).trim();var key=KEYNAME[rest]||(rest.length===1?rest.toUpperCase():rest);return mods.concat(key?[key]:[]).join("+");}
+function codeToKeyval(e){var c=e.code||"";var m=/^Key([A-Z])$/.exec(c);if(m)return m[1].toLowerCase();m=/^Digit(\d)$/.exec(c);if(m)return m[1];if(/^F\d{1,2}$/.test(c))return c;var M={Space:"space",Enter:"Return",Equal:"equal",Minus:"minus",BracketRight:"bracketright",BracketLeft:"bracketleft",Comma:"comma",Period:"period",Slash:"slash",Semicolon:"semicolon",Quote:"apostrophe",Backquote:"grave",Backslash:"backslash",ArrowUp:"Up",ArrowDown:"Down",ArrowLeft:"Left",ArrowRight:"Right"};return M[c]||null;}
+var hotkeysNow={},capK=null;
+function renderKeys(os){curOS=os;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.replaceChildren();var ids=(ct.getAttribute("data-keyids")||"").split("|");ct.getAttribute("data-keys").split("|").forEach(function(combo,ci){var g=document.createElement("span");g.className="keygrp";g.setAttribute("data-ci",ci);var id=ids[ci]||"";g.title=lang==="en"?"Click to rebind":"Нажмите, чтобы переназначить";combo.split("+").forEach(function(tok){if(tok)g.appendChild(kcap(tok));});if(id)g.addEventListener("click",function(e){e.stopPropagation();startCap(ct,g,id);});ct.appendChild(g);});});var gt=document.querySelector("[data-gnome]");if(gt){gt.style.display=(os==="linux")?"":"none";var gb=gt.querySelector("button");if(gb&&!gb.__wired){gb.__wired=1;gb.addEventListener("click",openGnomeKeys);}}}
+function applyHotkeys(map){hotkeysNow=map||{};document.querySelectorAll("[data-keyids]").forEach(function(ct){var ids=ct.getAttribute("data-keyids").split("|");ct.setAttribute("data-keys",ids.map(function(id){return gnomeToDisplay(hotkeysNow[id]||"");}).join("|"));});renderKeys(curOS);}
+function endCap(){if(!capK)return;document.removeEventListener("keydown",onCap,true);document.removeEventListener("click",capAway,true);capK=null;}
+function redrawKeys(){endCap();renderKeys(curOS);}
+function capAway(e){if(capK&&!capK.g.contains(e.target))redrawKeys();}
+function startCap(ct,g,id){if(capK)endCap();capK={ct:ct,g:g,id:id};g.classList.add("capturing");g.replaceChildren();var p=document.createElement("span");p.className="kbd cap";p.textContent=lang==="en"?"Press…":"Нажмите…";g.appendChild(p);capK.p=p;document.addEventListener("keydown",onCap,true);document.addEventListener("click",capAway,true);}
+function onCap(e){if(!capK)return;e.preventDefault();e.stopPropagation();if(e.key==="Escape"){redrawKeys();return;}var mods=[],disp=[];if(e.ctrlKey){mods.push("<Control>");disp.push("Ctrl");}if(e.altKey){mods.push("<Alt>");disp.push("Alt");}if(e.shiftKey){mods.push("<Shift>");disp.push("Shift");}if(e.metaKey){mods.push("<Super>");disp.push("Super");}var isMod=(e.key==="Control"||e.key==="Alt"||e.key==="Shift"||e.key==="Meta"||e.key==="OS");if(isMod){capK.p.classList.remove("bad");capK.p.textContent=disp.join("+")||(lang==="en"?"Press…":"Нажмите…");return;}var kv=codeToKeyval(e);if(!kv)return;if(!mods.length){capK.p.classList.add("bad");capK.p.textContent=lang==="en"?"Add Ctrl / Alt / Shift":"Добавьте Ctrl / Alt / Shift";return;}finishCap(mods.join("")+kv);}
+function finishCap(accel){var id=capK.id,clash=null;Object.keys(hotkeysNow).forEach(function(k){if(k!==id&&hotkeysNow[k]===accel)clash=k;});if(clash){capK.p.classList.add("bad");capK.p.textContent=lang==="en"?"In use":"Занято";var cur=capK;setTimeout(function(){if(capK===cur)redrawKeys();},1500);return;}hotkeysNow[id]=accel;if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("rebind "+id+" "+accel);endCap();applyHotkeys(hotkeysNow);}
 renderKeys("linux");
 
 (function(){
@@ -617,6 +632,7 @@ renderKeys("linux");
     if(pseg&&d.answer_format!=null){var cust=d.answer_format==='prompt';setSeg(pseg,cust?1:0);if(pbox)pbox.disabled=!cust;}
     if(pbox&&d.system_prompt!=null)pbox.value=d.system_prompt;
     if(d.profiles)renderProfiles(d.profile||null,d.profiles);
+    if(d.hotkeys&&typeof applyHotkeys==="function")applyHotkeys(d.hotkeys);
     if(d.docs){setDocStatus("cv",d.docs.cv);setDocStatus("client",d.docs.client);}
     if(d.sessions)renderHist(d.sessions);
     loading=false;

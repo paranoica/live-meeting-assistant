@@ -50,6 +50,7 @@ enum UserEvent {
     SettingsLocalStatus(String),
     SettingsLocalPull(String),
     SettingsLocalUse(String),
+    SettingsRebind(String, String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -181,6 +182,11 @@ fn open_settings(
             let _ = proxy.send_event(UserEvent::SettingsLocalPull(tag.trim().to_owned()));
         } else if let Some(name) = body.strip_prefix("local-use ") {
             let _ = proxy.send_event(UserEvent::SettingsLocalUse(name.trim().to_owned()));
+        } else if let Some(rest) = body.strip_prefix("rebind ")
+            && let Some((id, accel)) = rest.split_once(' ')
+        {
+            let _ = proxy
+                .send_event(UserEvent::SettingsRebind(id.to_owned(), accel.trim().to_owned()));
         }
     };
     #[cfg(target_os = "linux")]
@@ -646,6 +652,23 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsGrantResult(ok)) => {
                 if let Some((_, wv)) = &settings {
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.grant({ok})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsRebind(id, accel)) => {
+                let mut s = Settings::load(&settings_path);
+                if base_ui.hotkeys.get(&id) == Some(accel.as_str()) {
+                    s.hotkeys.remove(&id);
+                } else {
+                    s.hotkeys.insert(id.clone(), accel.clone());
+                }
+                if let Err(e) = s.save(&settings_path) {
+                    eprintln!("lma-desktop: save hotkey: {e:#}");
+                }
+                let _ = settings_tx.try_send(s);
+                let _ = lma_core::gnome_keys::set_one(&id, &accel);
+                if let Some((_, wv)) = &settings {
+                    let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
                 }
             }
             Event::UserEvent(UserEvent::SettingsLocalRefresh) => {

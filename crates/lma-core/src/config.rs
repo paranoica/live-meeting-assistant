@@ -391,6 +391,48 @@ pub struct HotkeyConfig {
     pub question: String,
 }
 
+impl HotkeyConfig {
+    /// The accelerator field for a shortcut id (as used by `app::shortcuts`).
+    pub fn get(&self, id: &str) -> Option<&str> {
+        Some(match id {
+            "ask" => &self.ask,
+            "solve" => &self.solve,
+            "toggle" => &self.toggle,
+            "focus" => &self.focus,
+            "record" => &self.record,
+            "clear" => &self.clear,
+            "zoom_in" => &self.zoom_in,
+            "zoom_out" => &self.zoom_out,
+            "opacity_up" => &self.opacity_up,
+            "opacity_down" => &self.opacity_down,
+            "settings" => &self.settings,
+            "question" => &self.question,
+            _ => return None,
+        })
+    }
+
+    /// Rebind one shortcut by id. Returns false for an unknown id.
+    pub fn set(&mut self, id: &str, accel: String) -> bool {
+        let slot = match id {
+            "ask" => &mut self.ask,
+            "solve" => &mut self.solve,
+            "toggle" => &mut self.toggle,
+            "focus" => &mut self.focus,
+            "record" => &mut self.record,
+            "clear" => &mut self.clear,
+            "zoom_in" => &mut self.zoom_in,
+            "zoom_out" => &mut self.zoom_out,
+            "opacity_up" => &mut self.opacity_up,
+            "opacity_down" => &mut self.opacity_down,
+            "settings" => &mut self.settings,
+            "question" => &mut self.question,
+            _ => return false,
+        };
+        *slot = accel;
+        true
+    }
+}
+
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {

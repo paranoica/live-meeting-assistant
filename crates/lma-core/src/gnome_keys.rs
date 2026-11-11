@@ -49,6 +49,22 @@ pub fn entries(cfg: &Config) -> Vec<Entry> {
         .collect()
 }
 
+/// The (id, accelerator) of every shortcut, for showing and rebinding in the UI.
+pub fn accels(h: &crate::config::HotkeyConfig) -> Vec<(&'static str, String)> {
+    crate::app::shortcuts(h).into_iter().map(|s| (s.id, s.trigger)).collect()
+}
+
+/// Rewrite one shortcut's binding live, but only if `setup-keys` already wrote
+/// it (so we never create a half-entry). Returns whether gsettings was touched.
+pub fn set_one(id: &str, accel: &str) -> anyhow::Result<bool> {
+    let path = path_for(id);
+    if !parse_list(&gget(BASE, "custom-keybindings")?).contains(&path) {
+        return Ok(false);
+    }
+    gset(&format!("{SUB}:{path}"), "binding", &gvar_str(accel))?;
+    Ok(true)
+}
+
 /// Keep the user's own custom keybindings, drop any stale LMA ones, add ours.
 pub fn merge(current: &[String], ours: &[String]) -> Vec<String> {
     let mut out: Vec<String> =

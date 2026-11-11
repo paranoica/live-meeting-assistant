@@ -215,6 +215,10 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "client": doc_status(settings.profile.as_deref(), lma_core::context::Doc::Client),
         },
         "order": cfg.llm.order,
+        "hotkeys": lma_core::gnome_keys::accels(&cfg.hotkeys)
+            .into_iter()
+            .map(|(id, accel)| (id.to_owned(), Value::String(accel)))
+            .collect::<serde_json::Map<String, Value>>(),
         "providers": cfg.llm.providers.iter().map(|p| json!({
             "name": p.name,
             "model": p.model,
