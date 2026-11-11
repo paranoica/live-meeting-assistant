@@ -52,6 +52,9 @@ pub struct ProviderConfig {
     #[serde(default = "default_true")]
     pub fallbacks: bool,
 
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
     #[serde(default)]
     pub extra_body: Option<toml::Table>,
 }
@@ -481,6 +484,7 @@ mod tests {
             max_tokens: None,
             effort: None,
             fallbacks: true,
+            enabled: true,
             extra_body: None,
         };
         assert!(resolve_key(&cfg).unwrap_err().contains("no key is saved"));
@@ -507,6 +511,7 @@ mod tests {
             max_tokens: None,
             effort: None,
             fallbacks: true,
+            enabled: true,
             extra_body: None,
         };
         assert!(resolve_key(&cfg).unwrap_err().contains("LMA_TEST_SURELY_UNSET_VAR"));
@@ -561,6 +566,7 @@ mod tests {
                 max_tokens: None,
                 effort: None,
                 fallbacks: true,
+                enabled: true,
                 extra_body: None,
             }
         }

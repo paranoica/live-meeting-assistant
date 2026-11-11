@@ -874,6 +874,7 @@ async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
         max_tokens: None,
         effort: None,
         fallbacks: true,
+        enabled: true,
         extra_body: None,
     };
     (Router::new(vec![provider], Timeouts::default()).unwrap(), got)

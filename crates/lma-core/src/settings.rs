@@ -32,6 +32,9 @@ pub struct Settings {
     pub images: BTreeMap<String, bool>,
 
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub enabled: BTreeMap<String, bool>,
+
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hotkeys: BTreeMap<String, String>,
 
     pub engine: Option<String>,
@@ -175,6 +178,7 @@ impl Settings {
         for p in &mut llm.providers {
             set(&mut p.model, self.models.get(&p.name));
             set(&mut p.images, self.images.get(&p.name));
+            set(&mut p.enabled, self.enabled.get(&p.name));
         }
         for (id, accel) in &self.hotkeys {
             cfg.hotkeys.set(id, accel.clone());

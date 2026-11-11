@@ -107,7 +107,7 @@ pub async fn core(
     if !vars.is_empty() {
         tokio::spawn(async move { crate::keys::load(&vars, Duration::from_secs(5)).await });
     }
-    let router = Arc::new(Router::new(cfg.ordered_providers()?, Timeouts::default())?);
+    let router = Arc::new(Router::new(cfg.active_providers()?, Timeouts::default())?);
 
     let url = if opts.web && cfg.web.enabled {
         let ip = web::resolve_bind(&cfg.web.bind)?;
@@ -249,7 +249,7 @@ pub async fn core(
         let missing = crate::setup::missing_for(&core.cfg.stt);
         let cloud: Vec<crate::llm::ProviderConfig> = core
             .cfg
-            .ordered_providers()
+            .active_providers()
             .unwrap_or_default()
             .into_iter()
             .filter(|p| !crate::local::is_ollama(p))
@@ -619,13 +619,13 @@ impl Core {
             }
         };
         let route = |c: &Config| {
-            c.ordered_providers()
+            c.active_providers()
                 .map(|p| p.iter().map(|p| (p.name.clone(), p.model.clone())).collect::<Vec<_>>())
                 .ok()
         };
         let new_route = route(&cfg) != route(&self.cfg);
         if new_route {
-            match cfg.ordered_providers().and_then(|p| Router::new(p, Timeouts::default())) {
+            match cfg.active_providers().and_then(|p| Router::new(p, Timeouts::default())) {
                 Ok(router) => self.router = Arc::new(router),
                 Err(e) => tracing::warn!("providers not changed: {e:#}"),
             }
@@ -736,7 +736,7 @@ impl Core {
     fn learn_windows(&self) {
         let local: Vec<(String, String)> = self
             .cfg
-            .ordered_providers()
+            .active_providers()
             .unwrap_or_default()
             .into_iter()
             .filter(crate::local::is_ollama)

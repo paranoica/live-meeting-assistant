@@ -89,6 +89,7 @@ mod tests {
             max_tokens: Some(1000),
             effort: None,
             fallbacks: true,
+            enabled: true,
             extra_body: None,
         }
     }

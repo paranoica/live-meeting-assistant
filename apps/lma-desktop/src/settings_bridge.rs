@@ -226,6 +226,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "model": p.model,
             "env": p.api_key_env,
             "images": p.images,
+            "enabled": p.enabled,
             "local": lma_core::local::is_ollama(p),
             "has_key": lma_core::llm::resolve_key(p).ok().flatten().is_some(),
         })).collect::<Vec<Value>>(),
@@ -330,6 +331,17 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
             }
         }
     }
+    if let Some(en) = v.get("enabled").and_then(Value::as_object) {
+        for (name, ev) in en {
+            let Some(on) = ev.as_bool() else { continue };
+            let base_en = base.llm.providers.iter().find(|p| &p.name == name).map(|p| p.enabled);
+            if base_en == Some(on) {
+                s.enabled.remove(name);
+            } else {
+                s.enabled.insert(name.clone(), on);
+            }
+        }
+    }
     if let Some(ord) = v.get("order").and_then(Value::as_array) {
         let o: Vec<String> = ord.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect();
         s.order = (!o.is_empty() && o != base.llm.order).then_some(o);
@@ -430,6 +442,23 @@ mod tests {
         s.apply(&mut cfg);
         assert_eq!(cfg.llm.providers[0].images, !def, "apply flips the provider's images flag");
         assert_eq!(cfg.llm.providers[1].images, def, "the untouched provider keeps its flag");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn provider_enabled_flag_round_trips_and_applies() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("claude", "opus"), prov("gemini", "2.5")];
+        let on = base.llm.providers[0].enabled;
+        let path = tmp("enabled");
+        let page = json!({ "enabled": { "claude": !on, "gemini": on } }).to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.enabled.get("claude"), Some(&!on), "a changed flag is stored");
+        assert_eq!(s.enabled.get("gemini"), None, "a flag equal to the config is not stored");
+        let mut cfg = base.clone();
+        s.apply(&mut cfg);
+        assert_eq!(cfg.llm.providers[0].enabled, !on, "apply flips the provider's enabled flag");
+        assert_eq!(cfg.llm.providers[1].enabled, on, "the untouched provider keeps its flag");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

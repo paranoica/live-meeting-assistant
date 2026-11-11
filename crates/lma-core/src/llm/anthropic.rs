@@ -101,6 +101,7 @@ mod tests {
             max_tokens: None,
             effort: Some("low".into()),
             fallbacks: true,
+            enabled: true,
             extra_body: None,
         }
     }

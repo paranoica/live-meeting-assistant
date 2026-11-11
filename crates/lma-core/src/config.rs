@@ -485,6 +485,10 @@ impl Config {
         Ok(cfg)
     }
 
+    pub fn active_providers(&self) -> anyhow::Result<Vec<ProviderConfig>> {
+        Ok(self.ordered_providers()?.into_iter().filter(|p| p.enabled).collect())
+    }
+
     pub fn ordered_providers(&self) -> anyhow::Result<Vec<ProviderConfig>> {
         if self.llm.order.is_empty() {
             return Ok(self.llm.providers.clone());
@@ -588,6 +592,7 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             max_tokens: None,
             effort: None,
             fallbacks: true,
+            enabled: false,
             extra_body: None,
         }
     };
@@ -611,6 +616,7 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             max_tokens: None,
             effort: None,
             fallbacks: true,
+            enabled: false,
             extra_body: None,
         },
     ]
@@ -702,6 +708,30 @@ mod tests {
             cfg.ordered_providers().unwrap().into_iter().map(|p| p.name).collect();
         assert_eq!(order.first().map(String::as_str), Some("claude"));
         assert!(order.contains(&"deepseek".to_owned()));
+    }
+
+    #[test]
+    fn active_providers_keeps_only_the_enabled_ones_in_order() {
+        let def = Config::default();
+        assert!(
+            def.active_providers().unwrap().is_empty(),
+            "a fresh install ships every provider off"
+        );
+        assert_eq!(
+            def.ordered_providers().unwrap().len(),
+            def.llm.providers.len(),
+            "but they are all still listed for the UI"
+        );
+        let cfg = parse(
+            "[llm]\norder = [\"claude\", \"deepseek\", \"ollama\"]\n\
+             [[llm.providers]]\nname = \"claude\"\nkind = \"anthropic\"\nmodel = \"opus\"\nenabled = true\n\
+             [[llm.providers]]\nname = \"deepseek\"\nkind = \"openai\"\nmodel = \"chat\"\nenabled = false\n\
+             [[llm.providers]]\nname = \"ollama\"\nkind = \"openai\"\nmodel = \"gemma\"\nenabled = true\n",
+        )
+        .unwrap();
+        let active: Vec<String> =
+            cfg.active_providers().unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(active, ["claude", "ollama"], "the disabled provider is dropped, order kept");
     }
 
     #[test]

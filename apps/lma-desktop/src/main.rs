@@ -801,6 +801,11 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         s.images.insert(p.name.clone(), vision);
                     }
+                    if p.enabled {
+                        s.enabled.remove(&p.name);
+                    } else {
+                        s.enabled.insert(p.name.clone(), true);
+                    }
                     if let Err(e) = s.save(&settings_path) {
                         eprintln!("lma-desktop: save local model: {e:#}");
                     }
