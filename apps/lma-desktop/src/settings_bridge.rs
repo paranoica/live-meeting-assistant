@@ -124,6 +124,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "answer_language": cfg.llm.answer_language,
         "answer_format": cfg.llm.answer_format,
         "about": cfg.llm.about,
+        "system_prompt": cfg.llm.system_prompt,
         "order": cfg.llm.order,
         "providers": cfg.llm.providers.iter().map(|p| json!({
             "name": p.name,
@@ -207,6 +208,9 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     }
     if let Some(a) = v.get("about").and_then(Value::as_str) {
         s.answers_mut().about = (a != base.llm.about).then(|| a.to_owned());
+    }
+    if let Some(sp) = v.get("system_prompt").and_then(Value::as_str) {
+        s.answers_mut().system_prompt = (sp != base.llm.system_prompt).then(|| sp.to_owned());
     }
     if let Some(models) = v.get("models").and_then(Value::as_object) {
         for (name, mv) in models {

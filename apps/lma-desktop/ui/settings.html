@@ -632,6 +632,9 @@ renderKeys("linux");
     }
     if(d.system){var sys=d.system;function inf(k,v){var el=q('[data-info='+k+']');if(el&&v!=null&&v!=='')el.textContent=v;}inf('version',sys.version);inf('os',sys.os);inf('cpu',sys.cpu);inf('gpu',sys.gpu);inf('ram',sys.ram);var pl=q('[data-info=platform]');if(pl){var ss=sys.session?sys.session.charAt(0).toUpperCase()+sys.session.slice(1):'';pl.textContent='GNOME'+(ss?' / '+ss:'');}}
     if(d.about!=null)aboutVal=d.about;
+    var pseg=q('[data-prompt]'),pbox=q('[data-promptbox]');
+    if(pseg&&d.answer_format!=null){var cust=d.answer_format==='prompt';setSeg(pseg,cust?1:0);if(pbox)pbox.disabled=!cust;}
+    if(pbox&&d.system_prompt!=null)pbox.value=d.system_prompt;
     if(d.profiles)renderProfiles(d.profile||null,d.profiles);
     if(d.sessions)renderHist(d.sessions);
     loading=false;
@@ -686,6 +689,7 @@ renderKeys("linux");
     if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
     ["preset","answer_language","answer_format"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
     if(touched.about){o.about=aboutVal;}
+    if(touched.prompt){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
     if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cust=row.querySelector('.custbox .cust');var m=null;if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
     return o;
   }
@@ -718,6 +722,8 @@ renderKeys("linux");
     ta.focus();
   }
   var aboutBtn=q('[data-aboutbtn]'); if(aboutBtn)aboutBtn.addEventListener("click",editAbout);
+  var promptSeg=q('[data-prompt]'); if(promptSeg)promptSeg.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){if(loading)return;touched.prompt=true;setTimeout(push,0);});});
+  var promptBox=q('[data-promptbox]'); if(promptBox)promptBox.addEventListener("input",function(){if(loading)return;touched.prompt=true;push();});
   var padd=q('[data-profadd]');
   if(padd)padd.addEventListener("click",function(){
     var box=q('[data-profiles]'); if(!box||box.querySelector(".padd-input"))return;
