@@ -281,6 +281,25 @@ mod tests {
     }
 
     #[test]
+    fn add_profile_rejects_empty_long_and_duplicate_names_and_remove_drops_the_active_one() {
+        let mut s = Settings::default();
+        assert_eq!(s.add_profile("Interview"), Some(()));
+        assert!(s.profiles.contains_key("Interview"));
+        assert_eq!(s.profile.as_deref(), Some("Interview"), "a new profile becomes active");
+        assert_eq!(s.add_profile(" Interview "), None, "same name trimmed is a duplicate");
+        assert_eq!(s.add_profile("   "), None, "empty after trim is refused");
+        let max = "x".repeat(PROFILE_NAME_CHARS);
+        assert_eq!(s.add_profile(&max), Some(()), "a name at the limit fits");
+        let over = "y".repeat(PROFILE_NAME_CHARS + 1);
+        assert_eq!(s.add_profile(&over), None, "one over the limit is refused");
+        s.profile = Some("Interview".to_owned());
+        s.remove_profile();
+        assert!(!s.profiles.contains_key("Interview"));
+        assert_eq!(s.profile, None);
+        assert!(s.profiles.contains_key(&max), "the other profile stays");
+    }
+
+    #[test]
     fn a_rebound_hotkey_round_trips_and_applies() {
         let path = tmp("keys");
         let s = Settings {

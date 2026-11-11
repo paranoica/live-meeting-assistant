@@ -494,6 +494,102 @@ mod tests {
     }
 
     #[test]
+    fn save_general_stores_changed_general_fields_and_drops_unchanged_ones() {
+        let base = Config::default();
+        let path = tmp("general");
+        let other_lang = if base.overlay.language == "ru" { "en" } else { "ru" };
+        let flip_src =
+            if base.audio.source == AudioSource::Mic { AudioSource::System } else { AudioSource::Mic };
+        let page = json!({
+            "language": other_lang,
+            "subtitle_lines": base.overlay.subtitle_lines + 1,
+            "source": serde_json::to_value(flip_src).unwrap(),
+            "context_secs": base.llm.context_secs + 15,
+            "screenshot": !base.llm.screenshot,
+            "remember": !base.llm.remember,
+            "save_sessions": !base.session.save,
+            "record_sound": !base.session.sound,
+        })
+        .to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.language.as_deref(), Some(other_lang));
+        assert_eq!(s.subtitle_lines, Some(base.overlay.subtitle_lines + 1));
+        assert_eq!(s.source, Some(flip_src));
+        assert_eq!(s.context_secs, Some(base.llm.context_secs + 15));
+        assert_eq!(s.screenshot, Some(!base.llm.screenshot));
+        assert_eq!(s.remember, Some(!base.llm.remember));
+        assert_eq!(s.save_sessions, Some(!base.session.save));
+        assert_eq!(s.record_sound, Some(!base.session.sound));
+
+        let same = json!({
+            "language": base.overlay.language,
+            "subtitle_lines": base.overlay.subtitle_lines,
+            "source": serde_json::to_value(base.audio.source).unwrap(),
+            "context_secs": base.llm.context_secs,
+            "screenshot": base.llm.screenshot,
+            "remember": base.llm.remember,
+            "save_sessions": base.session.save,
+            "record_sound": base.session.sound,
+        })
+        .to_string();
+        let s2 = save_general(&base, &path, &same).unwrap();
+        assert_eq!(s2, Settings::default(), "nothing equal to the config is stored");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn current_general_json_carries_every_key_the_ui_reads() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("claude", "opus")];
+        let v: Value = serde_json::from_str(&current_general_json(&base, &tmp("contract"))).unwrap();
+        for key in [
+            "language",
+            "subtitle_lines",
+            "source",
+            "context_secs",
+            "screenshot",
+            "remember",
+            "save_sessions",
+            "record_sound",
+            "engine",
+            "speech_language",
+            "show_drafts",
+            "wait_for",
+            "dictionaries",
+            "words",
+            "preset",
+            "answer_language",
+            "answer_format",
+            "about",
+            "system_prompt",
+            "order",
+            "hotkeys",
+            "providers",
+            "docs",
+            "system",
+            "sessions",
+            "profile",
+            "profiles",
+        ] {
+            assert!(v.get(key).is_some(), "the load payload is missing `{key}`");
+        }
+        assert!(v["hotkeys"]["ask"].is_string(), "hotkeys carry a per-action accel");
+        assert!(v["providers"][0]["images"].is_boolean(), "a provider carries its images flag");
+        assert!(v["docs"].get("cv").is_some() && v["docs"].get("client").is_some());
+        assert!(v["system"]["version"].is_string());
+    }
+
+    #[test]
+    fn human_size_crosses_the_unit_boundaries() {
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1023), "1023 B");
+        assert_eq!(human_size(1024), "1 KB");
+        assert_eq!(human_size((1 << 20) - 1), "1023 KB");
+        assert_eq!(human_size(1 << 20), "1.0 MB");
+        assert_eq!(human_size(3 << 20), "3.0 MB");
+    }
+
+    #[test]
     fn current_json_carries_the_effective_speech_config() {
         let base = Config::default();
         let v: Value =
