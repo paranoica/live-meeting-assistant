@@ -424,6 +424,7 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsResetView) => {
                 zoom = 1.0;
+                opacity = init_opacity;
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
             }
             Event::UserEvent(UserEvent::SettingsResetAll) => {
