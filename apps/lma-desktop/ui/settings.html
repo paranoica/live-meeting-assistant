@@ -637,6 +637,7 @@ renderKeys("linux");
         var ki=row.querySelector('.key'); if(ki){ki.value='';ki.placeholder=p.has_key?'••••••••••••':'API-ключ';}
         var sb=row.querySelector('[data-save]'); if(sb)setRes(sb,p.has_key?'check':'save',p.has_key?'ok':'');
         var tb=row.querySelector('[data-test]'); if(tb)setRes(tb,'plug');
+        var ms=row.querySelector('select.mdl'); if(ms&&p.model){for(var mi=0;mi<ms.options.length;mi++){if(ms.options[mi].textContent.trim()===p.model){setDrop(ms,mi);break;}}}
       });
     }
     loading=false;
@@ -656,6 +657,7 @@ renderKeys("linux");
     if(touched.dictionaries){var dc=q('[data-set=dictionaries]'); if(dc){var arr=[]; dc.querySelectorAll('input[data-dict]').forEach(function(c){if(c.checked)arr.push(c.getAttribute('data-dict'));}); o.dictionaries=arr;}}
     if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
     ["preset","answer_language","answer_format"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
+    if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cust=row.querySelector('.custbox .cust');var m=null;if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
     return o;
   }
   var timer=null;
@@ -663,6 +665,7 @@ renderKeys("linux");
   window.__lmaSettings={load:applyGeneral};
   document.querySelectorAll('.prov[data-provider] [data-save]').forEach(function(btn){btn.addEventListener("click",function(){var row=btn.closest(".prov");var env=row.getAttribute("data-env");if(!env||!post)return;var ki=row.querySelector(".key");var key=ki?ki.value.trim():"";post("save-key "+env+" "+key);setRes(btn,"check","ok");if(ki){ki.value="";ki.placeholder=key?"••••••••••••":"API-ключ";}});});
   document.querySelectorAll('.prov[data-provider] [data-test]').forEach(function(btn){btn.addEventListener("click",function(){if(!post)return;var row=btn.closest(".prov");setBusy(btn);post("test-provider "+row.getAttribute("data-provider"));});});
+  document.querySelectorAll('.prov[data-provider] select.mdl').forEach(function(sel){var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.models=true;setTimeout(push,0);});});});
   window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+r.name+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
   ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
