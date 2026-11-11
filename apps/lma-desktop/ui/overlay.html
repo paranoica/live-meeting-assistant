@@ -348,7 +348,12 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
     hint.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
     solve.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
-    del.addEventListener("click", function (e) { e.stopPropagation(); send("drop-subtitle " + x.id); });
+    del.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (b._deleting) return; b._deleting = true;
+      var id = x.id;
+      fadeThenCollapse(b, function () { subEls.delete(id); send("drop-subtitle " + id); });
+    });
     fillBubble(b, x);
     return b;
   }
@@ -385,16 +390,17 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     );
     a.onfinish = a.oncancel = function () { c.remove(); updateEmpty(); };
   }
-  function fadeThenCollapse(c) {
-    if (reduceMotion || !c.animate || wiping) { c.remove(); updateEmpty(); return; }
+  function fadeThenCollapse(c, after) {
+    function done() { c.remove(); updateEmpty(); if (after) after(); }
+    if (reduceMotion || !c.animate) { done(); return; }
     var fade = c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease", fill: "forwards" });
-    fade.oncancel = function () { c.remove(); updateEmpty(); };
+    fade.oncancel = done;
     fade.onfinish = function () {
       var h = c.getBoundingClientRect().height;
       c.style.overflow = "hidden";
       var col = c.animate([{ height: h + "px", marginTop: "0px" }, { height: "0px", marginTop: "-9px" }],
         { duration: 190, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" });
-      col.onfinish = col.oncancel = function () { c.remove(); updateEmpty(); };
+      col.onfinish = col.oncancel = done;
     };
   }
 
@@ -440,8 +446,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       if (!inPlace) box.insertBefore(b, prev ? prev.nextSibling : box.firstChild);
       prev = b;
     });
-    var allIds = new Set((s.subtitles || []).map(function (x) { return x.id; }));
-    subEls.forEach(function (b, id) { if (!seen.has(id)) { subEls.delete(id); if (allIds.has(id)) b.remove(); else fadeThenCollapse(b); } });
+    subEls.forEach(function (b, id) { if (!seen.has(id) && !b._deleting) { b.remove(); subEls.delete(id); } });
     classifyBubbles();
     if (fresh.length <= 2) fresh.forEach(animateIn);
     capAnswers();
