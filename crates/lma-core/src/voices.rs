@@ -7,7 +7,7 @@ pub trait Print: Send {
     fn print(&self, audio: &[f32]) -> Option<Vec<f32>>;
 }
 
-pub const THRESHOLD: f32 = 0.4;
+pub const THRESHOLD: f32 = 0.3;
 
 pub fn model_path(cfg: &crate::config::SttConfig) -> Option<std::path::PathBuf> {
     let p = crate::config::Config::data_dir().join("models").join(MODEL);
