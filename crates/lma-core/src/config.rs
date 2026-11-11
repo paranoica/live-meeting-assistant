@@ -577,22 +577,33 @@ impl Config {
 }
 
 fn builtin_providers() -> Vec<ProviderConfig> {
-    vec![
+    let cloud = |name: &str, kind, model: &str, env: &str, base: Option<&str>, images| {
         ProviderConfig {
-            name: "claude".into(),
-            kind: crate::llm::Kind::Anthropic,
-            model: "claude-opus-5-5".into(),
-            base_url: None,
-            api_key_env: Some("ANTHROPIC_API_KEY".into()),
-            images: true,
+            name: name.into(),
+            kind,
+            model: model.into(),
+            base_url: base.map(str::to_owned),
+            api_key_env: Some(env.into()),
+            images,
             max_tokens: None,
-            effort: Some("low".into()),
+            effort: None,
             fallbacks: true,
             extra_body: None,
+        }
+    };
+    use crate::llm::Kind::{Anthropic, Gemini, Openai};
+    vec![
+        ProviderConfig {
+            effort: Some("low".into()),
+            ..cloud("claude", Anthropic, "claude-opus-5-5", "ANTHROPIC_API_KEY", None, true)
         },
+        cloud("openai", Openai, "gpt-5", "OPENAI_API_KEY", None, true),
+        cloud("gemini", Gemini, "gemini-2.5-pro", "GEMINI_API_KEY", None, true),
+        cloud("deepseek", Openai, "deepseek-chat", "DEEPSEEK_API_KEY", Some("https://api.deepseek.com"), false),
+        cloud("grok", Openai, "grok-4", "XAI_API_KEY", Some("https://api.x.ai/v1"), false),
         ProviderConfig {
             name: "ollama".into(),
-            kind: crate::llm::Kind::Openai,
+            kind: Openai,
             model: crate::local::CATALOG[0].name.into(),
             base_url: Some("http://127.0.0.1:11434/v1".into()),
             api_key_env: None,
@@ -676,10 +687,12 @@ mod tests {
         let cfg = Config::load(Path::new("/nonexistent/lma/config.toml")).unwrap();
         assert_eq!(cfg.audio.mode, None);
         let p = &cfg.llm.providers;
-        assert_eq!(p.len(), 2);
+        let names: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["claude", "openai", "gemini", "deepseek", "grok", "ollama"]);
         assert_eq!(p[0].model, "claude-opus-5-5");
-        assert!(crate::local::is_ollama(&p[1]) && p[1].api_key_env.is_none(), "no key needed");
-        assert_eq!(p[1].model, "gemma3:4b");
+        let ollama = p.last().unwrap();
+        assert!(crate::local::is_ollama(ollama) && ollama.api_key_env.is_none(), "no key needed");
+        assert_eq!(ollama.model, "gemma3:4b");
     }
 
     #[test]

@@ -146,6 +146,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov .imgsw{margin-left:2px}
 .locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
 .srow .vbadge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-line);margin-left:2px}
+[data-locallist] .srow:first-child{border-top:1px solid var(--line-soft)}
 .srow .btn{padding:3px 11px}.srow .use{color:var(--good)}
 .custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
 .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;border:1px solid var(--line);background:var(--inset);color:var(--faint);cursor:pointer;flex:none;transition:background-color .15s,border-color .15s,color .15s}
@@ -259,21 +260,20 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
     <section class="pane" data-pane="models" hidden>
       <div class="head"><h2>Модели</h2></div>
       <div class="body">
-        <div class="grp">
+        <div class="grp"><div class="list" data-provlist>
           <div class="pickhead"><div class="t">Провайдеры и приоритет</div><div class="s">Перетащите строки: кто выше — к тому обращаемся первым. Тумблер — отправлять ли этому провайдеру скриншот экрана.</div></div>
-          <div class="list" data-provlist>
           <div class="li prov" data-provider="claude"><div class="ld"><div class="t">claude</div></div><div class="ct"><select class="sel mdl" data-custom><option>claude-opus-5-5</option><option>claude-sonnet-5-5</option><option>claude-haiku-5-5</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="openai"><div class="ld"><div class="t">openai</div></div><div class="ct"><select class="sel mdl" data-custom><option>gpt-5</option><option>gpt-5-mini</option><option>gpt-5-nano</option><option>o4-mini</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="gemini"><div class="ld"><div class="t">gemini</div></div><div class="ct"><select class="sel mdl" data-custom><option>gemini-2.5-pro</option><option>gemini-2.5-flash</option><option>gemini-2.0-flash</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="deepseek"><div class="ld"><div class="t">deepseek</div></div><div class="ct"><select class="sel mdl" data-custom><option>deepseek-reasoner</option><option>deepseek-chat</option><option>deepseek-v3.2</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="grok"><div class="ld"><div class="t">grok</div></div><div class="ct"><select class="sel mdl" data-custom><option>grok-4</option><option>grok-4-mini</option><option>grok-3</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
         </div></div>
-        <div class="grp">
+        <div class="grp"><div class="list">
           <div class="pickhead"><div class="t">Локальные модели (Ollama)</div><div class="s">Работают офлайн и без ключа. Скачайте модель — и выберите её локальным резервом; «глаз» — модель видит скриншот.</div></div>
           <div class="locmsg" data-localmsg hidden></div>
-          <div class="list" data-locallist></div>
-          <div class="addrow"><input class="inp" data-localname placeholder="Имя модели или тег, напр. qwen3:8b"><button class="btn" data-localpull><span class="ic" data-i="download"></span>Скачать и выбрать</button></div>
-        </div>
+          <div data-locallist></div>
+          <div class="addrow" data-localadd><input class="inp" data-localname placeholder="Имя модели или тег, напр. qwen3:8b"><button class="btn" data-localpull><span class="ic" data-i="download"></span>Скачать и выбрать</button></div>
+        </div></div>
       </div>
     </section>
 
@@ -790,10 +790,12 @@ renderKeys("linux");
   function fmtGb(g){if(g==null)return "";return (Math.round(g*10)/10)+(lang==="en"?" GB":" ГБ");}
   function locMsg(text,retry){var m=q('[data-localmsg]');if(!m)return;if(!text){m.hidden=true;m.replaceChildren();return;}m.hidden=false;m.replaceChildren();var s=document.createElement('span');s.innerHTML=text;m.appendChild(s);if(retry){var b=document.createElement('button');b.className='btn-link';b.textContent=lang==="en"?"Check again":"Проверить ещё раз";b.addEventListener('click',function(){if(post)post('local-status');});m.appendChild(b);}}
   function renderLocal(d){
-    var list=q('[data-locallist]'),pull=q('[data-localpull]');if(!list)return;
-    if(!d||d.configured===false){list.replaceChildren();locMsg(lang==="en"?"No local (Ollama) provider configured.":"Локальный провайдер (Ollama) не настроен.",false);if(pull)pull.disabled=true;return;}
+    var list=q('[data-locallist]'),pull=q('[data-localpull]'),add=q('[data-localadd]');if(!list)return;
+    function showAdd(on){if(add)add.style.display=on?"":"none";}
+    if(!d||d.configured===false){list.replaceChildren();locMsg(lang==="en"?"No local (Ollama) provider configured.":"Локальный провайдер (Ollama) не настроен.",false);showAdd(false);return;}
     if(pull)pull.disabled=!!d.pulling;
-    if(d.up===false){list.replaceChildren();locMsg(lang==="en"?"Ollama does not answer — run <code>ollama serve</code>.":"Ollama не отвечает — запустите <code>ollama serve</code>.",true);return;}
+    if(d.up===false){list.replaceChildren();showAdd(false);locMsg(lang==="en"?"Ollama does not answer — run <code>ollama serve</code>.":"Ollama не отвечает — запустите <code>ollama serve</code>.",true);return;}
+    showAdd(d.up===true);
     if(d.up==null){locMsg(lang==="en"?"Checking Ollama…":"Проверяю Ollama…",false);}
     else{locMsg(d.error||"",false);}
     list.replaceChildren();
