@@ -237,9 +237,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           </div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Тип звонка<span class="help" data-tip="Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.">?</span></div></div><div class="ct"><select class="sel wide"><option>Продажи</option><option>Live-coding</option><option>System design</option><option>Рабочая встреча</option><option>Разговор по-английски</option><option>Поведенческое интервью</option><option selected>Техническое собеседование</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Язык ответов</div></div><div class="ct"><select class="sel"><option>English</option><option>Русский</option><option selected>Как в разговоре</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Формат ответа<span class="help" data-tip="Как ИИ оформляет ответ: тезисы, подробно или живой речью, будто вы отвечаете вслух.">?</span></div></div><div class="ct"><select class="sel"><option>Развернуто</option><option selected>Краткие тезисы</option><option>По-человечески</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Тип звонка<span class="help" data-tip="Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.">?</span></div></div><div class="ct"><select class="sel wide" data-set="preset"><option data-id="interview" selected>Техническое собеседование</option><option data-id="behavioural">Поведенческое и HR</option><option data-id="system-design">Системный дизайн</option><option data-id="live-coding">Лайвкодинг</option><option data-id="english">Собеседование на английском</option><option data-id="meeting">Рабочий созвон</option><option data-id="sales">Клиент и продажи</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Язык ответов</div></div><div class="ct"><select class="sel" data-set="answer_language"><option data-id="en">English</option><option data-id="ru">Русский</option><option data-id="auto" selected>Как в разговоре</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Формат ответа<span class="help" data-tip="Как ИИ оформляет ответ: тезисы, подробно или живой речью, будто вы отвечаете вслух.">?</span></div></div><div class="ct"><select class="sel" data-set="answer_format"><option data-id="detailed">Развернуто</option><option data-id="brief" selected>Краткие тезисы</option><option data-id="natural">По-человечески</option></select></div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник промпта<span class="help" data-tip="Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.">?</span></div></div><div class="ct"><div class="seg" data-prompt><button aria-pressed="true">Системный</button><button aria-pressed="false">Свой</button></div></div></div>
@@ -459,7 +459,7 @@ var DICT={
   "547 МБ":"547 MB","464 МБ":"464 MB","629 КБ":"629 KB","181 МБ":"181 MB",
   "Только звук созвона":"Call audio only","Созвон и микрофон":"Call & mic","Только микрофон":"Mic only",
   "Весь созвон":"Whole call","Последние 5 минут":"Last 5 minutes","Последняя минута":"Last minute",
-  "Техническое собеседование":"Technical interview","Поведенческое интервью":"Behavioral interview",
+  "Техническое собеседование":"Technical interview","Поведенческое и HR":"Behavioural and HR","Системный дизайн":"System design","Лайвкодинг":"Live coding","Собеседование на английском":"Interview in English","Рабочий созвон":"Work meeting","Клиент и продажи":"Client and sales","Поведенческое интервью":"Behavioral interview",
   "Разговор по-английски":"English conversation","Продажи":"Sales",
   "Как в разговоре":"As in the call","Русский":"Russian",
   "Краткие тезисы":"Brief points","Развернуто":"Detailed","По-человечески":"Natural speech",
@@ -613,6 +613,8 @@ renderKeys("linux");
   function setSeg(g,i){if(!g)return;g.querySelectorAll("button").forEach(function(b,idx){b.setAttribute("aria-pressed",idx===i?"true":"false");});if(typeof seg==="function")seg(g);}
   function segIdx(g){var bs=[].slice.call(g.querySelectorAll("button"));return bs.findIndex(function(b){return b.getAttribute("aria-pressed")==="true";});}
   function setDrop(sel,i){if(!sel||i<0||i>=sel.options.length)return;sel.selectedIndex=i;var w=sel.closest(".ddwrap");if(!w)return;var v=w.querySelector(".dd-btn .v");if(v)v.textContent=sel.options[i].textContent;w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o,idx){if(idx===i)o.setAttribute("aria-selected","true");else o.removeAttribute("aria-selected");});}
+  function setDropId(sel,id){if(!sel)return;for(var i=0;i<sel.options.length;i++){if(sel.options[i].getAttribute("data-id")===id){setDrop(sel,i);return;}}}
+  function dropId(sel){if(!sel||sel.selectedIndex<0)return null;return sel.options[sel.selectedIndex].getAttribute("data-id");}
   function applyGeneral(d){
     loading=true; touched={};
     var ls=q(".seg-lang"); if(ls&&d.language!=null){var li=(d.language==="ru")?0:1; setSeg(ls,li); if(typeof setLang==="function")setLang(li===0?"ru":"en");}
@@ -626,6 +628,7 @@ renderKeys("linux");
     var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); if(wf.length&&d.wait_for!=null){var wi=WAIT_IDX[d.wait_for]!=null?WAIT_IDX[d.wait_for]:0; wf.forEach(function(r,i){r.checked=(i===wi);});}
     var dc=q('[data-set=dictionaries]'); if(dc&&d.dictionaries!=null){var set={}; d.dictionaries.forEach(function(x){set[x]=1;}); dc.querySelectorAll('input[data-dict]').forEach(function(c){c.checked=!!set[c.getAttribute('data-dict')];});}
     var wd=q('[data-set=words]'); if(wd&&d.words!=null){wd.value=d.words;}
+    ["preset","answer_language","answer_format"].forEach(function(k){var sel=q('[data-set='+k+']'); if(sel&&d[k]!=null)setDropId(sel,d[k]);});
     loading=false;
   }
 
@@ -642,6 +645,7 @@ renderKeys("linux");
     if(touched.wait_for){var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); var wi=-1; wf.forEach(function(r,i){if(r.checked)wi=i;}); if(wi>=0)o.wait_for=IDX_WAIT[wi];}
     if(touched.dictionaries){var dc=q('[data-set=dictionaries]'); if(dc){var arr=[]; dc.querySelectorAll('input[data-dict]').forEach(function(c){if(c.checked)arr.push(c.getAttribute('data-dict'));}); o.dictionaries=arr;}}
     if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
+    ["preset","answer_language","answer_format"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
     return o;
   }
   var timer=null;
@@ -649,7 +653,7 @@ renderKeys("linux");
   window.__lmaSettings={load:applyGeneral};
   ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
-  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});
   var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});
   document.querySelectorAll('[data-set=dictionaries] input[data-dict]').forEach(function(c){c.addEventListener("change",function(){if(loading)return;touched.dictionaries=true;push();});});

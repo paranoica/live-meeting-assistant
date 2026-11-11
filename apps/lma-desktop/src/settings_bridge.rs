@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use lma_core::config::{AudioSource, Config, WaitFor};
+use lma_core::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
@@ -21,6 +21,9 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "wait_for": cfg.llm.wait_for,
         "dictionaries": cfg.stt.dictionaries,
         "words": cfg.stt.words,
+        "preset": cfg.llm.preset,
+        "answer_language": cfg.llm.answer_language,
+        "answer_format": cfg.llm.answer_format,
     })
     .to_string()
 }
@@ -78,6 +81,19 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     if let Some(w) = v.get("words").and_then(Value::as_str) {
         s.words = (w != base.stt.words).then(|| w.to_owned());
     }
+    if let Some(p) = v.get("preset").and_then(Value::as_str) {
+        s.answers_mut().preset = (p != base.llm.preset).then(|| p.to_owned());
+    }
+    if let Some(al) = v.get("answer_language").and_then(Value::as_str)
+        && let Ok(al) = serde_json::from_value::<AnswerLanguage>(Value::String(al.to_owned()))
+    {
+        s.answers_mut().answer_language = (al != base.llm.answer_language).then_some(al);
+    }
+    if let Some(af) = v.get("answer_format").and_then(Value::as_str)
+        && let Ok(af) = serde_json::from_value::<AnswerFormat>(Value::String(af.to_owned()))
+    {
+        s.answers_mut().answer_format = (af != base.llm.answer_format).then_some(af);
+    }
 
     s.save(path)?;
     Ok(s)
@@ -117,6 +133,23 @@ mod tests {
         let same = json!({ "engine": base.stt.engine, "words": base.stt.words }).to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!((s2.engine, s2.words), (None, None), "a value equal to the config is not an override");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn answers_fields_round_trip_and_defaults_are_not_stored() {
+        let base = Config::default();
+        let path = tmp("answers");
+        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed" })
+            .to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.answers.preset.as_deref(), Some("sales"));
+        assert_eq!(s.answers.answer_language, Some(AnswerLanguage::Ru));
+        assert_eq!(s.answers.answer_format, Some(AnswerFormat::Detailed));
+
+        let same = json!({ "preset": base.llm.preset, "answer_format": "brief" }).to_string();
+        let s2 = save_general(&base, &path, &same).unwrap();
+        assert_eq!((s2.answers.preset, s2.answers.answer_format), (None, None));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
