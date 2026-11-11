@@ -45,6 +45,11 @@ enum UserEvent {
     SettingsSetupProgress,
     SettingsGrant,
     SettingsGrantResult(bool),
+    SettingsLocalRefresh,
+    SettingsLocalPush,
+    SettingsLocalStatus(String),
+    SettingsLocalPull(String),
+    SettingsLocalUse(String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -66,6 +71,28 @@ fn open_path(p: &std::path::Path) -> std::io::Result<()> {
 
 fn open_url(url: &str) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
+}
+
+/// Resolve the shared Ollama handle once and push its changes to the settings
+/// webview. Called lazily so a run without a local provider costs nothing.
+fn ensure_ollama(
+    cell: &mut Option<lma_core::local::Ollama>,
+    cfg: &Config,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+) {
+    if cell.is_some() {
+        return;
+    }
+    if let Some(p) = cfg.llm.providers.iter().find(|p| lma_core::local::is_ollama(p))
+        && let Some(root) = lma_core::local::api_root(p)
+    {
+        let o = lma_core::local::Ollama::shared(&root);
+        let proxy = proxy.clone();
+        o.on_change(move || {
+            let _ = proxy.send_event(UserEvent::SettingsLocalPush);
+        });
+        *cell = Some(o);
+    }
 }
 
 fn session_dir(name: &str) -> Option<std::path::PathBuf> {
@@ -148,6 +175,12 @@ fn open_settings(
             let _ = proxy.send_event(UserEvent::SettingsSetupDownload);
         } else if body == "grant-screenshot" {
             let _ = proxy.send_event(UserEvent::SettingsGrant);
+        } else if body == "local-status" {
+            let _ = proxy.send_event(UserEvent::SettingsLocalRefresh);
+        } else if let Some(tag) = body.strip_prefix("local-pull ") {
+            let _ = proxy.send_event(UserEvent::SettingsLocalPull(tag.trim().to_owned()));
+        } else if let Some(name) = body.strip_prefix("local-use ") {
+            let _ = proxy.send_event(UserEvent::SettingsLocalUse(name.trim().to_owned()));
         }
     };
     #[cfg(target_os = "linux")]
@@ -424,6 +457,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let mut settings: Option<(tao::window::Window, wry::WebView)> = None;
+    let mut ollama: Option<lma_core::local::Ollama> = None;
     let main_id = window.id();
 
     event_loop.run(move |event, target, control_flow| {
@@ -612,6 +646,69 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsGrantResult(ok)) => {
                 if let Some((_, wv)) = &settings {
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.grant({ok})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsLocalRefresh) => {
+                ensure_ollama(&mut ollama, &base_ui, &proxy);
+                if let Some(o) = &ollama {
+                    o.refresh();
+                }
+                let _ = proxy.send_event(UserEvent::SettingsLocalPush);
+            }
+            Event::UserEvent(UserEvent::SettingsLocalPush) => {
+                let st = ollama.as_ref().map(|o| o.status.lock().expect("ollama lock").clone());
+                let cfg = base_ui.clone();
+                let proxy = proxy.clone();
+                rt.spawn(async move {
+                    let json = tokio::task::spawn_blocking(move || {
+                        settings_bridge::local_json(&cfg, st.as_ref())
+                    })
+                    .await
+                    .unwrap_or_else(|_| "{}".into());
+                    let _ = proxy.send_event(UserEvent::SettingsLocalStatus(json));
+                });
+            }
+            Event::UserEvent(UserEvent::SettingsLocalStatus(json)) => {
+                if let Some((_, wv)) = &settings {
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.local({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsLocalPull(tag)) => {
+                ensure_ollama(&mut ollama, &base_ui, &proxy);
+                if !tag.is_empty()
+                    && let Some(o) = &ollama
+                {
+                    o.pull(&tag);
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsLocalUse(name)) => {
+                if !name.is_empty()
+                    && let Some(p) = base_ui.llm.providers.iter().find(|p| lma_core::local::is_ollama(p))
+                {
+                    let vision = lma_core::local::known(&name).is_some_and(|k| k.images)
+                        || ollama.as_ref().is_some_and(|o| {
+                            o.status.lock().expect("ollama lock").sees.contains(&name)
+                        });
+                    let mut s = Settings::load(&settings_path);
+                    if p.model == name {
+                        s.models.remove(&p.name);
+                    } else {
+                        s.models.insert(p.name.clone(), name.clone());
+                    }
+                    if p.images == vision {
+                        s.images.remove(&p.name);
+                    } else {
+                        s.images.insert(p.name.clone(), vision);
+                    }
+                    if let Err(e) = s.save(&settings_path) {
+                        eprintln!("lma-desktop: save local model: {e:#}");
+                    }
+                    let _ = settings_tx.try_send(s);
+                    if let Some((_, wv)) = &settings {
+                        let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                        let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                    }
+                    let _ = proxy.send_event(UserEvent::SettingsLocalPush);
                 }
             }
             Event::UserEvent(UserEvent::SettingsPickDoc(which)) => {

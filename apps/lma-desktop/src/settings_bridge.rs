@@ -135,6 +135,49 @@ pub fn setup_json() -> String {
     json!({ "models": models, "checks": checks }).to_string()
 }
 
+/// The local (Ollama) model block: the installed catalog, what is pulling, and
+/// whether the engine answers. `status` is a snapshot read from the shared
+/// `Ollama` handle — passing it in (instead of calling `Ollama::shared`, which
+/// triggers a refresh) keeps this free of the refresh→on_change→refresh loop.
+pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> String {
+    use lma_core::local;
+    let Some(p) = cfg.llm.providers.iter().find(|p| local::is_ollama(p)) else {
+        return json!({ "configured": false }).to_string();
+    };
+    let empty = local::Status::default();
+    let st = status.unwrap_or(&empty);
+    let mut names: Vec<String> = local::CATALOG.iter().map(|k| k.name.to_owned()).collect();
+    for n in &st.installed {
+        if local::known(n).is_none() {
+            names.push(n.clone());
+        }
+    }
+    let models: Vec<Value> = names
+        .iter()
+        .map(|n| {
+            let k = local::known(n);
+            json!({
+                "name": n,
+                "installed": st.installed.iter().any(|i| i == n),
+                "current": *n == p.model,
+                "size_gb": k.map(|k| k.size_gb),
+                "quality": k.map(|k| k.quality),
+                "vision": k.is_some_and(|k| k.images) || st.sees.iter().any(|s| s == n),
+            })
+        })
+        .collect();
+    json!({
+        "configured": true,
+        "provider": p.name,
+        "model": p.model,
+        "up": st.up,
+        "error": st.error,
+        "pulling": st.pulling.as_ref().map(|(n, d)| json!({ "name": n, "pct": (d * 100.0).round() })),
+        "models": models,
+    })
+    .to_string()
+}
+
 pub fn current_general_json(base: &Config, path: &Path) -> String {
     let settings = Settings::load(path);
     let cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
@@ -375,6 +418,43 @@ mod tests {
         assert_eq!(cfg.llm.providers[0].images, !def, "apply flips the provider's images flag");
         assert_eq!(cfg.llm.providers[1].images, def, "the untouched provider keeps its flag");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn local_json_merges_the_catalog_with_the_installed_snapshot() {
+        use lma_core::local;
+        let mut base = Config::default();
+        let ollama: lma_core::llm::ProviderConfig = serde_json::from_value(json!({
+            "name": "ollama", "kind": "openai", "model": "gemma3:4b",
+            "base_url": "http://localhost:11434/v1"
+        }))
+        .unwrap();
+        base.llm.providers = vec![prov("claude", "opus"), ollama];
+        let st = local::Status {
+            up: Some(true),
+            installed: vec!["gemma3:4b".into()],
+            pulling: None,
+            error: None,
+            sees: vec!["gemma3:4b".into()],
+        };
+        let v: Value = serde_json::from_str(&local_json(&base, Some(&st))).unwrap();
+        assert_eq!(v["configured"], true);
+        assert_eq!(v["up"], true);
+        assert_eq!(v["provider"], "ollama");
+        let models = v["models"].as_array().unwrap();
+        assert_eq!(models.len(), local::CATALOG.len());
+        let gemma = models.iter().find(|m| m["name"] == "gemma3:4b").unwrap();
+        assert_eq!(gemma["installed"], true);
+        assert_eq!(gemma["current"], true);
+        assert_eq!(gemma["vision"], true);
+        assert!(gemma["size_gb"].is_number());
+        let other = models.iter().find(|m| m["name"] == "qwen2.5:3b").unwrap();
+        assert_eq!(other["installed"], false, "a catalog model that is not pulled reads as missing");
+
+        let mut no_local = Config::default();
+        no_local.llm.providers = vec![prov("claude", "opus")];
+        let v2: Value = serde_json::from_str(&local_json(&no_local, None)).unwrap();
+        assert_eq!(v2["configured"], false);
     }
 
     #[test]

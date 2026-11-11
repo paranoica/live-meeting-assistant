@@ -144,6 +144,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov{cursor:default}.prov .grip{display:inline-grid;place-items:center;width:18px;height:22px;color:var(--faint);cursor:grab;flex:none;margin-right:-4px}.prov .grip:active{cursor:grabbing}.prov .grip .ic{width:16px;height:16px}
 .prov.drag{opacity:.45}.prov.over{box-shadow:inset 0 2px 0 var(--accent)}
 .prov .imgsw{margin-left:2px}
+.locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
+.srow .vbadge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-line);margin-left:2px}
+.srow .btn{padding:3px 11px}.srow .use{color:var(--good)}
 .custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
 .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;border:1px solid var(--line);background:var(--inset);color:var(--faint);cursor:pointer;flex:none;transition:background-color .15s,border-color .15s,color .15s}
 .iconbtn:hover{border-color:#333c47;color:var(--fg);background:var(--row-hov)}.iconbtn:active{transform:scale(.94)}
@@ -261,14 +264,12 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li prov" data-provider="deepseek"><div class="ld"><div class="t">deepseek</div></div><div class="ct"><select class="sel mdl" data-custom><option>deepseek-reasoner</option><option>deepseek-chat</option><option>deepseek-v3.2</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="grok"><div class="ld"><div class="t">grok</div></div><div class="ct"><select class="sel mdl" data-custom><option>grok-4</option><option>grok-4-mini</option><option>grok-3</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
         </div></div>
-        <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Движок локальных моделей<span class="help" data-tip="Чем запускать модели на вашем компьютере: Ollama тянет по имени, llama.cpp и LM Studio берут свой файл .gguf.">?</span></div></div><div class="ct"><select class="sel"><option>Ollama</option><option>llama.cpp</option><option>LM Studio</option></select></div></div>
-          <div class="srow"><span class="dot ok"></span><span class="nm">gemma3:4b</span><span class="size">3.3 ГБ</span><button class="iconbtn" data-test title="Проверить"><span class="ic" data-i="plug"></span></button></div>
-          <div class="srow"><span class="dot ok"></span><span class="nm">qwen2.5:7b</span><span class="size">4.7 ГБ</span><button class="iconbtn" data-test title="Проверить"><span class="ic" data-i="plug"></span></button></div>
-          <div class="srow"><span class="dot no"></span><span class="nm">llama3.1:8b</span><button class="dl" data-size="4.9 ГБ"><span class="ic" data-i="download"></span></button></div>
-          <div class="srow"><span class="dot no"></span><span class="nm">phi4</span><button class="dl" data-size="9.1 ГБ"><span class="ic" data-i="download"></span></button></div>
-          <div class="addrow"><input class="inp" placeholder="Имя модели или тег, напр. qwen3:8b"><button class="btn" data-addmdl><span class="ic" data-i="plus"></span>Добавить</button><button class="btn" data-addfile><span class="ic" data-i="folder"></span>Файл…</button></div>
-        </div></div>
+        <div class="grp">
+          <div class="pickhead"><div class="t">Локальные модели (Ollama)</div><div class="s">Работают офлайн и без ключа. Скачайте модель — и выберите её локальным резервом; «глаз» — модель видит скриншот.</div></div>
+          <div class="locmsg" data-localmsg hidden></div>
+          <div class="list" data-locallist></div>
+          <div class="addrow"><input class="inp" data-localname placeholder="Имя модели или тег, напр. qwen3:8b"><button class="btn" data-localpull><span class="ic" data-i="download"></span>Скачать и выбрать</button></div>
+        </div>
       </div>
     </section>
 
@@ -440,7 +441,9 @@ var DICT={
   "Гибрид":"Hybrid","Только Whisper":"Whisper only","Только Parakeet":"Parakeet only","Авто":"Auto",
   "Провайдеры и приоритет":"Providers and priority",
   "Перетащите строки: кто выше — к тому обращаемся первым. Тумблер — отправлять ли этому провайдеру скриншот экрана.":"Drag the rows: the higher one is tried first. The toggle sends the screen capture to that provider.",
-  "Движок локальных моделей":"Local model runtime","Файл…":"File…",
+  "Локальные модели (Ollama)":"Local models (Ollama)",
+  "Работают офлайн и без ключа. Скачайте модель — и выберите её локальным резервом; «глаз» — модель видит скриншот.":"Run offline, no key. Pull a model and pick it as the local fallback; the eye means it can see the screen capture.",
+  "Скачать и выбрать":"Download and use",
   "Своя модель…":"Custom model…","Нет":"None",
   "Операционная система":"Operating system","Процессор":"Processor","Видеокарта":"Graphics card","Оперативная память":"Memory",
   "AMD Ryzen 7 5800X · 8 ядер":"AMD Ryzen 7 5800X · 8 cores","NVIDIA RTX 3060 · 12 ГБ":"NVIDIA RTX 3060 · 12 GB","32 ГБ":"32 GB",
@@ -523,7 +526,6 @@ document.querySelectorAll(".profiles .pchip").forEach(function(ch){ch.addEventLi
 var rp=document.querySelector('[data-parent=rec]'),rc=document.querySelector('[data-child=rec]');if(rp&&rc)rp.addEventListener("change",function(){var on=rp.checked;rc.disabled=!on;rc.closest(".li").classList.toggle("disabled",!on);if(!on)rc.checked=false;});
 
 var lang="ru";var STR={ru:{allow:"Разрешить",allowed:"разрешено",requesting:" Запрашиваю…"},en:{allow:"Allow",allowed:"allowed",requesting:" Requesting…"}};
-function sizeL(s){return lang==="en"?s.replace("МБ","MB").replace("КБ","KB").replace("ГБ","GB"):s;}
 function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
   TXT.forEach(function(it){it.node.nodeValue=en?it.en:it.ru;});
   OPTS.forEach(function(it){if(it.node)it.node.nodeValue=en?it.en:it.ru;});
@@ -537,8 +539,6 @@ function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
 }
 
 function swap(row,cls){row.querySelector(".dot").className="dot "+cls;}
-function wireDL(btn){btn.addEventListener("click",function(){var row=btn.closest(".srow"),size=btn.getAttribute("data-size")||"";var pr=document.createElement("div");pr.className="prog";var bar=document.createElement("div");bar.className="bar";var f=document.createElement("i");bar.appendChild(f);var pct=document.createElement("span");pct.className="pct";pct.textContent="0%";pr.append(bar,pct);btn.replaceWith(pr);var p=0,t=setInterval(function(){p=Math.min(100,p+Math.random()*11+4);f.style.width=p+"%";pct.textContent=Math.round(p)+"%";if(p>=100){clearInterval(t);setTimeout(function(){swap(row,"ok");var s=document.createElement("span");s.className="size";s.textContent=sizeL(size);pr.replaceWith(s);},240);}},170);});}
-document.querySelectorAll(".srow .dl").forEach(wireDL);
 var perm=document.querySelector("[data-perm]");if(perm){var pgb=perm.querySelector("[data-grant]");if(pgb)pgb.addEventListener("click",function(){var ld=document.createElement("span");ld.className="spinner";ld.style.width="16px";ld.style.height="16px";ld.style.color="var(--accent)";pgb.replaceWith(ld);setTimeout(function(){swap(perm,"ok");ld.remove();},1500);});}
 
 function iconEl(id){var s=document.createElement("span");s.className="ic";s.appendChild(mk(id));return s;}
@@ -548,11 +548,7 @@ function setRes(btn,id,cls){btn.disabled=false;btn.classList.remove("ok","bad");
 
 function enterCustom(w,sel,v){if(w.style.display==="none")return;var box=document.createElement("div");box.className="custbox";box.style.width=w.offsetWidth+"px";var inp=document.createElement("input");inp.className="inp cust";inp.placeholder=lang==="en"?"Custom model id":"Свой id модели";var back=document.createElement("button");back.type="button";back.className="iconbtn";back.title=lang==="en"?"Back":"Назад";back.appendChild(iconEl("back"));box.append(inp,back);w.style.display="none";w.parentNode.insertBefore(box,w);inp.focus();back.addEventListener("click",function(){box.remove();w.style.display="";sel.selectedIndex=0;v.textContent=sel.options[0].textContent;});}
 
-function wireTest(btn){btn.addEventListener("click",function(){setBusy(btn);setTimeout(function(){var good=Math.random()>0.25;setRes(btn,good?"check":"x",good?"ok":"bad");setTimeout(function(){setRes(btn,"plug");},1500);},1100);});}
-document.querySelectorAll("[data-test]").forEach(function(b){if(b.closest(".prov"))return;wireTest(b);});
-document.querySelectorAll("[data-addfile]").forEach(function(btn){btn.addEventListener("click",function(){var add=btn.closest(".addrow"),list=add.parentNode;var names=["mistral-7b.Q4_K_M.gguf","phi-4.Q5_K_M.gguf","qwen2.5-14b.Q4_K_M.gguf","llama-3.1-8b.Q6_K.gguf"];var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot ok";var nm=document.createElement("span");nm.className="nm";nm.textContent=names[Math.floor(Math.random()*names.length)];var sz=document.createElement("span");sz.className="size";sz.textContent="GGUF";var t=document.createElement("button");t.className="iconbtn";t.setAttribute("data-test","");t.title=lang==="en"?"Check":"Проверить";t.appendChild(iconEl("plug"));row.append(dot,nm,sz,t);list.insertBefore(row,add);wireTest(t);});});
 
-document.querySelectorAll("[data-addmdl]").forEach(function(btn){btn.addEventListener("click",function(){var inp=btn.parentNode.querySelector(".inp");var name=(inp.value||"").trim();if(!name)return;var add=btn.closest(".addrow"),list=add.parentNode;var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot no";var nm=document.createElement("span");nm.className="nm";nm.textContent=name;var dl=document.createElement("button");dl.className="dl";dl.setAttribute("data-size","4.2 ГБ");dl.appendChild(iconEl("download"));row.append(dot,nm,dl);list.insertBefore(row,add);wireDL(dl);inp.value="";inp.focus();});});
 
 document.querySelectorAll("[data-histdel]").forEach(function(b){b.addEventListener("click",function(){var li=b.closest(".li");li.style.transition="opacity .18s";li.style.opacity="0";setTimeout(function(){li.remove();},180);});});
 document.querySelectorAll("[data-histredo]").forEach(function(b){b.addEventListener("click",function(){if(b.disabled)return;setBusy(b);setTimeout(function(){setRes(b,"retr");},1400);});});
@@ -775,6 +771,35 @@ renderKeys("linux");
   window.__lmaSettings.grant=function(ok){var gb=q('[data-setup-checks] [data-grant]');if(!gb)return;var row=gb.closest(".srow");if(ok){if(row){var dot=row.querySelector(".dot");if(dot)dot.className="dot ok";}gb.remove();}else{gb.disabled=false;gb.textContent=lang==="en"?"Try again":"Ещё раз";}};
   var setupTab=document.querySelector('.nav button[data-s="setup"]');
   if(setupTab)setupTab.addEventListener("click",function(){if(post)post("setup-status");});
+
+  function fmtGb(g){if(g==null)return "";return (Math.round(g*10)/10)+(lang==="en"?" GB":" ГБ");}
+  function locMsg(text,retry){var m=q('[data-localmsg]');if(!m)return;if(!text){m.hidden=true;m.replaceChildren();return;}m.hidden=false;m.replaceChildren();var s=document.createElement('span');s.innerHTML=text;m.appendChild(s);if(retry){var b=document.createElement('button');b.className='btn-link';b.textContent=lang==="en"?"Check again":"Проверить ещё раз";b.addEventListener('click',function(){if(post)post('local-status');});m.appendChild(b);}}
+  function renderLocal(d){
+    var list=q('[data-locallist]'),pull=q('[data-localpull]');if(!list)return;
+    if(!d||d.configured===false){list.replaceChildren();locMsg(lang==="en"?"No local (Ollama) provider configured.":"Локальный провайдер (Ollama) не настроен.",false);if(pull)pull.disabled=true;return;}
+    if(pull)pull.disabled=!!d.pulling;
+    if(d.up===false){list.replaceChildren();locMsg(lang==="en"?"Ollama does not answer — run <code>ollama serve</code>.":"Ollama не отвечает — запустите <code>ollama serve</code>.",true);return;}
+    if(d.up==null){locMsg(lang==="en"?"Checking Ollama…":"Проверяю Ollama…",false);}
+    else{locMsg(d.error||"",false);}
+    list.replaceChildren();
+    (d.models||[]).forEach(function(m){
+      var row=document.createElement('div');row.className='srow';row.setAttribute('data-name',m.name);
+      var dot=document.createElement('span');dot.className='dot '+(m.installed?'ok':'no');
+      var nm=document.createElement('span');nm.className='nm';nm.textContent=m.name;
+      if(m.vision){var vb=document.createElement('span');vb.className='vbadge';vb.title=lang==="en"?"Sees the screen capture":"Видит скриншот";vb.textContent=lang==="en"?"vision":"видит";nm.appendChild(vb);}
+      row.append(dot,nm);
+      if(d.pulling&&d.pulling.name===m.name){var pr=mkBar();row.appendChild(pr);pr.querySelector('.bar i').style.width=d.pulling.pct+'%';pr.querySelector('.pct').textContent=d.pulling.pct+'%';}
+      else if(m.current){var cur=document.createElement('span');cur.className='size';cur.textContent=lang==="en"?"current":"текущая";row.appendChild(cur);}
+      else if(m.installed){if(m.size_gb!=null){var sz=document.createElement('span');sz.className='size';sz.textContent=fmtGb(m.size_gb);row.appendChild(sz);}var use=document.createElement('button');use.className='btn use';use.textContent=lang==="en"?"Use":"Выбрать";use.addEventListener('click',function(){if(post)post('local-use '+m.name);});row.appendChild(use);}
+      else{if(m.size_gb!=null){var sz2=document.createElement('span');sz2.className='size';sz2.textContent=fmtGb(m.size_gb);row.appendChild(sz2);}var dl=document.createElement('button');dl.className='dl';dl.title=lang==="en"?"Download":"Скачать";dl.disabled=!!d.pulling;dl.appendChild(iconEl('download'));dl.addEventListener('click',function(){if(post)post('local-pull '+m.name);});row.appendChild(dl);}
+      list.appendChild(row);
+    });
+  }
+  window.__lmaSettings.local=renderLocal;
+  var modelsTab=document.querySelector('.nav button[data-s="models"]');
+  if(modelsTab)modelsTab.addEventListener("click",function(){if(post)post("local-status");});
+  var lpull=q('[data-localpull]');
+  if(lpull)lpull.addEventListener("click",function(){var inp=q('[data-localname]');var name=inp?(inp.value||"").trim():"";if(!name||!post)return;post('local-pull '+name);if(inp)inp.value="";});
   var padd=q('[data-profadd]');
   if(padd)padd.addEventListener("click",function(){
     var box=q('[data-profiles]'); if(!box||box.querySelector(".padd-input"))return;
