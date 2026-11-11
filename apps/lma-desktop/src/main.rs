@@ -479,6 +479,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let mut settings: Option<(tao::window::Window, wry::WebView)> = None;
+    let mut keys_released = false;
     let mut ollama: Option<lma_core::local::Ollama> = None;
     let main_id = window.id();
 
@@ -536,6 +537,14 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsClose) => {
                 settings = None;
                 let _ = settings_cmd.try_send(Command::SuppressInput(false));
+                if keys_released {
+                    let mut hk = base_ui.hotkeys.clone();
+                    for (i, a) in &Settings::load(&settings_path).hotkeys {
+                        hk.set(i, a.clone());
+                    }
+                    lma_core::gnome_keys::restore(&hk);
+                    keys_released = false;
+                }
             }
             Event::UserEvent(UserEvent::SettingsDrag) => {
                 if let Some((w, _)) = &settings {
@@ -617,6 +626,19 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsSuppress(on)) => {
                 let _ = settings_cmd.try_send(Command::SuppressInput(on));
+                if on {
+                    if !keys_released && lma_core::gnome_keys::installed() {
+                        let _ = lma_core::gnome_keys::disable_all(&base_ui);
+                        keys_released = true;
+                    }
+                } else if keys_released {
+                    let mut hk = base_ui.hotkeys.clone();
+                    for (i, a) in &Settings::load(&settings_path).hotkeys {
+                        hk.set(i, a.clone());
+                    }
+                    lma_core::gnome_keys::restore(&hk);
+                    keys_released = false;
+                }
             }
             Event::UserEvent(UserEvent::SettingsSetupRefresh) => {
                 let proxy = proxy.clone();

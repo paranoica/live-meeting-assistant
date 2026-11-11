@@ -47,6 +47,25 @@ pub fn set_one(id: &str, accel: &str) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+pub fn installed() -> bool {
+    gget(BASE, "custom-keybindings")
+        .map(|s| parse_list(&s).iter().any(|p| p.contains("/lma-")))
+        .unwrap_or(false)
+}
+
+pub fn disable_all(cfg: &Config) -> anyhow::Result<()> {
+    for e in entries(cfg) {
+        gset(&format!("{SUB}:{}", e.path), "binding", &gvar_str(""))?;
+    }
+    Ok(())
+}
+
+pub fn restore(h: &crate::config::HotkeyConfig) {
+    for (id, accel) in accels(h) {
+        let _ = set_one(id, &accel);
+    }
+}
+
 pub fn merge(current: &[String], ours: &[String]) -> Vec<String> {
     let mut out: Vec<String> =
         current.iter().filter(|p| !p.contains("/lma-")).cloned().collect();
