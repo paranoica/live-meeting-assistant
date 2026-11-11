@@ -97,6 +97,10 @@ fn human_size(b: u64) -> String {
     }
 }
 
+pub fn sessions_payload() -> String {
+    Value::Array(sessions_json()).to_string()
+}
+
 fn sessions_json() -> Vec<Value> {
     lma_core::session::list(&sessions_root())
         .into_iter()

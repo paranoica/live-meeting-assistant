@@ -52,6 +52,8 @@ enum UserEvent {
     SettingsLocalUse(String),
     SettingsRebind(String, String),
     SettingsSuppress(bool),
+    SettingsSessionDelete(String),
+    SettingsHistRefresh,
 }
 
 fn to_json(u: &Update) -> String {
@@ -159,10 +161,10 @@ fn open_settings(
             && let Some(dir) = session_dir(name)
         {
             let _ = open_path(&dir);
-        } else if let Some(name) = body.strip_prefix("delete-session ")
-            && let Some(dir) = session_dir(name)
-        {
-            let _ = std::fs::remove_dir_all(dir);
+        } else if let Some(name) = body.strip_prefix("delete-session ") {
+            let _ = proxy.send_event(UserEvent::SettingsSessionDelete(name.to_owned()));
+        } else if body == "hist-refresh" {
+            let _ = proxy.send_event(UserEvent::SettingsHistRefresh);
         } else if let Some(cmd) = body.strip_prefix("profile ") {
             let _ = proxy.send_event(UserEvent::SettingsProfile(cmd.to_owned()));
         } else if let Some(doc) = body.strip_prefix("pick-doc ") {
@@ -638,6 +640,32 @@ fn main() -> anyhow::Result<()> {
                     }
                     lma_core::gnome_keys::restore(&hk);
                     keys_released = false;
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsSessionDelete(name)) => {
+                let ok = match session_dir(&name) {
+                    Some(dir) => match std::fs::remove_dir_all(&dir) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            eprintln!("lma-desktop: delete session {name}: {e}");
+                            false
+                        }
+                    },
+                    None => {
+                        eprintln!("lma-desktop: delete session {name}: not found");
+                        false
+                    }
+                };
+                if let Some((_, wv)) = &settings {
+                    let n = serde_json::to_string(&name).unwrap_or_else(|_| "\"\"".into());
+                    let _ =
+                        wv.evaluate_script(&format!("window.__lmaSettings.sessionGone({n},{ok})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsHistRefresh) => {
+                if let Some((_, wv)) = &settings {
+                    let json = settings_bridge::sessions_payload();
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.hist({json})"));
                 }
             }
             Event::UserEvent(UserEvent::SettingsSetupRefresh) => {
