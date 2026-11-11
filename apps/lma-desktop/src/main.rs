@@ -645,14 +645,20 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsSessionDelete(name)) => {
                 let ok = match session_dir(&name) {
                     Some(dir) => match std::fs::remove_dir_all(&dir) {
-                        Ok(()) => true,
+                        Ok(()) => {
+                            eprintln!("lma-desktop: deleted session {}", dir.display());
+                            true
+                        }
                         Err(e) => {
-                            eprintln!("lma-desktop: delete session {name}: {e}");
+                            eprintln!("lma-desktop: delete session {}: {e}", dir.display());
                             false
                         }
                     },
                     None => {
-                        eprintln!("lma-desktop: delete session {name}: not found");
+                        eprintln!(
+                            "lma-desktop: delete session {name}: not found under {}",
+                            settings_bridge::sessions_root().display()
+                        );
                         false
                     }
                 };
