@@ -98,11 +98,16 @@ fn ensure_ollama(
 }
 
 fn synth_env(name: &str) -> String {
+    use std::hash::{Hash, Hasher};
     let tail: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
         .collect();
-    format!("LMA_CUSTOM_{tail}")
+    // Names that differ only in punctuation or are non-ASCII collapse to the same tail,
+    // so a hash of the raw name keeps distinct providers on distinct keyring entries.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut h);
+    format!("LMA_CUSTOM_{tail}_{:016X}", h.finish())
 }
 
 fn session_dir(name: &str) -> Option<std::path::PathBuf> {
@@ -997,4 +1002,16 @@ fn main() -> anyhow::Result<()> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synth_env;
+
+    #[test]
+    fn distinct_names_get_distinct_envs_even_when_tails_collapse() {
+        assert_ne!(synth_env("my-llm"), synth_env("my_llm"));
+        assert_ne!(synth_env("тест"), synth_env("прод"));
+        assert_eq!(synth_env("local"), synth_env("local"));
+    }
 }
