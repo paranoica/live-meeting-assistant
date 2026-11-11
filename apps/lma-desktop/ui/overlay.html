@@ -509,8 +509,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     elm.style.overflow = "hidden";
 
     var a = elm.animate(
-      [{ height: "0px", opacity: 0 },
-       { height: h + "px", opacity: 1 }],
+      [{ height: "0px" },
+       { height: h + "px" }],
       { duration: 230, easing: "cubic-bezier(.22,.61,.36,1)" }
     );
     elm._inAnim = a;
