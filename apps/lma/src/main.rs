@@ -1,7 +1,7 @@
 mod app;
 pub(crate) use lma_core::{
-    bench, config, context, control, hub, i18n, llm, local, md, portal, presets, session, settings,
-    setup, stt, transcript,
+    bench, config, context, control, gnome_keys, hub, i18n, llm, local, md, portal, presets,
+    session, settings, setup, stt, transcript,
 };
 #[cfg(any(test, feature = "whisper"))]
 pub(crate) use lma_platform::secrets as keys;
@@ -28,6 +28,7 @@ USAGE:
     lma init-config [--force]
     lma check-config [--config PATH]
     lma setup
+    lma setup-keys | unset-keys  [--config PATH]
 
 COMMANDS:
     run           start listening; Ctrl+C or `lma quit` stops it
@@ -50,6 +51,10 @@ COMMANDS:
     check-config  parse the config and list the providers that have keys
     setup         once per user: install the desktop entry the portals need and allow
                   LMA to take screenshots without a dialog
+    setup-keys    write LMA's shortcuts as GNOME custom keybindings (each runs
+                  `lma <action>`); rebindable in Settings → Keyboard. Use with
+                  `[hotkeys] portal = false`
+    unset-keys    remove the GNOME shortcuts `setup-keys` wrote
 
 ENVIRONMENT:
     ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY  (as named in the config)
@@ -140,6 +145,28 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         "setup" => {
             anyhow::ensure!(rest.is_empty(), "`lma setup` takes no arguments");
             setup()
+        }
+        "setup-keys" => {
+            let flags = Flags::parse(rest, &[])?;
+            let cfg = Config::load(&flags.config_path())?;
+            let written = gnome_keys::apply(&cfg)?;
+            for e in &written {
+                println!("ok    {:<22} {:<16} {}", e.accel, e.command, e.name);
+            }
+            println!(
+                "\nwrote {} GNOME shortcut(s). Set `[hotkeys] portal = false` in the config so \
+                 they do not double-fire with the portal; rebind them in Settings → Keyboard, or \
+                 undo with `lma unset-keys`.",
+                written.len()
+            );
+            Ok(())
+        }
+        "unset-keys" => {
+            let flags = Flags::parse(rest, &[])?;
+            let cfg = Config::load(&flags.config_path())?;
+            let n = gnome_keys::clear(&cfg)?;
+            println!("removed {n} LMA GNOME shortcut(s).");
+            Ok(())
         }
         #[cfg(feature = "whisper")]
         "retranscribe" => {

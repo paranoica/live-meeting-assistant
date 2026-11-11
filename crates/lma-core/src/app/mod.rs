@@ -426,7 +426,7 @@ fn configured_labels(h: &crate::config::HotkeyConfig) -> BTreeMap<String, String
         .collect()
 }
 
-fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
+pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     let s = |id, description, trigger: &String, command| portal::Shortcut {
         id,
         description,

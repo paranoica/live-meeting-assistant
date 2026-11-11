@@ -4,6 +4,7 @@ pub mod bench;
 pub mod config;
 pub mod context;
 pub mod control;
+pub mod gnome_keys;
 pub mod hub;
 pub mod i18n;
 pub mod llm;
