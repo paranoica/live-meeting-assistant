@@ -460,6 +460,7 @@ impl SettingsWindow {
             AnswerFormat::Natural => {
                 t("Естественный ответ, чтобы сказать вслух", "Natural, to say out loud")
             }
+            AnswerFormat::Detailed => t("Подробный разбор", "A detailed answer"),
             AnswerFormat::Prompt => t("Как в промпте ниже", "As the prompt below says"),
         };
         ui.label(t("Формат ответа", "Answer format"));
@@ -467,7 +468,12 @@ impl SettingsWindow {
             .selected_text(af_label(af))
             .width(320.0)
             .show_ui(ui, |ui| {
-                for a in [AnswerFormat::Brief, AnswerFormat::Natural, AnswerFormat::Prompt] {
+                for a in [
+                    AnswerFormat::Brief,
+                    AnswerFormat::Natural,
+                    AnswerFormat::Detailed,
+                    AnswerFormat::Prompt,
+                ] {
                     ui.selectable_value(&mut af, a, af_label(a));
                 }
             });
