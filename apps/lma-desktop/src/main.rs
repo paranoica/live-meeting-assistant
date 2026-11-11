@@ -366,8 +366,10 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(target_os = "linux")]
                 if clickable.get() {
                     let parsed = parse_rects(&r);
-                    *rects.borrow_mut() = parsed.clone();
-                    apply_window_region(&window, &parsed);
+                    if *rects.borrow() != parsed {
+                        *rects.borrow_mut() = parsed.clone();
+                        apply_window_region(&window, &parsed);
+                    }
                 }
                 #[cfg(not(target_os = "linux"))]
                 let _ = r;

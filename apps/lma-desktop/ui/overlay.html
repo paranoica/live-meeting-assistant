@@ -740,13 +740,19 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     });
     window.ipc.postMessage("rects " + parts.join(";"));
   }
+  var rectsPending = false;
+  function scheduleRects() {
+    if (rectsPending) return;
+    rectsPending = true;
+    requestAnimationFrame(function () { rectsPending = false; sendRects(); });
+  }
   var rectObs = null;
   function focusMode(on) {
     document.querySelector(".toolbar").classList.toggle("focus", on);
     if (on) {
       sendRects();
       if (!rectObs && window.ResizeObserver) {
-        rectObs = new ResizeObserver(function () { sendRects(); });
+        rectObs = new ResizeObserver(function () { scheduleRects(); });
         rectObs.observe($("app"));
       }
     } else if (rectObs) { rectObs.disconnect(); rectObs = null; }
@@ -755,7 +761,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     var a = $("app");
     if (o != null) a.style.opacity = o;
     if (z != null) { curZoom = z; a.style.zoom = ""; a.style.transform = "translateX(-50%) scale(" + z + ")"; }
-    if (document.querySelector(".toolbar.focus")) sendRects();
+    if (document.querySelector(".toolbar.focus")) scheduleRects();
     capAnswers();
   }
   function setSubs(n) {
