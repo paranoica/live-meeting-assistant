@@ -516,6 +516,16 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     }
     return "";
   }
+  function easeOf(n, def) {
+    switch (n) {
+      case "linear": return "linear";
+      case "out": return "cubic-bezier(0,0,.2,1)";
+      case "std": return "cubic-bezier(.4,0,.2,1)";
+      case "snap": return "cubic-bezier(.2,.9,.3,1)";
+      case "soft": return "ease";
+      default: return def;
+    }
+  }
 
   function animateIn(elm) {
     if (reduceMotion || !elm.animate) return;
@@ -757,7 +767,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     else if (mode === "fade") kf = [{ opacity: 0 }, { opacity: 1 }];
     else if (mode === "scale") kf = [{ opacity: 0, transform: "translateY(-5px) scale(.99)" }, { opacity: 1, transform: "none" }];
     else kf = [{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }];
-    pAnim = ov.animate(kf, { duration: 200, easing: "cubic-bezier(.22,.61,.36,1)" });
+    pAnim = ov.animate(kf, { duration: parseInt(am("dur"), 10) || 120, easing: easeOf(am("ease"), "cubic-bezier(0,0,.2,1)") });
     pAnim.onfinish = pAnim.oncancel = function () { pAnim = null; clearPanel(ov); };
   }
   function hidePanel(ov) {
@@ -766,15 +776,15 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     if (snapSubs || reduceMotion || !ov.animate || mode === "instant") {
       ov.style.display = "none"; clearPanel(ov); return;
     }
-    var kf, dur = 180;
+    var kf, dur = parseInt(am("dur"), 10) || 120;
     if (mode === "height") {
       var h = ov.getBoundingClientRect().height;
       ov.style.overflow = "hidden";
-      kf = [{ height: h + "px" }, { height: "0px" }]; dur = 200;
+      kf = [{ height: h + "px" }, { height: "0px" }]; if (!am("dur")) dur = 200;
     } else if (mode === "slide") kf = [{ transform: "none" }, { transform: "translateY(-6px)" }];
     else kf = [{ opacity: 1 }, { opacity: 0 }];
     var fin = false;
-    pAnim = ov.animate(kf, { duration: dur, easing: "cubic-bezier(.4,0,1,1)" });
+    pAnim = ov.animate(kf, { duration: dur, easing: easeOf(am("ease"), "cubic-bezier(0,0,.2,1)") });
     pAnim.onfinish = function () { if (fin) return; fin = true; pAnim = null; ov.style.display = "none"; clearPanel(ov); };
     pAnim.oncancel = function () { pAnim = null; clearPanel(ov); };
   }
