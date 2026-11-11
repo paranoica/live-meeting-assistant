@@ -118,11 +118,18 @@ impl Lang {
 }
 
 pub fn accel_label(accel: &str) -> String {
-    if !accel.contains('<') {
-        return accel.trim().to_owned();
+    let trimmed = accel.trim();
+    let body = trimmed
+        .strip_prefix("Press")
+        .or_else(|| trimmed.strip_prefix("press"))
+        .map(str::trim_start)
+        .filter(|r| r.starts_with('<'))
+        .unwrap_or(trimmed);
+    if !body.contains('<') {
+        return trimmed.to_owned();
     }
     let mut parts = Vec::new();
-    let mut rest = accel.trim();
+    let mut rest = body;
     while let Some(after) = rest.strip_prefix('<') {
         let Some(end) = after.find('>') else { break };
         parts.push(match after[..end].to_ascii_lowercase().as_str() {
@@ -202,6 +209,8 @@ mod tests {
         assert_eq!(accel_label("<Control><Alt>space"), "Ctrl+Alt+Space");
         assert_eq!(accel_label("<Shift><Super>h"), "Shift+Super+H");
         assert_eq!(accel_label("Press Ctrl+H"), "Press Ctrl+H");
+        assert_eq!(accel_label("Press<Control><Alt>space"), "Ctrl+Alt+Space");
+        assert_eq!(accel_label("Press <Shift><Super>h"), "Shift+Super+H");
         assert_eq!(accel_label("<Control><Alt>"), "Ctrl+Alt");
         assert_eq!(accel_label(""), "");
         assert_eq!(accel_label("<Control><Alt>equal"), "Ctrl+Alt+=");
