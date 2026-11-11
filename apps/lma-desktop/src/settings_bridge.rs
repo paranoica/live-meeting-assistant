@@ -108,6 +108,33 @@ fn sessions_json() -> Vec<Value> {
         .collect()
 }
 
+/// Real install state of the models and the environment checks.
+///
+/// Calls `setup::checks()`, which probes the GPU in a subprocess, so run it off
+/// the UI thread.
+pub fn setup_json() -> String {
+    use lma_core::setup::{self, Need};
+    let dir = setup::models_dir();
+    let models: Vec<Value> = setup::MODELS
+        .iter()
+        .map(|m| {
+            json!({
+                "name": m.name,
+                "ru": m.what_ru,
+                "en": m.what_en,
+                "bytes": m.bytes,
+                "required": m.need == Need::Required,
+                "installed": setup::installed(&dir, m),
+            })
+        })
+        .collect();
+    let checks: Vec<Value> = setup::checks()
+        .into_iter()
+        .map(|c| json!({ "ru": c.ru, "en": c.en, "ok": c.ok }))
+        .collect();
+    json!({ "models": models, "checks": checks }).to_string()
+}
+
 pub fn current_general_json(base: &Config, path: &Path) -> String {
     let settings = Settings::load(path);
     let cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
@@ -343,5 +370,27 @@ mod tests {
         assert_eq!(v["speech_language"], base.stt.language);
         assert_eq!(v["show_drafts"], base.stt.show_drafts);
         assert_eq!(v["wait_for"], "final");
+    }
+
+    #[test]
+    fn setup_json_lists_every_model_with_the_fields_the_ui_reads() {
+        let v: Value = serde_json::from_str(&setup_json()).unwrap();
+        let models = v["models"].as_array().expect("models array");
+        assert_eq!(models.len(), lma_core::setup::MODELS.len());
+        for m in models {
+            assert!(m["name"].is_string());
+            assert!(m["bytes"].is_u64());
+            assert!(m["installed"].is_boolean());
+            assert!(m["required"].is_boolean());
+            assert!(m["ru"].is_string() && m["en"].is_string());
+        }
+        // The required models come straight from MODELS; keep the flag honest.
+        let required = models.iter().filter(|m| m["required"] == true).count();
+        let want = lma_core::setup::MODELS
+            .iter()
+            .filter(|m| m.need == lma_core::setup::Need::Required)
+            .count();
+        assert_eq!(required, want);
+        assert!(v["checks"].as_array().is_some_and(|c| !c.is_empty()));
     }
 }

@@ -39,6 +39,12 @@ enum UserEvent {
     SettingsPickDoc(String),
     SettingsDocStatus(String),
     SettingsConfigureKeys,
+    SettingsSetupRefresh,
+    SettingsSetupStatus(String),
+    SettingsSetupDownload,
+    SettingsSetupProgress,
+    SettingsGrant,
+    SettingsGrantResult(bool),
 }
 
 fn to_json(u: &Update) -> String {
@@ -136,6 +142,12 @@ fn open_settings(
             let _ = open_url(REPO_URL);
         } else if body == "configure-keys" {
             let _ = proxy.send_event(UserEvent::SettingsConfigureKeys);
+        } else if body == "setup-status" {
+            let _ = proxy.send_event(UserEvent::SettingsSetupRefresh);
+        } else if body == "setup-download" {
+            let _ = proxy.send_event(UserEvent::SettingsSetupDownload);
+        } else if body == "grant-screenshot" {
+            let _ = proxy.send_event(UserEvent::SettingsGrant);
         }
     };
     #[cfg(target_os = "linux")]
@@ -260,6 +272,7 @@ fn main() -> anyhow::Result<()> {
     }
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
     let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
+    let downloader = lma_core::setup::Downloader::default();
 
     #[cfg(target_os = "linux")]
     let event_loop = {
@@ -544,6 +557,62 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsConfigureKeys) => {
                 let _ = settings_cmd.try_send(Command::ConfigureKeys);
+            }
+            Event::UserEvent(UserEvent::SettingsSetupRefresh) => {
+                let proxy = proxy.clone();
+                rt.spawn(async move {
+                    let json = tokio::task::spawn_blocking(settings_bridge::setup_json)
+                        .await
+                        .unwrap_or_else(|_| "{}".into());
+                    let _ = proxy.send_event(UserEvent::SettingsSetupStatus(json));
+                });
+            }
+            Event::UserEvent(UserEvent::SettingsSetupStatus(json)) => {
+                if let Some((_, wv)) = &settings {
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.setup({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsSetupDownload) => {
+                let p = proxy.clone();
+                let redraw = move || {
+                    let _ = p.send_event(UserEvent::SettingsSetupProgress);
+                };
+                let tx = settings_tx.clone();
+                let spath = settings_path.clone();
+                let got_some = move || {
+                    let _ = tx.try_send(Settings::load(&spath));
+                };
+                downloader.start(redraw, got_some);
+                let _ = proxy.send_event(UserEvent::SettingsSetupProgress);
+            }
+            Event::UserEvent(UserEvent::SettingsSetupProgress) => {
+                let (running, now, failed) = {
+                    let st = downloader.state.lock().expect("setup lock");
+                    (st.running, st.now, st.failed.clone())
+                };
+                if let Some((_, wv)) = &settings {
+                    let now = now
+                        .map(|(n, d, t)| serde_json::json!({ "name": n, "done": d, "total": t }))
+                        .unwrap_or(serde_json::Value::Null);
+                    let j = serde_json::json!({ "running": running, "now": now, "failed": failed });
+                    let _ =
+                        wv.evaluate_script(&format!("window.__lmaSettings.setupProgress({j})"));
+                }
+                if !running {
+                    let _ = proxy.send_event(UserEvent::SettingsSetupRefresh);
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsGrant) => {
+                let proxy = proxy.clone();
+                rt.spawn(async move {
+                    let ok = lma_core::portal::grant_screenshot().await.is_ok();
+                    let _ = proxy.send_event(UserEvent::SettingsGrantResult(ok));
+                });
+            }
+            Event::UserEvent(UserEvent::SettingsGrantResult(ok)) => {
+                if let Some((_, wv)) = &settings {
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.grant({ok})"));
+                }
             }
             Event::UserEvent(UserEvent::SettingsPickDoc(which)) => {
                 use lma_core::context::Doc;

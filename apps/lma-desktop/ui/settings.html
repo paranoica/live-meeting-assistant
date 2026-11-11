@@ -316,20 +316,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="head"><h2>Установка</h2></div>
       <div class="body">
         <div class="setup2">
-          <div class="grp"><div class="list">
-            <div class="srow"><span class="dot ok"></span><span class="nm">Whisper large-v3-turbo<span class="help" data-tip="Точное распознавание речи на видеокарте. Основной движок.">?</span></span><span class="size">547 МБ</span></div>
-            <div class="srow"><span class="dot ok"></span><span class="nm">Parakeet v3<span class="help" data-tip="Быстрый черновик на процессоре, пока готовится точный текст.">?</span></span><span class="size">464 МБ</span></div>
-            <div class="srow"><span class="dot ok"></span><span class="nm">Silero VAD<span class="help" data-tip="Находит начало и конец фраз в потоке речи.">?</span></span><span class="size">629 КБ</span></div>
-            <div class="srow"><span class="dot ok"></span><span class="nm">Whisper small<span class="help" data-tip="Определяет язык фразы: русский или английский.">?</span></span><span class="size">181 МБ</span></div>
-            <div class="srow"><span class="dot no"></span><span class="nm">TitaNet<span class="help" data-tip="Различает голоса, чтобы помечать говорящих в субтитрах.">?</span></span><button class="dl" data-size="38 МБ"><span class="ic" data-i="download"></span></button></div>
-          </div></div>
-          <div class="grp"><div class="list">
-            <div class="srow"><span class="dot ok"></span><span class="nm">PipeWire<span class="help" data-tip="Звуковой сервер: захват микрофона и звука звонка.">?</span></span></div>
-            <div class="srow"><span class="dot ok"></span><span class="nm">GPU для Whisper<span class="help" data-tip="Ускорение распознавания через Vulkan.">?</span></span></div>
-            <div class="srow"><span class="dot ok"></span><span class="nm">Ollama<span class="help" data-tip="Запускает локальные модели без интернета.">?</span></span></div>
-            <div class="srow"><span class="dot ok"></span><span class="nm">Портал рабочего стола<span class="help" data-tip="Доступ GNOME к скриншотам и горячим клавишам.">?</span></span></div>
-            <div class="srow" data-perm><span class="dot no"></span><span class="nm">Разрешение на скриншоты<span class="help" data-tip="Разрешите снимать экран один раз, чтобы не подтверждать каждый раз.">?</span></span><button class="btn" data-grant>Разрешить</button></div>
-          </div></div>
+          <div class="grp"><div class="list" data-setup-models></div></div>
+          <div class="grp"><div class="list" data-setup-checks></div></div>
         </div>
       </div>
     </section>
@@ -723,6 +711,48 @@ renderKeys("linux");
   var promptBox=q('[data-promptbox]'); if(promptBox)promptBox.addEventListener("input",function(){if(loading)return;touched.prompt=true;push();});
   document.querySelectorAll('[data-pickdoc]').forEach(function(b){b.addEventListener("click",function(){if(post)post("pick-doc "+b.getAttribute("data-pickdoc"));});});
   window.__lmaSettings.docStatus=function(r){if(r&&r.ok)setDocStatus(r.doc,{name:r.name,chars:r.chars});};
+  function fmtSize(b){var en=lang==="en";var mb=b/1048576;if(mb>=1024)return (mb/1024).toFixed(1)+(en?" GB":" ГБ");if(mb>=1)return Math.round(mb)+(en?" MB":" МБ");return Math.round(b/1024)+(en?" KB":" КБ");}
+  function renderSetup(d){
+    var ml=q("[data-setup-models]");
+    if(ml&&d&&d.models){ml.replaceChildren();d.models.forEach(function(m){
+      var row=document.createElement("div");row.className="srow";row.setAttribute("data-name",m.name);
+      var dot=document.createElement("span");dot.className="dot "+(m.installed?"ok":"no");
+      var nm=document.createElement("span");nm.className="nm";nm.textContent=lang==="en"?m.en:m.ru;
+      row.append(dot,nm);
+      if(m.installed){var sz=document.createElement("span");sz.className="size";sz.textContent=fmtSize(m.bytes);row.appendChild(sz);}
+      else{var dl=document.createElement("button");dl.className="dl";dl.title=(lang==="en"?"Download":"Скачать")+" "+fmtSize(m.bytes);dl.appendChild(iconEl("download"));dl.addEventListener("click",function(){if(post){dl.replaceWith(mkBar());post("setup-download");}});row.appendChild(dl);}
+      ml.appendChild(row);
+    });}
+    var cl=q("[data-setup-checks]");
+    if(cl&&d&&d.checks){cl.replaceChildren();d.checks.forEach(function(c){
+      var row=document.createElement("div");row.className="srow";
+      var dot=document.createElement("span");dot.className="dot "+(c.ok?"ok":"no");
+      var nm=document.createElement("span");nm.className="nm";nm.textContent=lang==="en"?c.en:c.ru;
+      row.append(dot,nm);cl.appendChild(row);
+    });
+      var prow=document.createElement("div");prow.className="srow";prow.setAttribute("data-perm","");
+      var pdot=document.createElement("span");pdot.className="dot no";
+      var pnm=document.createElement("span");pnm.className="nm";pnm.textContent=lang==="en"?"Screenshot permission":"Разрешение на скриншоты";
+      var gb=document.createElement("button");gb.className="btn";gb.setAttribute("data-grant","");gb.textContent=lang==="en"?"Grant":"Разрешить";
+      gb.addEventListener("click",function(){if(!post)return;setBusy(gb);post("grant-screenshot");});
+      prow.append(pdot,pnm,gb);cl.appendChild(prow);
+    }
+  }
+  function mkBar(){var pr=document.createElement("div");pr.className="prog";var bar=document.createElement("div");bar.className="bar";var f=document.createElement("i");bar.appendChild(f);var pct=document.createElement("span");pct.className="pct";pct.textContent="0%";pr.append(bar,pct);return pr;}
+  function setupProgress(p){
+    if(!p)return;
+    if(p.running&&p.now){
+      var row=q('[data-setup-models] .srow[data-name="'+p.now.name+'"]');
+      if(row){var pr=row.querySelector(".prog");if(!pr){var old=row.querySelector(".dl,.size,.prog");pr=mkBar();if(old)old.replaceWith(pr);else row.appendChild(pr);}
+        var pcnt=p.now.total?Math.min(100,Math.round(p.now.done/p.now.total*100)):0;
+        pr.querySelector(".bar i").style.width=pcnt+"%";pr.querySelector(".pct").textContent=pcnt+"%";}
+    }
+  }
+  window.__lmaSettings.setup=renderSetup;
+  window.__lmaSettings.setupProgress=setupProgress;
+  window.__lmaSettings.grant=function(ok){var gb=q('[data-setup-checks] [data-grant]');if(!gb)return;var row=gb.closest(".srow");if(ok){if(row){var dot=row.querySelector(".dot");if(dot)dot.className="dot ok";}gb.remove();}else{gb.disabled=false;gb.textContent=lang==="en"?"Try again":"Ещё раз";}};
+  var setupTab=document.querySelector('.nav button[data-s="setup"]');
+  if(setupTab)setupTab.addEventListener("click",function(){if(post)post("setup-status");});
   var padd=q('[data-profadd]');
   if(padd)padd.addEventListener("click",function(){
     var box=q('[data-profiles]'); if(!box||box.querySelector(".padd-input"))return;
