@@ -194,6 +194,18 @@ impl Hub {
         self.notify(&state);
     }
 
+    pub fn drop_turn(&self, id: u64) {
+        let mut s = self.inner.state.lock().expect("hub state lock");
+        let before = s.turns.len();
+        Arc::make_mut(&mut s.turns).retain(|t| t.id != id);
+        if s.turns.len() == before {
+            return;
+        }
+        let state = s.stamped();
+        let _ = self.inner.updates.send(Update::Snapshot { state: Box::new(state.clone()) });
+        self.notify(&state);
+    }
+
     pub fn answer_start(&self, provider: Option<&str>) {
         self.apply(Update::AnswerStart { provider: provider.map(str::to_owned) }, |s| {
             s.answer.clear();

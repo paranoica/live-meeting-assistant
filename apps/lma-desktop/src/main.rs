@@ -270,12 +270,17 @@ fn main() -> anyhow::Result<()> {
         .unwrap();
 
     let ready_proxy = proxy.clone();
+    let ipc_hub = hub.clone();
     let ipc = move |req: Request<String>| {
         let body = req.body().as_str();
         if body == "ready" {
             let _ = ready_proxy.send_event(UserEvent::Ready);
         } else if let Some(r) = body.strip_prefix("rects ") {
             let _ = ready_proxy.send_event(UserEvent::OverlayRects(r.to_owned()));
+        } else if let Some(id) =
+            body.strip_prefix("drop-turn ").and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            ipc_hub.drop_turn(id);
         } else if let Some(cmd) = Command::parse(body) {
             let _ = ipc_cmd.try_send(cmd);
         } else {

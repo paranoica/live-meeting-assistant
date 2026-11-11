@@ -59,6 +59,9 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .badge .ic{width:14px;height:14px}
 .meta{flex:none;font-family:var(--mono);font-size:11px;color:var(--faint)}
 .chev{width:15px;height:15px;color:var(--faint);transition:transform .15s}
+.ans .bar .del{width:14px;height:14px;color:var(--faint);opacity:0;cursor:pointer;transition:opacity .15s ease,color .15s ease}
+.ans .bar:hover .del{opacity:.6}
+.ans .bar .del:hover{opacity:1;color:var(--err)}
 .chat{position:relative;display:flex;flex-direction:column;gap:9px;border:1px solid var(--line-soft);border-radius:var(--r);padding:11px 12px 12px}
 .chat::before{content:"";position:absolute;inset:0;border-radius:inherit;background:#0f141c;z-index:-1}
 .chat-top{display:flex;align-items:center;justify-content:space-between;height:22px}
@@ -428,7 +431,13 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     var q = el("span", "q"), qt = el("span", "qt"); qt.textContent = o.question || ""; q.append(qt);
     var m = el("span", "meta"); m.textContent = o.meta || "";
     var chev = el("span", "chev ic"); chev.append(mksvg("chev"));
-    bar.append(badge, q, m, chev);
+    bar.append(badge, q, m);
+    if (o.id != null) {
+      var del = el("span", "del ic"); del.append(mksvg("x"));
+      del.addEventListener("click", function (e) { e.stopPropagation(); send("drop-turn " + o.id); });
+      bar.append(del);
+    }
+    bar.append(chev);
     var bwrap = el("div", "bwrap"), bwin = el("div", "bwin"), body = el("div", "body md");
     bwin.append(body); bwrap.append(bwin);
     ans.append(bar, bwrap);
