@@ -153,10 +153,6 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 
 .keygrp{display:inline-flex;align-items:center;gap:4px;border-radius:7px;padding:2px;cursor:pointer;transition:background-color .14s,box-shadow .14s}
 .keygrp:hover{background:var(--inset)}
-.keygrp.capturing{box-shadow:0 0 0 1px var(--accent-line)}
-.kbd.cap{color:var(--accent);border-color:var(--accent-line);border-style:solid;border-bottom-width:1px}
-.kbd.cap.bad{color:var(--rec);border-color:var(--rec)}
-@keyframes cappulse{50%{opacity:.55}}.keygrp.capturing .kbd.cap{animation:cappulse 1.1s ease-in-out infinite}
 .kbd.kcap-ic{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
 .kbd .kcap{width:13px;height:13px;display:inline-flex}.kbd .kcap svg{width:13px;height:13px;display:block}
 
@@ -353,7 +349,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="body">
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Версия</div></div><div class="ct"><span class="val" data-info="version">0.1.0</span><button class="iconbtn" data-updcheck title="Проверить обновления"><span class="ic" data-i="refresh"></span></button></div></div>
-          <div class="li"><div class="ld"><div class="t">Репозиторий</div></div><div class="ct"><span class="val">github.com/paranoica/live-meeting-assistant</span><button class="iconbtn" data-openlog title="Открыть лог"><span class="ic" data-i="ext"></span></button></div></div>
+          <div class="li"><div class="ld"><div class="t">Репозиторий</div></div><div class="ct"><span class="val">github.com/paranoica/live-meeting-assistant</span><button class="iconbtn" data-openrepo title="Открыть репозиторий"><span class="ic" data-i="ext"></span></button></div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Платформа</div></div><div class="ct"><span class="val" data-info="platform">GNOME / Wayland</span></div></div>
@@ -573,20 +569,15 @@ document.querySelectorAll("[data-histdel]").forEach(function(b){b.addEventListen
 document.querySelectorAll("[data-histredo]").forEach(function(b){b.addEventListener("click",function(){if(b.disabled)return;setBusy(b);setTimeout(function(){setRes(b,"retr");},1400);});});
 
 var uc=document.querySelector("[data-updcheck]");if(uc)uc.addEventListener("click",function(){setBusy(uc);setTimeout(function(){setRes(uc,"check","ok");uc.title=lang==="en"?"Up to date":"Актуально";},1200);});
+var orb=document.querySelector("[data-openrepo]");if(orb){orb.title=lang==="en"?"Open repository":"Открыть репозиторий";orb.addEventListener("click",function(){if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("open-repo");});}
 
 var MACTXT={Alt:"Opt",Meta:"Cmd"};
 var MACICON={Ctrl:"ctrl",Alt:"opt",Shift:"shift",Meta:"cmd"};
-var curOS="linux",capturing=null;
+var curOS="linux";
+function openGnomeKeys(){if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("configure-keys");}
 function dispTok(t){return (curOS==="mac"&&MACTXT[t])?MACTXT[t]:t;}
 function kcap(tok){var k=document.createElement("span");k.className="kbd";if(curOS==="mac"&&MACICON[tok]){k.classList.add("kcap-ic");k.title=tok;var ic=document.createElement("span");ic.className="kcap";ic.appendChild(mk(MACICON[tok]));k.appendChild(ic);}else{k.textContent=tok;}return k;}
-function renderKeys(os){curOS=os;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.replaceChildren();ct.getAttribute("data-keys").split("|").forEach(function(combo,ci){var g=document.createElement("span");g.className="keygrp";g.setAttribute("data-ci",ci);g.title=lang==="en"?"Click to rebind":"Изменить сочетание";combo.split("+").forEach(function(tok){g.appendChild(kcap(tok));});g.addEventListener("click",function(e){e.stopPropagation();startCapture(ct,g);});ct.appendChild(g);});});var gt=document.querySelector("[data-gnome]");if(gt)gt.style.display=(os==="linux")?"":"none";}
-function normKey(e){var c=e.code||"";var m=/^Key([A-Z])$/.exec(c);if(m)return m[1];m=/^Digit(\d)$/.exec(c);if(m)return m[1];if(/^F\d{1,2}$/.test(c))return c;var M={Space:"Space",Enter:"Return",ArrowUp:"Up",ArrowDown:"Down",ArrowLeft:"Left",ArrowRight:"Right",Comma:",",Period:".",Equal:"=",Minus:"−",BracketLeft:"[",BracketRight:"]",Slash:"/",Backslash:"\\",Semicolon:";",Quote:"'",Backquote:"`"};if(M[c])return M[c];var k=e.key;if(k===" ")return"Space";if(k==="Enter")return"Return";if(k&&k.length===1)return k.toUpperCase();return k||c;}
-function startCapture(ct,g){if(capturing)cancelCapture();capturing={ct:ct,ci:+g.getAttribute("data-ci"),g:g};g.classList.add("capturing");g.replaceChildren();var p=document.createElement("span");p.className="kbd cap";p.textContent=lang==="en"?"Press…":"Нажмите…";g.appendChild(p);capturing.p=p;document.addEventListener("keydown",onCapKey,true);document.addEventListener("click",capOff,true);}
-function capOff(e){if(capturing&&!capturing.g.contains(e.target))cancelCapture();}
-function fillGroup(ct,g){g.classList.remove("capturing");g.replaceChildren();var combo=ct.getAttribute("data-keys").split("|")[+g.getAttribute("data-ci")];combo.split("+").forEach(function(tok){g.appendChild(kcap(tok));});}
-function cancelCapture(){if(!capturing)return;document.removeEventListener("keydown",onCapKey,true);document.removeEventListener("click",capOff,true);var cap=capturing;capturing=null;fillGroup(cap.ct,cap.g);}
-function onCapKey(e){if(!capturing)return;e.preventDefault();e.stopPropagation();if(e.key==="Escape"){cancelCapture();return;}var mods=[];if(e.ctrlKey)mods.push("Ctrl");if(e.altKey)mods.push("Alt");if(e.shiftKey)mods.push("Shift");if(e.metaKey)mods.push("Meta");var isMod=(e.key==="Control"||e.key==="Alt"||e.key==="Shift"||e.key==="Meta"||e.key==="OS");if(isMod){capturing.p.classList.remove("bad");capturing.p.textContent=mods.map(dispTok).join(curOS==="mac"?"":"+")||(lang==="en"?"Press…":"Нажмите…");return;}var key=normKey(e);if(!mods.length&&!/^F\d{1,2}$/.test(key)){capturing.p.classList.add("bad");capturing.p.textContent=lang==="en"?"Add Ctrl / Alt / Shift / ⌘":"Добавьте Ctrl / Alt / Shift / ⌘";return;}finishCapture(mods.concat([key]).join("+"));}
-function finishCapture(combo){var conflict=null;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.getAttribute("data-keys").split("|").forEach(function(c,ci){if(ct===capturing.ct&&ci===capturing.ci)return;if(c.toLowerCase()===combo.toLowerCase()){var t=ct.closest(".li").querySelector(".t");conflict=t?t.textContent:"?";}});});if(conflict){capturing.p.classList.add("bad");capturing.p.textContent=(lang==="en"?"Used: ":"Занято: ")+conflict;var cap=capturing;setTimeout(function(){if(capturing===cap)cancelCapture();},1700);return;}var parts=capturing.ct.getAttribute("data-keys").split("|");parts[capturing.ci]=combo;capturing.ct.setAttribute("data-keys",parts.join("|"));document.removeEventListener("keydown",onCapKey,true);document.removeEventListener("click",capOff,true);var cap=capturing;capturing=null;fillGroup(cap.ct,cap.g);}
+function renderKeys(os){curOS=os;document.querySelectorAll("[data-keys]").forEach(function(ct){ct.replaceChildren();ct.getAttribute("data-keys").split("|").forEach(function(combo,ci){var g=document.createElement("span");g.className="keygrp";g.setAttribute("data-ci",ci);g.title=lang==="en"?"Change in GNOME settings":"Изменить в настройках GNOME";combo.split("+").forEach(function(tok){g.appendChild(kcap(tok));});g.addEventListener("click",function(e){e.stopPropagation();openGnomeKeys();});ct.appendChild(g);});});var gt=document.querySelector("[data-gnome]");if(gt){gt.style.display=(os==="linux")?"":"none";var gb=gt.querySelector("button");if(gb&&!gb.__wired){gb.__wired=1;gb.addEventListener("click",openGnomeKeys);}}}
 renderKeys("linux");
 
 (function(){

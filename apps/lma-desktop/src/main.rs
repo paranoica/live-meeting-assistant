@@ -38,6 +38,7 @@ enum UserEvent {
     SettingsProfile(String),
     SettingsPickDoc(String),
     SettingsDocStatus(String),
+    SettingsConfigureKeys,
 }
 
 fn to_json(u: &Update) -> String {
@@ -51,8 +52,14 @@ fn to_json(u: &Update) -> String {
     }
 }
 
+const REPO_URL: &str = "https://github.com/paranoica/live-meeting-assistant";
+
 fn open_path(p: &std::path::Path) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(p).spawn().map(|_| ())
+}
+
+fn open_url(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
 }
 
 fn session_dir(name: &str) -> Option<std::path::PathBuf> {
@@ -125,6 +132,10 @@ fn open_settings(
             let _ = proxy.send_event(UserEvent::SettingsProfile(cmd.to_owned()));
         } else if let Some(doc) = body.strip_prefix("pick-doc ") {
             let _ = proxy.send_event(UserEvent::SettingsPickDoc(doc.trim().to_owned()));
+        } else if body == "open-repo" {
+            let _ = open_url(REPO_URL);
+        } else if body == "configure-keys" {
+            let _ = proxy.send_event(UserEvent::SettingsConfigureKeys);
         }
     };
     #[cfg(target_os = "linux")]
@@ -296,6 +307,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let ipc_cmd = cmd_tx.clone();
+    let settings_cmd = cmd_tx.clone();
 
     let base_ui = base.clone();
     {
@@ -529,6 +541,9 @@ fn main() -> anyhow::Result<()> {
                         let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
                     }
                 }
+            }
+            Event::UserEvent(UserEvent::SettingsConfigureKeys) => {
+                let _ = settings_cmd.try_send(Command::ConfigureKeys);
             }
             Event::UserEvent(UserEvent::SettingsPickDoc(which)) => {
                 use lma_core::context::Doc;
