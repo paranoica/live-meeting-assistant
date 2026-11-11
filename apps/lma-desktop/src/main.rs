@@ -281,6 +281,10 @@ fn main() -> anyhow::Result<()> {
             body.strip_prefix("drop-turn ").and_then(|s| s.trim().parse::<u64>().ok())
         {
             ipc_hub.drop_turn(id);
+        } else if let Some(id) =
+            body.strip_prefix("drop-subtitle ").and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            ipc_hub.drop_subtitle(id);
         } else if let Some(cmd) = Command::parse(body) {
             let _ = ipc_cmd.try_send(cmd);
         } else {

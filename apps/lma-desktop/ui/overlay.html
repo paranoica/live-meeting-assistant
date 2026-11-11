@@ -85,7 +85,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .bubble.nowho .txt{border-top-left-radius:10px}
 .bubble.draft .txt{color:var(--faint);font-style:italic}
 
-.acts{display:inline-flex;gap:2px;flex:none;align-self:center;width:50px;opacity:0;pointer-events:none;transition:opacity .16s ease}
+.acts{display:inline-flex;gap:2px;flex:none;align-self:center;width:76px;opacity:0;pointer-events:none;transition:opacity .16s ease}
 .bubble:hover .acts{opacity:1;pointer-events:auto}
 
 .bubble.boxed{position:relative}
@@ -95,7 +95,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .act{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:transparent;border:0;color:var(--faint);cursor:pointer;transition:background-color .16s ease,color .16s ease,transform .12s ease}
 .act .ic{display:flex;width:14px;height:14px}.act .ic svg{display:block;width:14px;height:14px}
 .act:hover{background:rgba(255,255,255,.06)}
-.act.hint:hover{color:var(--accent)}.act.solve:hover{color:var(--solve)}
+.act.hint:hover{color:var(--accent)}.act.solve:hover{color:var(--solve)}.act.del:hover{color:var(--err)}
 .act:active{transform:scale(.86)}
 
 #answers{display:flex;flex-direction:column;gap:7px;max-height:min(58vh,520px);overflow-y:auto;overflow-x:hidden}
@@ -331,8 +331,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
   function actBtn(kind) {
     var b = el("button", "act " + kind);
-    b.title = (kind === "hint" ? "Подсказка" : "Решить") + " по этой реплике";
-    var ic = el("span", "ic"); ic.append(mksvg(kind === "hint" ? "light" : "code"));
+    b.title = kind === "del" ? "Удалить эту реплику" : (kind === "hint" ? "Подсказка" : "Решить") + " по этой реплике";
+    var ic = el("span", "ic"); ic.append(mksvg(kind === "del" ? "x" : kind === "hint" ? "light" : "code"));
     b.append(ic);
     return b;
   }
@@ -341,13 +341,14 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     b.dataset.id = x.id;
     var w = el("span"), wl = el("span"), t = el("span", "txt"), a = el("span", "acts");
     w.append(wl);
-    var hint = actBtn("hint"), solve = actBtn("solve");
-    a.append(hint, solve);
+    var hint = actBtn("hint"), solve = actBtn("solve"), del = actBtn("del");
+    a.append(hint, solve, del);
     b.append(w, t, a);
     b._who = w; b._wl = wl; b._txt = t;
 
     hint.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
     solve.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
+    del.addEventListener("click", function (e) { e.stopPropagation(); subEls.delete(x.id); send("drop-subtitle " + x.id); collapseRemove(b); });
     fillBubble(b, x);
     return b;
   }
