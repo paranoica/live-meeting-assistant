@@ -428,13 +428,11 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     var q = el("span", "q"), qt = el("span", "qt"); qt.textContent = o.question || ""; q.append(qt);
     var m = el("span", "meta"); m.textContent = o.meta || "";
     var chev = el("span", "chev ic"); chev.append(mksvg("chev"));
-    bar.append(badge, q, m);
-    if (o.id != null) {
-      var del = el("span", "del ic"); del.append(mksvg("x"));
-      del.addEventListener("click", function (e) { e.stopPropagation(); send("drop-turn " + o.id); });
-      bar.append(del);
-    }
-    bar.append(chev);
+    var del = el("span", "del ic"); del.append(mksvg("x"));
+    del.addEventListener("click", function (e) { e.stopPropagation(); if (ans._turnId != null) send("drop-turn " + ans._turnId); });
+    ans._del = del;
+    if (o.id != null) ans._turnId = o.id; else del.style.display = "none";
+    bar.append(badge, q, m, del, chev);
     var bwrap = el("div", "bwrap"), bwin = el("div", "bwin"), body = el("div", "body md");
     bwin.append(body); bwrap.append(bwin);
     ans.append(bar, bwrap);
@@ -508,6 +506,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     if (tn.error) body.append(errBox(tn.error));
     else body.append(markdown(tn.answer || ""));
     c._toggle = turnToggle(c, tn.id);
+    c._turnId = tn.id;
+    if (c._del) c._del.style.display = "";
     setOpen(c, openTurns.has(tn.id));
   }
 
