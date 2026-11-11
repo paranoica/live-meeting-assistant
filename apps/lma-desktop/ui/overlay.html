@@ -41,11 +41,11 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg.rec .recind{width:13px;height:13px;flex:none;display:inline-flex;align-items:center;justify-content:center}
 .seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none;display:none}
 .seg.rec.paused .dot{display:block}
-.seg.rec .bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px;flex:none;overflow:hidden}
-.seg.rec .bars i{width:2.5px;height:4px;background:var(--rec);border-radius:1px;animation:eq 1s ease-in-out infinite}
+.seg.rec .bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px;flex:none}
+.seg.rec .bars i{width:2.5px;height:12px;background:var(--rec);border-radius:1px;transform-origin:bottom;transform:scaleY(.3);animation:eq 1s ease-in-out infinite}
 .seg.rec .bars i:nth-child(2){animation-delay:.18s}.seg.rec .bars i:nth-child(3){animation-delay:.36s}
 .seg.rec.paused .bars{display:none}
-@keyframes eq{0%,100%{height:4px}50%{height:12px}}
+@keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 .seg.hint .ic{color:var(--accent)} .seg.solve .ic{color:var(--solve)}
 .seg .lab{display:flex;flex-direction:column;line-height:1.15}
 .seg .lab .t{font-size:13.5px;font-weight:500}
@@ -367,10 +367,11 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     } else w.style.display = "none";
   }
   function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
+  var curZoom = 1;
   function capAnswers() {
     var a = $("answers"); if (!a) return;
     var top = a.getBoundingClientRect().top;
-    a.style.maxHeight = Math.max(140, Math.round(window.innerHeight * 0.5 - top)) + "px";
+    a.style.maxHeight = Math.max(140, Math.round((window.innerHeight * 0.5 - top) / curZoom)) + "px";
   }
   function collapseRemove(c) {
     if (reduceMotion || !c.animate) { c.remove(); return; }
@@ -381,7 +382,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
        { height: "0px", opacity: 0, marginTop: "-7px" }],
       { duration: 220, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" }
     );
-    a.onfinish = a.oncancel = function () { c.remove(); };
+    a.onfinish = a.oncancel = function () { c.remove(); updateEmpty(); };
   }
 
   function classifyBubbles() {
@@ -724,8 +725,9 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
   function view(o, z) {
     var a = $("app");
     if (o != null) a.style.opacity = o;
-    if (z != null) { a.style.zoom = ""; a.style.transform = "translateX(-50%) scale(" + z + ")"; }
+    if (z != null) { curZoom = z; a.style.zoom = ""; a.style.transform = "translateX(-50%) scale(" + z + ")"; }
     if (document.querySelector(".toolbar.focus")) sendRects();
+    capAnswers();
   }
   function setSubs(n) { keep = n | 0; renderSubs(); updateEmpty(); }
   window.__lma = { apply: apply, focus: focusMode, view: view, subs: setSubs };
