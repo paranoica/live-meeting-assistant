@@ -304,6 +304,11 @@ fn main() -> anyhow::Result<()> {
         }
     };
 
+    let init_js = if app::warmup_enabled() {
+        "window.__warmup=true;document.documentElement.classList.add('lma-warmup');".to_owned()
+    } else {
+        "window.__warmup=false;".to_owned()
+    };
     #[cfg(target_os = "linux")]
     let webview = {
         use tao::platform::unix::WindowExtUnix;
@@ -311,6 +316,7 @@ fn main() -> anyhow::Result<()> {
         let vbox = window.default_vbox().unwrap();
         WebViewBuilder::new()
             .with_transparent(true)
+            .with_initialization_script(init_js.clone())
             .with_ipc_handler(ipc)
             .with_html(OVERLAY_HTML)
             .build_gtk(vbox)?
@@ -318,6 +324,7 @@ fn main() -> anyhow::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let webview = WebViewBuilder::new()
         .with_transparent(true)
+        .with_initialization_script(init_js.clone())
         .with_ipc_handler(ipc)
         .with_html(OVERLAY_HTML)
         .build(&window)?;
