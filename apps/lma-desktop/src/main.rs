@@ -349,6 +349,9 @@ fn main() -> anyhow::Result<()> {
         match event {
             Event::UserEvent(UserEvent::Ready) => {
                 ready = true;
+                if let Ok(anim) = std::env::var("LMA_ANIM") {
+                    let _ = webview.evaluate_script(&format!("window.__anim = {anim:?}"));
+                }
                 for json in pending.drain(..) {
                     apply(&webview, &json);
                 }

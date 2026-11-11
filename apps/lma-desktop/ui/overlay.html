@@ -476,6 +476,14 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       c._deleting = false; c._undelete = null;
     };
     if (reduceMotion || !c.animate) { done(); return; }
+    if (am("sub") === "height") {
+      var h0 = c.getBoundingClientRect().height;
+      c.style.overflow = "hidden";
+      col = c.animate([{ height: h0 + "px", marginTop: "0px" }, { height: "0px", marginTop: "-9px" }],
+        { duration: 220, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" });
+      col.onfinish = col.oncancel = done;
+      return;
+    }
     fade = c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease", fill: "forwards" });
     fade.oncancel = done;
     fade.onfinish = function () {
@@ -500,6 +508,14 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
   }
   var reduceMotion = false;
   try { reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+  function am(k) {
+    var s = (window.__anim || ""), parts = s.trim().split(/\s+/);
+    for (var i = 0; i < parts.length; i++) {
+      var e = parts[i].indexOf("=");
+      if (e > 0 && parts[i].slice(0, e) === k) return parts[i].slice(e + 1);
+    }
+    return "";
+  }
 
   function animateIn(elm) {
     if (reduceMotion || !elm.animate) return;
@@ -516,6 +532,24 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     elm._inAnim = a;
     a.onfinish = a.oncancel = function () { elm.style.overflow = ov; elm._inAnim = null; };
   }
+  function expandThenFade(c) {
+    if (reduceMotion || !c.animate) return;
+    var h = c.scrollHeight;
+    if (!h) return;
+    var ov = c.style.overflow;
+    c.style.overflow = "hidden"; c.style.opacity = "0";
+    var col = c.animate(
+      [{ height: "0px", marginTop: "-9px" }, { height: h + "px", marginTop: "0px" }],
+      { duration: 190, easing: "cubic-bezier(.4,0,.58,1)" }
+    );
+    c._inAnim = col;
+    col.onfinish = col.oncancel = function () {
+      c.style.overflow = ov; c.style.height = ""; c.style.marginTop = ""; c._inAnim = null;
+      var fd = c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease" });
+      fd.onfinish = fd.oncancel = function () { c.style.opacity = ""; };
+    };
+  }
+  function reveal(elm) { if (am("sub") === "height") animateIn(elm); else expandThenFade(elm); }
 
   var suppressSubAnim = false;
   function renderSubs() {
@@ -534,7 +568,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     subEls.forEach(function (b, id) { if (!seen.has(id) && !b._deleting) { b.remove(); subEls.delete(id); } });
     classifyBubbles();
     renderSubs._fresh = fresh;
-    if (!suppressSubAnim && fresh.length <= 2) fresh.forEach(animateIn);
+    if (!suppressSubAnim && fresh.length <= 2) fresh.forEach(reveal);
     capAnswers();
   }
 
@@ -883,7 +917,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     if (nn > was && !reduceMotion && box.animate) {
       keep = nn;
       suppressSubAnim = true; renderSubs(); suppressSubAnim = false;
-      (renderSubs._fresh || []).forEach(animateIn);
+      (renderSubs._fresh || []).forEach(reveal);
       updateEmpty();
       return;
     }
