@@ -500,14 +500,15 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     elm.style.overflow = "hidden";
 
     var a = elm.animate(
-      [{ height: "0px" },
-       { height: h + "px" }],
+      [{ height: "0px", opacity: 0 },
+       { height: h + "px", opacity: 1 }],
       { duration: 230, easing: "cubic-bezier(.22,.61,.36,1)" }
     );
     elm._inAnim = a;
     a.onfinish = a.oncancel = function () { elm.style.overflow = ov; elm._inAnim = null; };
   }
 
+  var suppressSubAnim = false;
   function renderSubs() {
     var subs = keep > 0 ? (s.subtitles || []).slice(-keep) : [];
     var box = $("subs"), seen = new Set(), prev = null;
@@ -523,7 +524,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     });
     subEls.forEach(function (b, id) { if (!seen.has(id) && !b._deleting) { b.remove(); subEls.delete(id); } });
     classifyBubbles();
-    if (fresh.length <= 2) fresh.forEach(animateIn);
+    renderSubs._fresh = fresh;
+    if (!suppressSubAnim && fresh.length <= 2) fresh.forEach(animateIn);
     capAnswers();
   }
 
@@ -705,7 +707,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     var empty = $("subs").childElementCount === 0 && $("answers").childElementCount === 0;
     var ov = document.querySelector(".overlay");
     if (empty) {
-      if (!overlayShown) return;
+      if (!overlayShown) { if (!ovAnim) ov.style.display = "none"; return; }
       overlayShown = false;
       if (ovAnim) { ovAnim.cancel(); ovAnim = null; }
       if (!wiping && !reduceMotion && ov.animate) {
@@ -857,6 +859,13 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
           if (--pending === 0) { renderSubs(); updateEmpty(); }
         });
       });
+      return;
+    }
+    if (nn > was && !reduceMotion && box.animate) {
+      keep = nn;
+      suppressSubAnim = true; renderSubs(); suppressSubAnim = false;
+      (renderSubs._fresh || []).forEach(animateIn);
+      updateEmpty();
       return;
     }
     keep = nn; renderSubs(); updateEmpty();
