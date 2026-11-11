@@ -165,6 +165,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .keygrp{display:inline-flex;align-items:center;gap:4px;border-radius:7px;padding:2px;cursor:pointer;transition:background-color .14s,box-shadow .14s}
 .keygrp:hover{background:var(--inset)}
 .keygrp.capturing{box-shadow:0 0 0 1px var(--accent-line)}
+.keyact{font-size:11.5px;color:var(--fg);background:var(--inset);border:1px solid var(--line);border-radius:5px;padding:2px 9px;cursor:pointer;transition:background-color .14s}.keyact:hover{background:var(--accent-weak);border-color:var(--accent-line)}
 .kbd.cap{color:var(--accent);border-color:var(--accent-line);border-style:solid;border-bottom-width:1px}
 .kbd.cap.bad{color:var(--rec);border-color:var(--rec)}
 .kbd.kcap-ic{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
@@ -578,7 +579,10 @@ function redrawKeys(){endCap();renderKeys(curOS);}
 function capAway(e){if(capK&&!capK.g.contains(e.target))redrawKeys();}
 function startCap(ct,g,id){if(capK)endCap();keysCapture(true);capK={ct:ct,g:g,id:id};g.classList.add("capturing");g.replaceChildren();var p=document.createElement("span");p.className="kbd cap";p.textContent=lang==="en"?"Press…":"Нажмите…";g.appendChild(p);capK.p=p;document.addEventListener("keydown",onCap,true);document.addEventListener("click",capAway,true);}
 function onCap(e){if(!capK)return;e.preventDefault();e.stopPropagation();if(e.key==="Escape"){redrawKeys();return;}var mods=[],disp=[];if(e.ctrlKey){mods.push("<Control>");disp.push("Ctrl");}if(e.altKey){mods.push("<Alt>");disp.push("Alt");}if(e.shiftKey){mods.push("<Shift>");disp.push("Shift");}if(e.metaKey){mods.push("<Super>");disp.push("Super");}var isMod=(e.key==="Control"||e.key==="Alt"||e.key==="Shift"||e.key==="Meta"||e.key==="OS");if(isMod){capK.p.classList.remove("bad");capK.p.textContent=disp.join("+")||(lang==="en"?"Press…":"Нажмите…");return;}var kv=codeToKeyval(e);if(!kv)return;if(!mods.length){capK.p.classList.add("bad");capK.p.textContent=lang==="en"?"Add Ctrl / Alt / Shift":"Добавьте Ctrl / Alt / Shift";return;}finishCap(mods.join("")+kv);}
-function finishCap(accel){var id=capK.id,clash=null;Object.keys(hotkeysNow).forEach(function(k){if(k!==id&&hotkeysNow[k]===accel)clash=k;});if(clash){capK.p.classList.add("bad");capK.p.textContent=lang==="en"?"In use":"Занято";var cur=capK;setTimeout(function(){if(capK===cur)redrawKeys();},1500);return;}hotkeysNow[id]=accel;if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("rebind "+id+" "+accel);endCap();applyHotkeys(hotkeysNow);}
+function rebindMsg(id,accel){if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage("rebind "+id+" "+accel);}
+function actionName(id){var found=null;document.querySelectorAll("[data-keyids]").forEach(function(c){if(c.getAttribute("data-keyids").split("|").indexOf(id)>=0)found=c;});if(found){var li=found.closest(".li");var t=li&&li.querySelector(".ld .t");if(t)return t.textContent;}return id;}
+function promptSwap(id,accel,clash){var g=capK.g;g.replaceChildren();var msg=document.createElement("span");msg.className="kbd bad";msg.textContent=(lang==="en"?"In use: ":"Занято: ")+actionName(clash);var sw=document.createElement("button");sw.type="button";sw.className="keyact";sw.textContent=lang==="en"?"Swap":"Поменять";var cn=document.createElement("button");cn.type="button";cn.className="keyact";cn.textContent=lang==="en"?"Cancel":"Отмена";g.append(msg,sw,cn);sw.addEventListener("click",function(e){e.stopPropagation();var old=hotkeysNow[id]||"";hotkeysNow[id]=accel;if(old)hotkeysNow[clash]=old;else delete hotkeysNow[clash];rebindMsg(id,accel);rebindMsg(clash,old);endCap();applyHotkeys(hotkeysNow);});cn.addEventListener("click",function(e){e.stopPropagation();redrawKeys();});}
+function finishCap(accel){var id=capK.id,clash=null;Object.keys(hotkeysNow).forEach(function(k){if(k!==id&&hotkeysNow[k]===accel)clash=k;});if(clash){promptSwap(id,accel,clash);return;}hotkeysNow[id]=accel;rebindMsg(id,accel);endCap();applyHotkeys(hotkeysNow);}
 renderKeys("linux");
 
 (function(){
@@ -658,7 +662,7 @@ renderKeys("linux");
     mkchip(null,true);(names||[]).forEach(function(n){mkchip(n,false);});
   }
   function histRow(s){
-    var li=document.createElement("div");li.className="li";
+    var li=document.createElement("div");li.className="li";li.setAttribute("data-session",s.name);
     var ld=document.createElement("div");ld.className="ld";
     var t=document.createElement("div");t.className="t";t.textContent=s.title||s.name;
     var sub=document.createElement("div");sub.className="s";
@@ -669,7 +673,7 @@ renderKeys("linux");
     var open=document.createElement("button");open.className="iconbtn";open.title=lang==="en"?"Open folder":"Открыть папку";open.appendChild(iconEl("folder"));
     open.addEventListener("click",function(){if(post)post("open-session "+s.name);});
     var del=document.createElement("button");del.className="iconbtn danger";del.title=lang==="en"?"Delete":"Удалить";del.appendChild(iconEl("trash"));
-    del.addEventListener("click",function(){if(s.live)return;if(post)post("delete-session "+s.name);li.style.transition="opacity .16s";li.style.opacity="0";setTimeout(function(){li.remove();},160);});
+    del.addEventListener("click",function(){if(s.live||del.disabled||!post)return;del.disabled=true;del.replaceChildren(spinEl());post("delete-session "+s.name);});
     ct.append(open,del);li.append(ld,ct);return li;
   }
   function renderHist(list){
@@ -721,7 +725,10 @@ renderKeys("linux");
   document.querySelectorAll('.prov[data-provider] select.mdl').forEach(function(sel){var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.models=true;setTimeout(push,0);});});});
   window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+r.name+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
   var hFolder=q('[data-histfolder]'); if(hFolder)hFolder.addEventListener("click",function(){if(post)post("open-sessions");});
-  var hRefresh=q('[data-histrefresh]'); if(hRefresh)hRefresh.addEventListener("click",function(){if(post)post("ready");});
+  var hRefresh=q('[data-histrefresh]'); if(hRefresh)hRefresh.addEventListener("click",function(){if(!post||hRefresh.disabled)return;hRefresh.disabled=true;var ic=hRefresh.querySelector(".ic");if(ic)ic.replaceChildren(spinEl());post("hist-refresh");});
+  function histBtnReset(){var hr=q('[data-histrefresh]');if(!hr)return;hr.disabled=false;var ic=hr.querySelector(".ic");if(ic)ic.replaceChildren(mk("retr"));}
+  window.__lmaSettings.hist=function(list){renderHist(list);histBtnReset();};
+  window.__lmaSettings.sessionGone=function(name,ok){var row=document.querySelector('[data-session="'+(window.CSS&&CSS.escape?CSS.escape(name):name)+'"]');if(!row)return;if(ok){row.style.transition="opacity .16s";row.style.opacity="0";setTimeout(function(){row.remove();},160);}else{var del=row.querySelector(".iconbtn.danger");if(del){del.disabled=false;del.replaceChildren(iconEl("trash"));del.classList.add("bad");del.title=lang==="en"?"Could not delete":"Не удалось удалить";}}};
   function editAbout(){
     var en=lang==="en";
     var ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;z-index:999;transition:background .17s ease";
@@ -800,10 +807,12 @@ renderKeys("linux");
     if(pull)pull.disabled=!!d.pulling;
     if(d.up===false){list.replaceChildren();showAdd(false);locMsg(lang==="en"?"Ollama does not answer — run <code>ollama serve</code>.":"Ollama не отвечает — запустите <code>ollama serve</code>.",true);return;}
     showAdd(d.up===true);
+    var models=d.models||[];
     if(d.up==null){locMsg(lang==="en"?"Checking Ollama…":"Проверяю Ollama…",false);}
+    else if(d.up===true&&!models.length&&!d.error){locMsg(lang==="en"?"No local models yet — add one below.":"Пока нет локальных моделей — добавьте ниже.",false);}
     else{locMsg(d.error||"",false);}
     list.replaceChildren();
-    (d.models||[]).forEach(function(m){
+    models.forEach(function(m){
       var row=document.createElement('div');row.className='srow';row.setAttribute('data-name',m.name);
       var dot=document.createElement('span');dot.className='dot '+(m.installed?'ok':'no');
       var nm=document.createElement('span');nm.className='nm';nm.textContent=m.name;
