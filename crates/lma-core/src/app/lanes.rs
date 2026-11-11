@@ -233,6 +233,18 @@ pub(super) fn spawn_voices(
     })?)
 }
 
+fn gain_for_stt(audio: &[f32]) -> std::borrow::Cow<'_, [f32]> {
+    const QUIET: f32 = 0.25;
+    const TARGET: f32 = 0.5;
+    const MAX_GAIN: f32 = 10.0;
+    let peak = audio.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    if peak <= 1e-4 || peak >= QUIET {
+        return std::borrow::Cow::Borrowed(audio);
+    }
+    let g = (TARGET / peak).min(MAX_GAIN);
+    std::borrow::Cow::Owned(audio.iter().map(|x| (x * g).clamp(-1.0, 1.0)).collect())
+}
+
 pub(super) fn spawn_recogniser(
     (label, load): Engine,
     pass: Pass,
@@ -297,7 +309,8 @@ pub(super) fn spawn_recogniser(
         let mut told = false;
         while let Some(job) = first.take().or_else(|| jobs.recv().ok()) {
             let t = Instant::now();
-            let text = engine.as_mut().and_then(|e| match e.hear(&job.audio) {
+            let audio = gain_for_stt(&job.audio);
+            let text = engine.as_mut().and_then(|e| match e.hear(&audio) {
                 Ok(h) => {
                     tracing::info!(?pass, ms = t.elapsed().as_millis(), chars = h.text.chars().count(), "heard");
                     Some(h.text).filter(|t| !t.trim().is_empty())
