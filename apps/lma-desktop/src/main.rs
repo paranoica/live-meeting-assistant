@@ -664,7 +664,9 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = s.save(&settings_path) {
                     eprintln!("lma-desktop: save hotkey: {e:#}");
                 }
-                let _ = settings_tx.try_send(s);
+                // No settings_tx here: a rebind must not restart STT/capture. The
+                // live effect is the GNOME shortcut; the saved file is read at the
+                // next start (the portal cannot rebind at runtime anyway).
                 let _ = lma_core::gnome_keys::set_one(&id, &accel);
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
