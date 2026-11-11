@@ -367,6 +367,22 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     } else w.style.display = "none";
   }
   function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
+  function capAnswers() {
+    var a = $("answers"); if (!a) return;
+    var top = a.getBoundingClientRect().top;
+    a.style.maxHeight = Math.max(140, Math.round(window.innerHeight * 0.5 - top)) + "px";
+  }
+  function collapseRemove(c) {
+    if (reduceMotion || !c.animate) { c.remove(); return; }
+    var h = c.getBoundingClientRect().height;
+    c.style.overflow = "hidden";
+    var a = c.animate(
+      [{ height: h + "px", opacity: 1, marginTop: "0px" },
+       { height: "0px", opacity: 0, marginTop: "-7px" }],
+      { duration: 220, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" }
+    );
+    a.onfinish = a.oncancel = function () { c.remove(); };
+  }
 
   function classifyBubbles() {
     var list = [];
@@ -413,6 +429,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     subEls.forEach(function (b, id) { if (!seen.has(id)) { b.remove(); subEls.delete(id); } });
     classifyBubbles();
     if (fresh.length <= 2) fresh.forEach(animateIn);
+    capAnswers();
   }
 
   function setOpen(ans, open) { ans.classList.toggle("open", open); ans.classList.toggle("collapsed", !open); }
@@ -540,7 +557,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       if (!inPlace) box.insertBefore(c, prev ? prev.nextSibling : box.firstChild);
       prev = c;
     });
-    turnEls.forEach(function (c, id) { if (!seen.has(id)) { c.remove(); turnEls.delete(id); openTurns.delete(id); } });
+    turnEls.forEach(function (c, id) { if (!seen.has(id)) { turnEls.delete(id); openTurns.delete(id); collapseRemove(c); } });
 
     if (s.kind && (s.answering || s.answer || s.error)) {
       var o = { kind: s.kind, hero: true, live: true, open: liveOpen, busy: s.answering,
@@ -560,8 +577,9 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
         curCard = card(o); curAsked = s.ask_seq; fresh.push(curCard);
       }
       if (curCard !== box.lastChild) box.appendChild(curCard);
-    } else if (curCard) { curCard.remove(); curCard = null; curAsked = null; curStreamNode = null; }
+    } else if (curCard) { collapseRemove(curCard); curCard = null; curAsked = null; curStreamNode = null; }
     if (fresh.length <= 2) fresh.forEach(animateIn);
+    capAnswers();
     scrollAns();
   }
   function renderAnswerBody() {
@@ -720,6 +738,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       if (w && w !== lastW) { lastW = w; if (s && subEls.size) classifyBubbles(); }
     }).observe($("subs"));
   } catch (e) {}
+  window.addEventListener("resize", capAnswers);
 
   setInterval(tick, 1000);
   if (window.ipc) window.ipc.postMessage("ready");
