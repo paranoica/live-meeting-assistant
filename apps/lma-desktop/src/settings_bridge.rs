@@ -101,8 +101,11 @@ fn sessions_json() -> Vec<Value> {
 }
 
 pub fn current_general_json(base: &Config, path: &Path) -> String {
-    let cfg = Settings::load(path).merged(base).unwrap_or_else(|_| base.clone());
+    let settings = Settings::load(path);
+    let cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
     json!({
+        "profile": settings.profile,
+        "profiles": settings.profiles.keys().collect::<Vec<_>>(),
         "language": cfg.overlay.language,
         "subtitle_lines": cfg.overlay.subtitle_lines,
         "source": cfg.audio.source,

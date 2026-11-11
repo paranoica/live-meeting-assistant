@@ -35,6 +35,7 @@ enum UserEvent {
     SettingsResetAll,
     SettingsTest(String),
     SettingsTestResult(String),
+    SettingsProfile(String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -118,6 +119,8 @@ fn open_settings(
             && let Some(dir) = session_dir(name)
         {
             let _ = std::fs::remove_dir_all(dir);
+        } else if let Some(cmd) = body.strip_prefix("profile ") {
+            let _ = proxy.send_event(UserEvent::SettingsProfile(cmd.to_owned()));
         }
     };
     #[cfg(target_os = "linux")]
@@ -491,6 +494,36 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::SettingsTestResult(json)) => {
                 if let Some((_, wv)) = &settings {
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.testResult({json})"));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsProfile(cmd)) => {
+                let mut s = Settings::load(&settings_path);
+                let changed = if let Some(name) = cmd.strip_prefix("add ") {
+                    s.add_profile(name.trim()).is_some()
+                } else if let Some(name) = cmd.strip_prefix("switch ") {
+                    let name = name.trim();
+                    s.profile =
+                        (!name.is_empty() && s.profiles.contains_key(name)).then(|| name.to_owned());
+                    true
+                } else if let Some(name) = cmd.strip_prefix("remove ") {
+                    let name = name.trim();
+                    let had = s.profiles.remove(name).is_some();
+                    if s.profile.as_deref() == Some(name) {
+                        s.profile = None;
+                    }
+                    had
+                } else {
+                    false
+                };
+                if changed {
+                    if let Err(e) = s.save(&settings_path) {
+                        eprintln!("lma-desktop: save profile: {e:#}");
+                    }
+                    let _ = settings_tx.try_send(s);
+                    if let Some((_, wv)) = &settings {
+                        let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                        let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                    }
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
