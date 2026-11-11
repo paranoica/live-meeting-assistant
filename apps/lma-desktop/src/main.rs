@@ -423,6 +423,17 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::Shell(e)) => match e {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        use gtk::prelude::GtkWindowExt;
+                        use tao::platform::unix::WindowExtUnix;
+                        let t = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as u32)
+                            .unwrap_or(1)
+                            .max(1);
+                        window.gtk_window().present_with_time(t);
+                    }
                     window.set_focus();
                     let _ = webview.focus();
                     let _ = webview.evaluate_script("window.__lma.ask()");
