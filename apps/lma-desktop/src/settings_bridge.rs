@@ -60,6 +60,14 @@ fn system_info() -> &'static Value {
     })
 }
 
+fn doc_status(profile: Option<&str>, doc: lma_core::context::Doc) -> Value {
+    let dir = lma_core::context::dir_for(profile.unwrap_or(""));
+    match lma_core::context::status(&dir, doc) {
+        Some((name, chars)) => json!({ "name": name, "chars": chars }),
+        None => Value::Null,
+    }
+}
+
 pub fn sessions_root() -> std::path::PathBuf {
     Config::data_dir().join("sessions")
 }
@@ -125,6 +133,10 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "answer_format": cfg.llm.answer_format,
         "about": cfg.llm.about,
         "system_prompt": cfg.llm.system_prompt,
+        "docs": {
+            "cv": doc_status(settings.profile.as_deref(), lma_core::context::Doc::Cv),
+            "client": doc_status(settings.profile.as_deref(), lma_core::context::Doc::Client),
+        },
         "order": cfg.llm.order,
         "providers": cfg.llm.providers.iter().map(|p| json!({
             "name": p.name,

@@ -244,8 +244,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li stack"><textarea class="inp" data-promptbox disabled placeholder="Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную."></textarea><div class="ct" style="justify-content:space-between;width:100%"><span style="display:inline-flex;align-items:center;gap:7px"><button class="btn" data-aboutbtn><span class="ic" data-i="user"></span>О себе…</button><span class="help" data-tip="Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.">?</span></span><span class="val">0 / 10000</span></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat ok" data-i="check" title="Файл загружен"></span><button class="btn">Выбрать файл…</button></div></div>
-          <div class="li"><div class="ld"><div class="t">Компания и продукт<span class="help" data-tip="Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.">?</span></div></div><div class="ct"><span class="ic fstat no" data-i="x" title="Файл не выбран"></span><button class="btn">Выбрать файл…</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="cv"></span><button class="btn" data-pickdoc="cv">Выбрать файл…</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Компания и продукт<span class="help" data-tip="Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="client"></span><button class="btn" data-pickdoc="client">Выбрать файл…</button></div></div>
         </div></div>
       </div>
     </section>
@@ -636,8 +636,14 @@ renderKeys("linux");
     if(pseg&&d.answer_format!=null){var cust=d.answer_format==='prompt';setSeg(pseg,cust?1:0);if(pbox)pbox.disabled=!cust;}
     if(pbox&&d.system_prompt!=null)pbox.value=d.system_prompt;
     if(d.profiles)renderProfiles(d.profile||null,d.profiles);
+    if(d.docs){setDocStatus("cv",d.docs.cv);setDocStatus("client",d.docs.client);}
     if(d.sessions)renderHist(d.sessions);
     loading=false;
+  }
+  function setDocStatus(doc,info){
+    var el=q('[data-docstatus='+doc+']');if(!el)return;el.replaceChildren();
+    if(info){el.className="ic fstat ok";el.appendChild(mk("check"));el.title=(info.name||"")+" · "+(info.chars||0)+(lang==="en"?" chars":" симв.");}
+    else{el.className="ic fstat no";el.appendChild(mk("x"));el.title=lang==="en"?"No file":"Файл не выбран";}
   }
   function renderProfiles(active,names){
     var box=q('[data-profiles]');if(!box)return;
@@ -724,6 +730,8 @@ renderKeys("linux");
   var aboutBtn=q('[data-aboutbtn]'); if(aboutBtn)aboutBtn.addEventListener("click",editAbout);
   var promptSeg=q('[data-prompt]'); if(promptSeg)promptSeg.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){if(loading)return;touched.prompt=true;setTimeout(push,0);});});
   var promptBox=q('[data-promptbox]'); if(promptBox)promptBox.addEventListener("input",function(){if(loading)return;touched.prompt=true;push();});
+  document.querySelectorAll('[data-pickdoc]').forEach(function(b){b.addEventListener("click",function(){if(post)post("pick-doc "+b.getAttribute("data-pickdoc"));});});
+  window.__lmaSettings.docStatus=function(r){if(r&&r.ok)setDocStatus(r.doc,{name:r.name,chars:r.chars});};
   var padd=q('[data-profadd]');
   if(padd)padd.addEventListener("click",function(){
     var box=q('[data-profiles]'); if(!box||box.querySelector(".padd-input"))return;

@@ -36,6 +36,8 @@ enum UserEvent {
     SettingsTest(String),
     SettingsTestResult(String),
     SettingsProfile(String),
+    SettingsPickDoc(String),
+    SettingsDocStatus(String),
 }
 
 fn to_json(u: &Update) -> String {
@@ -121,6 +123,8 @@ fn open_settings(
             let _ = std::fs::remove_dir_all(dir);
         } else if let Some(cmd) = body.strip_prefix("profile ") {
             let _ = proxy.send_event(UserEvent::SettingsProfile(cmd.to_owned()));
+        } else if let Some(doc) = body.strip_prefix("pick-doc ") {
+            let _ = proxy.send_event(UserEvent::SettingsPickDoc(doc.trim().to_owned()));
         }
     };
     #[cfg(target_os = "linux")]
@@ -524,6 +528,51 @@ fn main() -> anyhow::Result<()> {
                         let json = settings_bridge::current_general_json(&base_ui, &settings_path);
                         let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
                     }
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsPickDoc(which)) => {
+                use lma_core::context::Doc;
+                let doc = match which.as_str() {
+                    "cv" => Some(Doc::Cv),
+                    "client" => Some(Doc::Client),
+                    _ => None,
+                };
+                if let Some(doc) = doc {
+                    let profile = Settings::load(&settings_path).profile.unwrap_or_default();
+                    let dir = lma_core::context::dir_for(&profile);
+                    let proxy = proxy.clone();
+                    let tx = settings_tx.clone();
+                    let spath = settings_path.clone();
+                    rt.spawn(async move {
+                        if let Some(file) = rfd::AsyncFileDialog::new()
+                            .add_filter("Документы", &["pdf", "txt", "md"])
+                            .pick_file()
+                            .await
+                        {
+                            let path = file.path().to_path_buf();
+                            let res = lma_core::context::import(&dir, doc, &path);
+                            let _ = tx.try_send(Settings::load(&spath));
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let (ok, chars) = match res {
+                                Ok(n) => (true, n),
+                                Err(e) => {
+                                    eprintln!("lma-desktop: document not imported: {e:#}");
+                                    (false, 0)
+                                }
+                            };
+                            let payload = serde_json::json!({ "doc": which, "ok": ok, "chars": chars, "name": name })
+                                .to_string();
+                            let _ = proxy.send_event(UserEvent::SettingsDocStatus(payload));
+                        }
+                    });
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsDocStatus(json)) => {
+                if let Some((_, wv)) = &settings {
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.docStatus({json})"));
                 }
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
