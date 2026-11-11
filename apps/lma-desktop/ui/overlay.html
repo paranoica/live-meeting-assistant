@@ -851,21 +851,33 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     scheduleRects();
     capAnswers();
   }
+  var subsBusy = false, subsGen = 0;
+  function settleSubs() {
+    subsGen++;
+    Array.prototype.slice.call($("subs").children).forEach(function (c) {
+      if (c._deleting && c._undelete) c._undelete();
+    });
+    if (ovAnim) { ovAnim.cancel(); ovAnim = null; }
+    subsBusy = false;
+  }
   function setSubs(n) {
     var was = keep, nn = n | 0, box = $("subs");
+    if (subsBusy) { settleSubs(); keep = nn; renderSubs(); updateEmpty(); return; }
     if (nn < was && !reduceMotion && box.animate && box.childElementCount > Math.max(nn, 0)) {
       keep = nn;
       var leaving = [], over = box.childElementCount - Math.max(nn, 0);
       for (var i = 0; i < over; i++) { var c = box.children[i]; if (c && !c._deleting) leaving.push(c); }
       if (!leaving.length) { renderSubs(); updateEmpty(); return; }
-      var pending = leaving.length;
+      subsBusy = true;
+      var gen = ++subsGen, pending = leaving.length;
       leaving.forEach(function (c) {
         c._deleting = true;
         var id = null;
         subEls.forEach(function (b, k) { if (b === c) id = k; });
         fadeThenCollapse(c, function () {
+          if (gen !== subsGen) return;
           if (id != null) subEls.delete(id);
-          if (--pending === 0) { renderSubs(); updateEmpty(); }
+          if (--pending === 0) { subsBusy = false; renderSubs(); updateEmpty(); }
         });
       });
       return;
