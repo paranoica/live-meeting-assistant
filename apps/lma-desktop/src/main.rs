@@ -424,6 +424,7 @@ fn main() -> anyhow::Result<()> {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
                     window.set_focus();
+                    let _ = webview.focus();
                     let _ = webview.evaluate_script("window.__lma.ask()");
                 }
                 ShellEvent::ShotHide => {
