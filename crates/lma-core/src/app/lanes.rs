@@ -242,6 +242,7 @@ fn gain_for_stt(audio: &[f32]) -> std::borrow::Cow<'_, [f32]> {
         return std::borrow::Cow::Borrowed(audio);
     }
     let g = (TARGET / peak).min(MAX_GAIN);
+    tracing::debug!(peak, gain = g, "stt: boosting quiet audio");
     std::borrow::Cow::Owned(audio.iter().map(|x| (x * g).clamp(-1.0, 1.0)).collect())
 }
 
