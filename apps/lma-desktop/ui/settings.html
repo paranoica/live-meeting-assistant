@@ -676,8 +676,10 @@ renderKeys("linux");
     var ct=document.createElement("div");ct.className="ct";
     var open=document.createElement("button");open.className="iconbtn";open.title=lang==="en"?"Open folder":"Открыть папку";open.appendChild(iconEl("folder"));
     open.addEventListener("click",function(){if(post)post("open-session "+s.name);});
-    var del=document.createElement("button");del.className="iconbtn danger";del.title=lang==="en"?"Delete":"Удалить";del.appendChild(iconEl("trash"));
-    del.addEventListener("click",function(){if(s.live||del.disabled||!post)return;post("delete-session "+s.name);li.style.transition="opacity .16s";li.style.opacity="0";setTimeout(function(){li.remove();},160);});
+    var del=document.createElement("button");del.className="iconbtn danger";del.appendChild(iconEl("trash"));
+    if(s.live){del.disabled=true;del.title=lang==="en"?"Recording — can't delete":"Идёт запись — нельзя удалить";}
+    else{del.title=lang==="en"?"Delete":"Удалить";}
+    del.addEventListener("click",function(){if(del.disabled||!post)return;post("delete-session "+s.name);li.style.transition="opacity .16s";li.style.opacity="0";setTimeout(function(){li.remove();},160);});
     ct.append(open,del);li.append(ld,ct);return li;
   }
   function renderHist(list){
@@ -735,7 +737,6 @@ renderKeys("linux");
   var hRefresh=q('[data-histrefresh]'); if(hRefresh)hRefresh.addEventListener("click",function(){if(!post||hRefresh.disabled)return;hRefresh.disabled=true;var ic=hRefresh.querySelector(".ic");if(ic)ic.replaceChildren(spinEl());post("hist-refresh");});
   function histBtnReset(){var hr=q('[data-histrefresh]');if(!hr)return;hr.disabled=false;var ic=hr.querySelector(".ic");if(ic)ic.replaceChildren(mk("retr"));}
   window.__lmaSettings.hist=function(list){renderHist(list);histBtnReset();};
-  window.__lmaSettings.sessionGone=function(name,ok){if(ok)return;if(post)post("hist-refresh");};
   function editAbout(){
     var en=lang==="en";
     var ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;z-index:999;transition:background .17s ease";

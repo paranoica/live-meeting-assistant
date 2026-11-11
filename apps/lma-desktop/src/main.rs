@@ -52,7 +52,6 @@ enum UserEvent {
     SettingsLocalUse(String),
     SettingsRebind(String, String),
     SettingsSuppress(bool),
-    SettingsSessionDelete(String),
     SettingsHistRefresh,
 }
 
@@ -162,7 +161,17 @@ fn open_settings(
         {
             let _ = open_path(&dir);
         } else if let Some(name) = body.strip_prefix("delete-session ") {
-            let _ = proxy.send_event(UserEvent::SettingsSessionDelete(name.to_owned()));
+            match session_dir(name) {
+                Some(dir) => match std::fs::remove_dir_all(&dir) {
+                    Ok(()) => eprintln!("lma-desktop: deleted session {}", dir.display()),
+                    Err(e) => eprintln!("lma-desktop: delete session {}: {e}", dir.display()),
+                },
+                None => eprintln!(
+                    "lma-desktop: delete session {:?}: not under {}",
+                    name.trim(),
+                    settings_bridge::sessions_root().display()
+                ),
+            }
         } else if body == "hist-refresh" {
             let _ = proxy.send_event(UserEvent::SettingsHistRefresh);
         } else if let Some(cmd) = body.strip_prefix("profile ") {
@@ -640,32 +649,6 @@ fn main() -> anyhow::Result<()> {
                     }
                     lma_core::gnome_keys::restore(&hk);
                     keys_released = false;
-                }
-            }
-            Event::UserEvent(UserEvent::SettingsSessionDelete(name)) => {
-                let ok = match session_dir(&name) {
-                    Some(dir) => match std::fs::remove_dir_all(&dir) {
-                        Ok(()) => {
-                            eprintln!("lma-desktop: deleted session {}", dir.display());
-                            true
-                        }
-                        Err(e) => {
-                            eprintln!("lma-desktop: delete session {}: {e}", dir.display());
-                            false
-                        }
-                    },
-                    None => {
-                        eprintln!(
-                            "lma-desktop: delete session {name}: not found under {}",
-                            settings_bridge::sessions_root().display()
-                        );
-                        false
-                    }
-                };
-                if let Some((_, wv)) = &settings {
-                    let n = serde_json::to_string(&name).unwrap_or_else(|_| "\"\"".into());
-                    let _ =
-                        wv.evaluate_script(&format!("window.__lmaSettings.sessionGone({n},{ok})"));
                 }
             }
             Event::UserEvent(UserEvent::SettingsHistRefresh) => {
