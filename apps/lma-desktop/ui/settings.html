@@ -637,23 +637,27 @@ renderKeys("linux");
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
   var rv=q('[data-reset=view]'); if(rv)rv.addEventListener("click",function(){if(post)post("reset-view");});
-  function askConfirm(text,onYes){
+  function askConfirm(title,desc,onYes){
     var ov=document.createElement("div");
-    ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:999;animation:cfIn .12s ease";
+    ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;z-index:999;transition:background .17s ease";
     var box=document.createElement("div");
-    box.style.cssText="background:var(--card,#141922);border:1px solid var(--line,#2a313c);border-radius:12px;padding:18px;width:320px;max-width:calc(100vw - 32px);box-shadow:0 16px 48px rgba(0,0,0,.6)";
-    var msg=document.createElement("div"); msg.textContent=text; msg.style.cssText="margin-bottom:16px;line-height:1.45;font-size:13.5px";
+    box.style.cssText="background:var(--card,#141922);border:1px solid var(--line,#2a313c);border-radius:14px;padding:20px;width:340px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,.65);opacity:0;transform:translateY(8px) scale(.96);transition:opacity .16s ease,transform .19s cubic-bezier(.2,.85,.25,1)";
+    var h=document.createElement("div"); h.textContent=title; h.style.cssText="font-size:15px;font-weight:600;margin-bottom:6px";
+    var m=document.createElement("div"); m.textContent=desc; m.style.cssText="color:var(--faint,#8a93a0);font-size:13px;line-height:1.45;margin-bottom:18px";
     var row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;justify-content:flex-end";
     var cancel=document.createElement("button"); cancel.textContent="Отмена"; cancel.className="btn";
     var ok=document.createElement("button"); ok.textContent="Сбросить"; ok.className="btn danger";
-    row.appendChild(cancel); row.appendChild(ok); box.appendChild(msg); box.appendChild(row); ov.appendChild(box); document.body.appendChild(ov);
-    function close(){ov.remove();}
-    cancel.onclick=close; ok.onclick=function(){close();onYes();};
+    row.appendChild(cancel); row.appendChild(ok); box.appendChild(h); box.appendChild(m); box.appendChild(row); ov.appendChild(box); document.body.appendChild(ov);
+    requestAnimationFrame(function(){ov.style.background="rgba(0,0,0,.55)";box.style.opacity="1";box.style.transform="none";});
+    var done=false;
+    function close(){ if(done)return; done=true; ov.style.background="rgba(0,0,0,0)"; box.style.opacity="0"; box.style.transform="translateY(8px) scale(.96)"; document.removeEventListener("keydown",esc); setTimeout(function(){ov.remove();},190); }
+    function esc(e){ if(e.key==="Escape")close(); }
+    cancel.onclick=close; ok.onclick=function(){onYes();close();};
     ov.onclick=function(e){if(e.target===ov)close();};
-    document.addEventListener("keydown",function esc(e){if(e.key==="Escape"){close();document.removeEventListener("keydown",esc);}});
-    ok.focus();
+    document.addEventListener("keydown",esc);
+    setTimeout(function(){ok.focus();},60);
   }
-  var ra=q('[data-reset=all]'); if(ra)ra.addEventListener("click",function(){if(post)askConfirm("Сбросить все настройки к значениям по умолчанию?",function(){post("reset-all");});});
+  var ra=q('[data-reset=all]'); if(ra)ra.addEventListener("click",function(){if(post)askConfirm("Сбросить все настройки?","Все параметры вернутся к значениям по умолчанию.",function(){post("reset-all");});});
   if(post)post("ready");
 })();
 })();
