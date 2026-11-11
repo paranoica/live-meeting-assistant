@@ -206,6 +206,19 @@ impl Hub {
         self.notify(&state);
     }
 
+    pub fn drop_current(&self) {
+        self.apply_snapshot(|s| {
+            s.answer.clear();
+            s.error = None;
+            s.answering = false;
+            s.provider = None;
+            s.kind = None;
+            s.question = None;
+            s.show_question = false;
+            s.first_token_ms = None;
+        });
+    }
+
     pub fn answer_start(&self, provider: Option<&str>) {
         self.apply(Update::AnswerStart { provider: provider.map(str::to_owned) }, |s| {
             s.answer.clear();

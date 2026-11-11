@@ -429,7 +429,10 @@ impl Core {
                 format!("ok auto {}", if on { "on" } else { "off" })
             }
             Command::Dismiss => {
-                self.hub.dismiss_question();
+                if let Some(h) = self.asking.take() {
+                    h.abort();
+                }
+                self.hub.drop_current();
                 "ok".into()
             }
             Command::Clear => self.do_clear(false),

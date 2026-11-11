@@ -38,6 +38,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg[data-cmd]::after{content:"";position:absolute;top:0;bottom:0;left:0;right:-1px;background-color:transparent;transition:background-color .16s ease}
 .toolbar.focus .seg[data-cmd]:hover::after{background-color:rgba(255,255,255,.05)}
 .seg .ic{width:18px;height:18px;flex:none;color:var(--dim)}
+.seg.rec .recind{width:13px;height:13px;flex:none;display:inline-flex;align-items:center;justify-content:center}
 .seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none;display:none}
 .seg.rec.paused .dot{display:block}
 .seg.rec .bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px;flex:none;overflow:hidden}
@@ -172,7 +173,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 </div>
 
 <template id="tb">
-  <div class="seg rec" data-cmd="record"><span class="dot"></span><span class="bars"><i></i><i></i><i></i></span><span class="lab"><span class="t">00:00</span><span class="k">Ctrl+Alt+R</span></span></div>
+  <div class="seg rec" data-cmd="record"><span class="recind"><span class="dot"></span><span class="bars"><i></i><i></i><i></i></span></span><span class="lab"><span class="t">00:00</span><span class="k">Ctrl+Alt+R</span></span></div>
   <div class="seg hint" data-cmd="ask"><span class="ic" data-i="light"></span><span class="lab"><span class="t">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
   <div class="seg solve" data-cmd="solve"><span class="ic" data-i="code"></span><span class="lab"><span class="t">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
   <div class="seg" data-cmd="focus"><span class="ic" data-i="focus"></span><span class="lab"><span class="t">Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
