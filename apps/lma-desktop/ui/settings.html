@@ -148,6 +148,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .inp.apbase{width:300px;max-width:100%}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{filter:brightness(1.1);background:var(--accent)}
 .btn.ghost{background:none}
+.aperr{color:var(--rec);font-size:11.5px}.aperr:empty{display:none}
 .prov.custom .cbase{font-family:var(--mono);font-size:10.5px;color:var(--faint)}.prov.custom .cmodel{width:150px;flex:1;min-width:0}
 .prov .ld{display:flex;align-items:center;gap:9px}.prov .ensw{flex:none}
 .prov.off .ct{opacity:.4}.prov.off .ld .t{opacity:.55}
@@ -286,7 +287,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
             <div class="li"><div class="ld"><div class="t">Базовый URL</div></div><div class="ct"><input class="inp apbase" data-ap="base" placeholder="http://localhost:11434/v1"></div></div>
             <div class="li"><div class="ld"><div class="t">Модель</div></div><div class="ct"><input class="inp" data-ap="model" placeholder="qwen2.5"></div></div>
             <div class="li"><div class="ld"><div class="t">Ключ</div><div class="s">Если сервер требует авторизацию</div></div><div class="ct"><input class="inp" data-ap="key" placeholder="необязательно"></div></div>
-            <div class="li"><div class="ld"></div><div class="ct"><button class="btn ghost" data-ap-cancel>Отмена</button><button class="btn primary" data-ap-add>Добавить</button></div></div>
+            <div class="li"><div class="ld"><div class="aperr" data-ap-err></div></div><div class="ct"><button class="btn ghost" data-ap-cancel>Отмена</button><button class="btn primary" data-ap-add>Добавить</button></div></div>
           </div>
           <div class="addrow" data-apadd-wrap><button class="padd" data-addprov><span class="ic" data-i="plus"></span>Добавить провайдера</button></div>
         </div></div>
@@ -774,14 +775,17 @@ renderKeys("linux");
   enhanceProvRows();
   var apOpen=q('[data-addprov]'),apForm=q('[data-apform]'),apWrap=q('[data-apadd-wrap]');
   if(apOpen&&apForm){
-    function apClose(){apForm.hidden=true;if(apWrap)apWrap.hidden=false;apForm.querySelectorAll('.inp').forEach(function(i){i.value='';});}
-    apOpen.addEventListener('click',function(){apForm.hidden=false;if(apWrap)apWrap.hidden=true;var n=apForm.querySelector('[data-ap=name]');if(n)n.focus();});
+    var apErr=apForm.querySelector('[data-ap-err]');
+    function apSetErr(m){if(apErr)apErr.textContent=m||'';}
+    function apClose(){apForm.hidden=true;if(apWrap)apWrap.hidden=false;apForm.querySelectorAll('.inp').forEach(function(i){i.value='';});apSetErr('');}
+    apOpen.addEventListener('click',function(){apForm.hidden=false;if(apWrap)apWrap.hidden=true;apSetErr('');var n=apForm.querySelector('[data-ap=name]');if(n)n.focus();});
     var apCancel=apForm.querySelector('[data-ap-cancel]');if(apCancel)apCancel.addEventListener('click',apClose);
     var apAdd=apForm.querySelector('[data-ap-add]');
     if(apAdd)apAdd.addEventListener('click',function(){
       var g=function(k){var el=apForm.querySelector('[data-ap="'+k+'"]');return el?el.value.trim():'';};
       var name=g('name'),base=g('base');
-      if(!name||!base||!post){var el=apForm.querySelector('[data-ap="'+(name?'base':'name')+'"]');if(el)el.focus();return;}
+      if(!name||!base||!post){apSetErr(lang==='en'?'Name and base URL are required':'Нужны название и базовый URL');var el=apForm.querySelector('[data-ap="'+(name?'base':'name')+'"]');if(el)el.focus();return;}
+      if(provAll.indexOf(name)>=0){apSetErr(lang==='en'?'Name already in use':'Имя уже занято');var nm=apForm.querySelector('[data-ap=name]');if(nm)nm.focus();return;}
       post('add-provider '+JSON.stringify({name:name,base_url:base,model:g('model'),key:g('key')}));
       apClose();
     });
