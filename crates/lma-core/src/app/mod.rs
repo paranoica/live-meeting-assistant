@@ -203,7 +203,7 @@ pub async fn core(
 
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
-    let audio = Some(start_audio(&cfg, feed.clone())?);
+    let audio: Option<AudioGuard> = None;
     hub.recording(false);
 
     let mut core = Core {
