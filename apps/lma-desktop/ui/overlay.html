@@ -21,7 +21,7 @@
 *::-webkit-scrollbar{width:0;height:0;display:none}
 html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-family:var(--sans);line-height:1.5;overflow:hidden}
 
-#app{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:12px;align-items:center;width:700px;max-width:calc(100vw - 28px)}
+#app{position:fixed;top:14px;left:50%;transform:translateX(-50%);transform-origin:50% 0;display:flex;flex-direction:column;gap:12px;align-items:center;width:700px;max-width:calc(100vw - 28px)}
 .ic{display:inline-flex;align-items:center;justify-content:center}
 .ic svg{width:100%;height:100%}
 
@@ -38,8 +38,11 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg[data-cmd]::after{content:"";position:absolute;top:0;bottom:0;left:0;right:-1px;background-color:transparent;transition:background-color .16s ease}
 .toolbar.focus .seg[data-cmd]:hover::after{background-color:rgba(255,255,255,.05)}
 .seg .ic{width:18px;height:18px;flex:none;color:var(--dim)}
-.seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--rec);transition:background-color .2s}
-.seg.rec.paused .dot{background:var(--faint)}
+.seg.rec .bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;flex:none}
+.seg.rec .bars i{width:2.5px;height:4px;background:var(--rec);border-radius:1px;animation:eq 1s ease-in-out infinite}
+.seg.rec .bars i:nth-child(2){animation-delay:.18s}.seg.rec .bars i:nth-child(3){animation-delay:.36s}
+.seg.rec.paused .bars i{animation:none;height:4px;background:var(--faint)}
+@keyframes eq{0%,100%{height:4px}50%{height:13px}}
 .seg.hint .ic{color:var(--accent)} .seg.solve .ic{color:var(--solve)}
 .seg .lab{display:flex;flex-direction:column;line-height:1.15}
 .seg .lab .t{font-size:13.5px;font-weight:500}
@@ -167,7 +170,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 </div>
 
 <template id="tb">
-  <div class="seg rec" data-cmd="record"><span class="dot"></span><span class="lab"><span class="t">00:00</span><span class="k">Ctrl+Alt+R</span></span></div>
+  <div class="seg rec" data-cmd="record"><span class="bars"><i></i><i></i><i></i></span><span class="lab"><span class="t">00:00</span><span class="k">Ctrl+Alt+R</span></span></div>
   <div class="seg hint" data-cmd="ask"><span class="ic" data-i="light"></span><span class="lab"><span class="t">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
   <div class="seg solve" data-cmd="solve"><span class="ic" data-i="code"></span><span class="lab"><span class="t">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
   <div class="seg" data-cmd="focus"><span class="ic" data-i="focus"></span><span class="lab"><span class="t">Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
@@ -429,9 +432,9 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     var m = el("span", "meta"); m.textContent = o.meta || "";
     var chev = el("span", "chev ic"); chev.append(mksvg("chev"));
     var del = el("span", "del ic"); del.append(mksvg("x"));
-    del.addEventListener("click", function (e) { e.stopPropagation(); if (ans._turnId != null) send("drop-turn " + ans._turnId); });
+    del.addEventListener("click", function (e) { e.stopPropagation(); send(ans._turnId != null ? "drop-turn " + ans._turnId : "dismiss"); });
     ans._del = del;
-    if (o.id != null) ans._turnId = o.id; else del.style.display = "none";
+    if (o.id != null) ans._turnId = o.id;
     bar.append(badge, q, m, del, chev);
     var bwrap = el("div", "bwrap"), bwin = el("div", "bwin"), body = el("div", "body md");
     bwin.append(body); bwrap.append(bwin);
@@ -507,7 +510,6 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     else body.append(markdown(tn.answer || ""));
     c._toggle = turnToggle(c, tn.id);
     c._turnId = tn.id;
-    if (c._del) c._del.style.display = "";
     setOpen(c, openTurns.has(tn.id));
   }
 
@@ -701,7 +703,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
   function view(o, z) {
     var a = $("app");
     if (o != null) a.style.opacity = o;
-    if (z != null) a.style.zoom = z;
+    if (z != null) { a.style.zoom = ""; a.style.transform = "translateX(-50%) scale(" + z + ")"; }
     if (document.querySelector(".toolbar.focus")) sendRects();
   }
   function setSubs(n) { keep = n | 0; renderSubs(); updateEmpty(); }
