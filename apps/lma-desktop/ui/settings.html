@@ -146,11 +146,14 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov .imgbtn{color:var(--faint)}.prov .imgbtn.on{color:var(--accent);background:var(--accent-weak)}
 .iconbtn:disabled{opacity:.3;pointer-events:none}
 .addprov{color:var(--accent);align-self:flex-start}
-.apform{display:flex;flex-direction:column;gap:8px;padding:4px 0 2px}.apform .aprow{display:flex;gap:8px}
+.apform{padding:8px 0 2px}.apgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.apgrid .inp{width:100%;min-width:0}.apgrid .apwide{grid-column:1 / -1}
+.aprow{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{filter:brightness(1.1);background:var(--accent)}
+.btn.ghost{background:none}
 .prov.custom .cbase{font-family:var(--mono);font-size:10.5px;color:var(--faint)}.prov.custom .cmodel{width:150px;flex:1;min-width:0}
 .prov .ld{display:flex;align-items:center;gap:9px}.prov .ensw{flex:none}
 .prov.off .ct{opacity:.4}.prov.off .ld .t{opacity:.55}
-.locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
+.locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg[hidden]{display:none}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
 .srow .vbadge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-line);margin-left:2px}
 [data-locallist] .srow:first-child{border-top:1px solid var(--line-soft)}
 @keyframes shimmer{100%{background-position:-200% 0}}
@@ -281,11 +284,13 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
         <div class="grp"><div class="list">
           <button class="btn addprov" data-addprov><span class="ic" data-i="plus"></span>Добавить провайдера</button>
           <div class="apform" data-apform hidden>
-            <input class="inp" data-ap="name" placeholder="Название, напр. local">
-            <input class="inp" data-ap="base" placeholder="Базовый URL, напр. http://localhost:8080/v1">
-            <input class="inp" data-ap="model" placeholder="Модель, напр. qwen2.5">
-            <input class="inp" data-ap="key" placeholder="API-ключ (если сервер требует)">
-            <div class="aprow"><button class="btn" data-ap-add>Добавить</button><button class="btn" data-ap-cancel>Отмена</button></div>
+            <div class="apgrid">
+              <input class="inp" data-ap="name" placeholder="Название">
+              <input class="inp" data-ap="model" placeholder="Модель">
+              <input class="inp apwide" data-ap="base" placeholder="Базовый URL, напр. http://localhost:11434/v1">
+              <input class="inp apwide" data-ap="key" placeholder="Ключ, если сервер требует">
+            </div>
+            <div class="aprow"><button class="btn ghost" data-ap-cancel>Отмена</button><button class="btn primary" data-ap-add>Добавить</button></div>
           </div>
         </div></div>
         <div class="grp"><div class="list">

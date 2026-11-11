@@ -817,7 +817,9 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsLocalPush) => {
                 let st = ollama.as_ref().map(|o| o.status.lock().expect("ollama lock").clone());
-                let cfg = base_ui.clone();
+                let cfg = Settings::load(&settings_path)
+                    .merged(&base_ui)
+                    .unwrap_or_else(|_| base_ui.clone());
                 let proxy = proxy.clone();
                 rt.spawn(async move {
                     let json = tokio::task::spawn_blocking(move || {
