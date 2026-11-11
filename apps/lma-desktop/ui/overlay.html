@@ -634,6 +634,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     if (!overlayShown) {
       overlayShown = true;
       if (!reduceMotion && ov.animate) {
+        ov.style.opacity = "0";
+        ov.style.transform = "translateY(-5px) scale(.99)";
         var a = ov.animate(
           [{ opacity: 0, transform: "translateY(-5px) scale(.99)" }, { opacity: 1, transform: "none" }],
           { duration: 200, easing: "cubic-bezier(.22,.61,.36,1)" }
@@ -749,18 +751,25 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     capAnswers();
   }
   function setSubs(n) {
-    var was = keep; keep = n | 0;
-    var box = $("subs");
-    if (keep === 0 && was !== 0 && box.childElementCount && !reduceMotion && box.animate) {
-      var h = box.getBoundingClientRect().height;
-      var fade = box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: "ease", fill: "forwards" });
-      fade.onfinish = function () {
-        box.style.overflow = "hidden";
-        var col = box.animate([{ height: h + "px" }, { height: "0px" }], { duration: 180, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" });
-        col.onfinish = col.oncancel = function () { renderSubs(); box.style.height = ""; box.style.overflow = ""; box.style.opacity = ""; updateEmpty(); };
-      };
-      fade.oncancel = function () { renderSubs(); box.style.opacity = ""; updateEmpty(); };
-    } else { renderSubs(); updateEmpty(); }
+    var was = keep, nn = n | 0, box = $("subs");
+    if (nn < was && !reduceMotion && box.animate && box.childElementCount > Math.max(nn, 0)) {
+      keep = nn;
+      var leaving = [], over = box.childElementCount - Math.max(nn, 0);
+      for (var i = 0; i < over; i++) { var c = box.children[i]; if (c && !c._deleting) leaving.push(c); }
+      if (!leaving.length) { renderSubs(); updateEmpty(); return; }
+      var pending = leaving.length;
+      leaving.forEach(function (c) {
+        c._deleting = true;
+        var id = null;
+        subEls.forEach(function (b, k) { if (b === c) id = k; });
+        fadeThenCollapse(c, function () {
+          if (id != null) subEls.delete(id);
+          if (--pending === 0) { renderSubs(); updateEmpty(); }
+        });
+      });
+      return;
+    }
+    keep = nn; renderSubs(); updateEmpty();
   }
   window.__lma = { apply: apply, focus: focusMode, view: view, subs: setSubs };
   updateEmpty();
