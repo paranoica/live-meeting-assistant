@@ -94,7 +94,9 @@ pub async fn core(
 
     let vars: Vec<String> =
         cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();
-    crate::keys::load(&vars, Duration::from_secs(5)).await;
+    if !vars.is_empty() {
+        tokio::spawn(async move { crate::keys::load(&vars, Duration::from_secs(5)).await });
+    }
     let router = Arc::new(Router::new(cfg.ordered_providers()?, Timeouts::default())?);
 
     let url = if opts.web && cfg.web.enabled {
