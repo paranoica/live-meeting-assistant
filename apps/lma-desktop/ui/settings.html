@@ -144,7 +144,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov{cursor:default}.prov .grip{display:inline-grid;place-items:center;width:18px;height:22px;color:var(--faint);cursor:grab;flex:none;margin-right:-4px}.prov .grip:active{cursor:grabbing}.prov .grip .ic{width:16px;height:16px}
 .prov.drag{opacity:.45}.prov.over{box-shadow:inset 0 2px 0 var(--accent)}
 .prov .imgbtn{color:var(--faint)}.prov .imgbtn.on{color:var(--accent);background:var(--accent-weak)}
-.recpill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:11.5px;color:var(--rec)}.recdot{width:7px;height:7px;border-radius:50%;background:var(--rec);flex:none}
+.iconbtn:disabled{opacity:.3;pointer-events:none}
 .prov .ld{display:flex;align-items:center;gap:9px}.prov .ensw{flex:none}
 .prov.off .ct{opacity:.4}.prov.off .ld .t{opacity:.55}
 .locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
@@ -677,9 +677,9 @@ renderKeys("linux");
     var ct=document.createElement("div");ct.className="ct";
     var open=document.createElement("button");open.className="iconbtn";open.title=lang==="en"?"Open folder":"Открыть папку";open.appendChild(iconEl("folder"));
     open.addEventListener("click",function(){if(post)post("open-session "+s.name);});
-    if(s.live){var rec=document.createElement("span");rec.className="recpill";rec.title=lang==="en"?"Recording now — can't delete":"Идёт запись — удалить нельзя";var dot=document.createElement("span");dot.className="recdot";rec.append(dot,document.createTextNode(lang==="en"?"recording":"запись"));ct.append(open,rec);li.append(ld,ct);return li;}
-    var del=document.createElement("button");del.className="iconbtn danger";del.title=lang==="en"?"Delete":"Удалить";del.appendChild(iconEl("trash"));
-    del.addEventListener("click",function(){if(!post)return;post("delete-session "+s.name);li.style.transition="opacity .16s";li.style.opacity="0";setTimeout(function(){li.remove();},160);});
+    var del=document.createElement("button");del.className="iconbtn danger";del.appendChild(iconEl("trash"));
+    if(s.live){del.disabled=true;}
+    else{del.title=lang==="en"?"Delete":"Удалить";del.addEventListener("click",function(){if(!post)return;post("delete-session "+s.name);li.style.transition="opacity .16s";li.style.opacity="0";setTimeout(function(){li.remove();},160);});}
     ct.append(open,del);li.append(ld,ct);return li;
   }
   function renderHist(list){
