@@ -469,7 +469,7 @@ fn main() -> anyhow::Result<()> {
                     let _ = webview.evaluate_script(&view_script(opacity, zoom));
                 }
                 ShellEvent::Zoom(d) => {
-                    zoom = (zoom + d as f64).clamp(0.7, 2.0);
+                    zoom = (zoom + d as f64).clamp(0.5, 2.0);
                     let _ = webview.evaluate_script(&view_script(opacity, zoom));
                 }
                 ShellEvent::ResetView => {
