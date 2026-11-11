@@ -145,15 +145,13 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov.drag{opacity:.45}.prov.over{box-shadow:inset 0 2px 0 var(--accent)}
 .prov .imgbtn{color:var(--faint)}.prov .imgbtn.on{color:var(--accent);background:var(--accent-weak)}
 .iconbtn:disabled{opacity:.3;pointer-events:none}
-.addprov{color:var(--accent);align-self:flex-start}
-.apform{padding:8px 0 2px}.apgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.apgrid .inp{width:100%;min-width:0}.apgrid .apwide{grid-column:1 / -1}
-.aprow{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.inp.apbase{width:300px;max-width:100%}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{filter:brightness(1.1);background:var(--accent)}
 .btn.ghost{background:none}
 .prov.custom .cbase{font-family:var(--mono);font-size:10.5px;color:var(--faint)}.prov.custom .cmodel{width:150px;flex:1;min-width:0}
 .prov .ld{display:flex;align-items:center;gap:9px}.prov .ensw{flex:none}
 .prov.off .ct{opacity:.4}.prov.off .ld .t{opacity:.55}
-.locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg[hidden]{display:none}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
+.locmsg{display:flex;align-items:center;gap:10px;padding:11px 14px;font-size:12.5px;color:var(--dim)}.locmsg[hidden]{display:none}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}.locmsg .btn-link{margin-left:auto}
 .srow .vbadge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-line);margin-left:2px}
 [data-locallist] .srow:first-child{border-top:1px solid var(--line-soft)}
 @keyframes shimmer{100%{background-position:-200% 0}}
@@ -169,7 +167,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .iconbtn.danger:hover{color:var(--rec);border-color:var(--rec-weak);background:var(--rec-weak)}
 .iconbtn:disabled{cursor:default}
 .fstat{width:18px;height:18px}.fstat.ok{color:var(--good)}.fstat.no{color:var(--mute)}.fstat svg{width:18px;height:18px}
-.addrow{display:flex;gap:7px;align-items:center;padding:10px 14px;border-top:1px solid var(--line-soft)}.addrow .inp{flex:1;min-width:0;width:auto}
+.addrow{display:flex;gap:7px;align-items:center;padding:10px 14px;border-top:1px solid var(--line-soft)}.addrow[hidden]{display:none}.addrow .inp{flex:1;min-width:0;width:auto}
 
 .keygrp{display:inline-flex;align-items:center;gap:4px;border-radius:7px;padding:2px;cursor:pointer;transition:background-color .14s,box-shadow .14s}
 .keygrp:hover{background:var(--inset)}
@@ -282,16 +280,15 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li prov" data-provider="grok"><div class="ld"><div class="t">grok</div></div><div class="ct"><select class="sel mdl" data-custom><option>grok-4</option><option>grok-4-mini</option><option>grok-3</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <button class="btn addprov" data-addprov><span class="ic" data-i="plus"></span>Добавить провайдера</button>
-          <div class="apform" data-apform hidden>
-            <div class="apgrid">
-              <input class="inp" data-ap="name" placeholder="Название">
-              <input class="inp" data-ap="model" placeholder="Модель">
-              <input class="inp apwide" data-ap="base" placeholder="Базовый URL, напр. http://localhost:11434/v1">
-              <input class="inp apwide" data-ap="key" placeholder="Ключ, если сервер требует">
-            </div>
-            <div class="aprow"><button class="btn ghost" data-ap-cancel>Отмена</button><button class="btn primary" data-ap-add>Добавить</button></div>
+          <div class="pickhead"><div class="t">Свой провайдер</div></div>
+          <div data-apform hidden>
+            <div class="li"><div class="ld"><div class="t">Название</div></div><div class="ct"><input class="inp" data-ap="name" placeholder="local"></div></div>
+            <div class="li"><div class="ld"><div class="t">Базовый URL</div></div><div class="ct"><input class="inp apbase" data-ap="base" placeholder="http://localhost:11434/v1"></div></div>
+            <div class="li"><div class="ld"><div class="t">Модель</div></div><div class="ct"><input class="inp" data-ap="model" placeholder="qwen2.5"></div></div>
+            <div class="li"><div class="ld"><div class="t">Ключ</div><div class="s">Если сервер требует авторизацию</div></div><div class="ct"><input class="inp" data-ap="key" placeholder="необязательно"></div></div>
+            <div class="li"><div class="ld"></div><div class="ct"><button class="btn ghost" data-ap-cancel>Отмена</button><button class="btn primary" data-ap-add>Добавить</button></div></div>
           </div>
+          <div class="addrow" data-apadd-wrap><button class="padd" data-addprov><span class="ic" data-i="plus"></span>Добавить провайдера</button></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="pickhead"><div class="t">Локальные модели</div></div>
@@ -767,17 +764,17 @@ renderKeys("linux");
       var ld=document.createElement('div');ld.className='ld';var t=document.createElement('div');t.className='t';t.textContent=p.name;var cb=document.createElement('span');cb.className='cbase';cb.textContent=p.base_url||'';t.appendChild(cb);ld.appendChild(t);
       var ct=document.createElement('div');ct.className='ct';
       var mi=document.createElement('input');mi.className='inp cmodel';mi.placeholder=lang==='en'?'model':'модель';mi.value=p.model||'';mi.addEventListener('input',function(){if(loading)return;touched.models=true;push();});
-      var test=document.createElement('button');test.className='iconbtn';test.title=lang==='en'?'Test connection':'Проверить подключение';test.appendChild(iconEl('plug'));test.addEventListener('click',function(){if(!post)return;setBusy(test);post('test-provider '+p.name);});
+      var test=document.createElement('button');test.className='iconbtn';test.setAttribute('data-test','');test.title=lang==='en'?'Test connection':'Проверить подключение';test.appendChild(iconEl('plug'));test.addEventListener('click',function(){if(!post)return;setBusy(test);post('test-provider '+p.name);});
       var del=document.createElement('button');del.className='iconbtn';del.title=lang==='en'?'Remove provider':'Удалить провайдера';del.appendChild(iconEl('x'));del.addEventListener('click',function(){if(post)post('remove-provider '+p.name);});
       ct.append(mi,test,del);row.append(ld,ct);provList.appendChild(row);
     });
     enhanceProvRows();
   }
   enhanceProvRows();
-  var apOpen=q('[data-addprov]'),apForm=q('[data-apform]');
+  var apOpen=q('[data-addprov]'),apForm=q('[data-apform]'),apWrap=q('[data-apadd-wrap]');
   if(apOpen&&apForm){
-    function apClose(){apForm.hidden=true;apOpen.style.display='';apForm.querySelectorAll('.inp').forEach(function(i){i.value='';});}
-    apOpen.addEventListener('click',function(){apForm.hidden=false;apOpen.style.display='none';var n=apForm.querySelector('[data-ap=name]');if(n)n.focus();});
+    function apClose(){apForm.hidden=true;if(apWrap)apWrap.hidden=false;apForm.querySelectorAll('.inp').forEach(function(i){i.value='';});}
+    apOpen.addEventListener('click',function(){apForm.hidden=false;if(apWrap)apWrap.hidden=true;var n=apForm.querySelector('[data-ap=name]');if(n)n.focus();});
     var apCancel=apForm.querySelector('[data-ap-cancel]');if(apCancel)apCancel.addEventListener('click',apClose);
     var apAdd=apForm.querySelector('[data-ap-add]');
     if(apAdd)apAdd.addEventListener('click',function(){
@@ -864,13 +861,13 @@ renderKeys("linux");
   if(setupTab)setupTab.addEventListener("click",function(){skeletonSetup();if(post)post("setup-status");});
 
   function fmtGb(g){if(g==null)return "";return (Math.round(g*10)/10)+(lang==="en"?" GB":" ГБ");}
-  function locMsg(text,retry){var m=q('[data-localmsg]');if(!m)return;if(!text){m.hidden=true;m.replaceChildren();return;}m.hidden=false;m.replaceChildren();var s=document.createElement('span');s.innerHTML=text;m.appendChild(s);if(retry){var b=document.createElement('button');b.className='btn-link';b.textContent=lang==="en"?"Check again":"Проверить ещё раз";b.addEventListener('click',function(){if(post)post('local-status');});m.appendChild(b);}}
+  function locMsg(text,retry){var m=q('[data-localmsg]');if(!m)return;if(!text){m.hidden=true;m.replaceChildren();return;}m.hidden=false;m.replaceChildren();if(retry){var dot=document.createElement('span');dot.className='dot no';m.appendChild(dot);}var s=document.createElement('span');s.innerHTML=text;m.appendChild(s);if(retry){var b=document.createElement('button');b.className='btn-link';b.textContent=lang==="en"?"Check again":"Проверить ещё раз";b.addEventListener('click',function(){if(post)post('local-status');});m.appendChild(b);}}
   function renderLocal(d){
     var list=q('[data-locallist]'),pull=q('[data-localpull]'),add=q('[data-localadd]');if(!list)return;
     function showAdd(on){if(add)add.style.display=on?"":"none";}
     if(!d||d.configured===false){list.replaceChildren();locMsg(lang==="en"?"No local (Ollama) provider configured.":"Локальный провайдер (Ollama) не настроен.",false);showAdd(false);return;}
     if(pull)pull.disabled=!!d.pulling;
-    if(d.up===false){list.replaceChildren();showAdd(false);locMsg(lang==="en"?"Ollama does not answer — run <code>ollama serve</code>.":"Ollama не отвечает — запустите <code>ollama serve</code>.",true);return;}
+    if(d.up===false){list.replaceChildren();showAdd(false);locMsg(lang==="en"?"Ollama is not running — start it with <code>ollama serve</code>":"Ollama не запущена — запустите <code>ollama serve</code>",true);return;}
     showAdd(d.up===true);
     var models=d.models||[];
     if(d.up==null){locMsg(lang==="en"?"Checking Ollama…":"Проверяю Ollama…",false);}
