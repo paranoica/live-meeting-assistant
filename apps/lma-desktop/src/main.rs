@@ -248,6 +248,18 @@ fn exit_now() -> ! {
 }
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("gpus") {
+        let count = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("lma")))
+            .filter(|p| p.exists())
+            .and_then(|lma| std::process::Command::new(lma).arg("gpus").output().ok())
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_else(|| "0".to_owned());
+        println!("{count}");
+        return Ok(());
+    }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info,lma_core=info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
@@ -384,6 +396,7 @@ fn main() -> anyhow::Result<()> {
         .unwrap();
 
     let ready_proxy = proxy.clone();
+    let hotkeys_hub = hub.clone();
     let ipc_hub = hub.clone();
     let ipc = move |req: Request<String>| {
         let body = req.body().as_str();
@@ -664,6 +677,15 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = s.save(&settings_path) {
                     eprintln!("lma-desktop: save hotkey: {e:#}");
                 }
+                let mut hk = base_ui.hotkeys.clone();
+                for (i, a) in &s.hotkeys {
+                    hk.set(i, a.clone());
+                }
+                let labels = lma_core::gnome_keys::accels(&hk)
+                    .into_iter()
+                    .map(|(i, a)| (i.to_owned(), lma_core::i18n::accel_label(&a)))
+                    .collect();
+                hotkeys_hub.set_hotkeys(labels);
                 let _ = lma_core::gnome_keys::set_one(&id, &accel);
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);

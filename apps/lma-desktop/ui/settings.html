@@ -147,6 +147,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .locmsg{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:12.5px;color:var(--dim)}.locmsg code{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
 .srow .vbadge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;color:var(--accent);background:var(--accent-weak);border:1px solid var(--accent-line);margin-left:2px}
 [data-locallist] .srow:first-child{border-top:1px solid var(--line-soft)}
+@keyframes shimmer{100%{background-position:-200% 0}}
+.skel{background:linear-gradient(90deg,var(--inset) 25%,var(--row-hov) 50%,var(--inset) 75%);background-size:200% 100%;animation:shimmer 1.2s linear infinite;border-radius:5px}
+.srow .skel.bar{height:11px;flex:1;max-width:190px}.srow .dot.skel{box-shadow:none}
 .srow .btn{padding:3px 11px}.srow .use{color:var(--good)}
 .custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
 .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;border:1px solid var(--line);background:var(--inset);color:var(--faint);cursor:pointer;flex:none;transition:background-color .15s,border-color .15s,color .15s}
@@ -781,11 +784,13 @@ renderKeys("linux");
         pr.querySelector(".bar i").style.width=pcnt+"%";pr.querySelector(".pct").textContent=pcnt+"%";}
     }
   }
+  function skelRows(sel,n){var box=q(sel);if(!box||box.children.length)return;for(var i=0;i<n;i++){var row=document.createElement("div");row.className="srow";var dot=document.createElement("span");dot.className="dot skel";var nm=document.createElement("span");nm.className="nm";var b=document.createElement("span");b.className="skel bar";b.style.maxWidth=(120+Math.round(Math.random()*120))+"px";nm.appendChild(b);row.append(dot,nm);box.appendChild(row);}}
+  function skeletonSetup(){skelRows("[data-setup-models]",5);skelRows("[data-setup-checks]",5);}
   window.__lmaSettings.setup=renderSetup;
   window.__lmaSettings.setupProgress=setupProgress;
   window.__lmaSettings.grant=function(ok){var gb=q('[data-setup-checks] [data-grant]');if(!gb)return;var row=gb.closest(".srow");if(ok){if(row){var dot=row.querySelector(".dot");if(dot)dot.className="dot ok";}gb.remove();}else{gb.disabled=false;gb.textContent=lang==="en"?"Try again":"Ещё раз";}};
   var setupTab=document.querySelector('.nav button[data-s="setup"]');
-  if(setupTab)setupTab.addEventListener("click",function(){if(post)post("setup-status");});
+  if(setupTab)setupTab.addEventListener("click",function(){skeletonSetup();if(post)post("setup-status");});
 
   function fmtGb(g){if(g==null)return "";return (Math.round(g*10)/10)+(lang==="en"?" GB":" ГБ");}
   function locMsg(text,retry){var m=q('[data-localmsg]');if(!m)return;if(!text){m.hidden=true;m.replaceChildren();return;}m.hidden=false;m.replaceChildren();var s=document.createElement('span');s.innerHTML=text;m.appendChild(s);if(retry){var b=document.createElement('button');b.className='btn-link';b.textContent=lang==="en"?"Check again":"Проверить ещё раз";b.addEventListener('click',function(){if(post)post('local-status');});m.appendChild(b);}}
