@@ -423,6 +423,7 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::Shell(e)) => match e {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
+                    window.set_focus();
                     let _ = webview.evaluate_script("window.__lma.ask()");
                 }
                 ShellEvent::ShotHide => {
