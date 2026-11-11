@@ -367,14 +367,14 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     } else w.style.display = "none";
   }
   function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
-  var curZoom = 1;
+  var curZoom = 1, wiping = false;
   function capAnswers() {
     var a = $("answers"); if (!a) return;
     var top = a.getBoundingClientRect().top;
     a.style.maxHeight = Math.max(140, Math.round((window.innerHeight * 0.5 - top) / curZoom)) + "px";
   }
   function collapseRemove(c) {
-    if (reduceMotion || !c.animate) { c.remove(); return; }
+    if (reduceMotion || !c.animate || wiping) { c.remove(); return; }
     var h = c.getBoundingClientRect().height;
     c.style.overflow = "hidden";
     var a = c.animate(
@@ -641,7 +641,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     a.onfinish = a.oncancel = function () { elm.style.opacity = ""; elm.style.transform = ""; done(); };
   }
 
-  function clearOut() { animateOut(document.querySelector(".overlay"), 6, fullRender); }
+  function clearOut() { animateOut(document.querySelector(".overlay"), 6, function () { wiping = true; fullRender(); wiping = false; }); }
 
   function clearAnswersOut() {
     var el2 = $("answers");
@@ -659,7 +659,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
       el2.style.height = "0px"; el2.style.overflow = ov;
       try { a.cancel(); } catch (e) {}
-      fullRender();
+      wiping = true; fullRender(); wiping = false;
       el2.style.height = "";
     }
     a.onfinish = finish; a.oncancel = finish;
