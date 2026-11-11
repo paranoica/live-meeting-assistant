@@ -202,7 +202,7 @@ pub async fn core(
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let audio = Some(start_audio(&cfg, feed.clone())?);
-    hub.recording(true);
+    hub.recording(false);
 
     let mut core = Core {
         cfg,
@@ -403,6 +403,10 @@ impl Core {
             }
             Command::Solve => {
                 self.ask(AskKind::Solve);
+                "ok solving".into()
+            }
+            Command::SolveText(text) => {
+                self.ask_typed(AskKind::Solve, Some(text), true);
                 "ok solving".into()
             }
             Command::Question(text) => {

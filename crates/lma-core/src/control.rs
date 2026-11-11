@@ -22,6 +22,7 @@ pub enum Command {
 
     ReloadSpeech,
     Solve,
+    SolveText(String),
     Focus,
     Record,
     Auto,
@@ -47,6 +48,12 @@ impl Command {
     pub fn parse(s: &str) -> Option<Self> {
         if let Some(text) = s.trim().strip_prefix("question ") {
             return Self::question(text);
+        }
+        if let Some(text) = s.trim().strip_prefix("solve ") {
+            let text = text.trim();
+            if !text.is_empty() {
+                return Some(Self::SolveText(text.to_owned()));
+            }
         }
         Some(match s.trim() {
             "ask" | "trigger" => Self::Ask,
@@ -96,6 +103,7 @@ impl Command {
     pub fn wire(&self) -> String {
         match self {
             Self::Question(text) | Self::PageQuestion(text) => format!("question {text}"),
+            Self::SolveText(text) => format!("solve {text}"),
             other => other.name().to_owned(),
         }
     }
@@ -107,7 +115,7 @@ impl Command {
             Self::OpenQuestion => "question",
             Self::Summary => "summary",
             Self::ReloadSpeech => "reload-speech",
-            Self::Solve => "solve",
+            Self::Solve | Self::SolveText(_) => "solve",
             Self::Focus => "focus",
             Self::Record => "record",
             Self::Auto => "auto",

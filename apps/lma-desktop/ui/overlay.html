@@ -347,7 +347,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     b._who = w; b._wl = wl; b._txt = t;
 
     hint.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
-    solve.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("question " + b._text); });
+    solve.addEventListener("click", function (e) { e.stopPropagation(); if (b._text) send("solve " + b._text); });
     del.addEventListener("click", function (e) {
       e.stopPropagation();
       if (b._deleting) return; b._deleting = true;
