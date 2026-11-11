@@ -180,7 +180,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .srow .size{font-family:var(--mono);font-size:11.5px;color:var(--faint)}
 .srow .dl{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;color:var(--accent);background:none;border:0;cursor:pointer}.srow .dl:hover{background:var(--accent-weak)}.srow .dl .ic{width:15px;height:15px}
 .prog{display:flex;align-items:center;gap:8px;width:130px}.prog .bar{flex:1;height:4px;border-radius:2px;background:var(--inset);overflow:hidden}.prog .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .18s linear}.prog .pct{font-family:var(--mono);font-size:11px;color:var(--dim);width:32px;text-align:right}
-@keyframes spin{to{transform:rotate(360deg)}}.spinner{width:11px;height:11px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
+.spinner{width:13px;height:13px;display:inline-block;vertical-align:-2px;color:currentColor}
 .setup2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:740px}
 .setup2>.grp{max-width:none;margin-bottom:0;min-width:0}
 
@@ -264,7 +264,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
       <div class="head"><h2>Модели</h2></div>
       <div class="body">
         <div class="grp"><div class="list" data-provlist>
-          <div class="pickhead"><div class="t">Провайдеры и приоритет</div><div class="s">Перетащите строки: кто выше — к тому обращаемся первым. Тумблер — отправлять ли этому провайдеру скриншот экрана.</div></div>
+          <div class="pickhead"><div class="t">Провайдеры и приоритет</div></div>
           <div class="li prov" data-provider="claude"><div class="ld"><div class="t">claude</div></div><div class="ct"><select class="sel mdl" data-custom><option>claude-opus-5-5</option><option>claude-sonnet-5-5</option><option>claude-haiku-5-5</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="openai"><div class="ld"><div class="t">openai</div></div><div class="ct"><select class="sel mdl" data-custom><option>gpt-5</option><option>gpt-5-mini</option><option>gpt-5-nano</option><option>o4-mini</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
           <div class="li prov" data-provider="gemini"><div class="ld"><div class="t">gemini</div></div><div class="ct"><select class="sel mdl" data-custom><option>gemini-2.5-pro</option><option>gemini-2.5-flash</option><option>gemini-2.0-flash</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
@@ -272,7 +272,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li prov" data-provider="grok"><div class="ld"><div class="t">grok</div></div><div class="ct"><select class="sel mdl" data-custom><option>grok-4</option><option>grok-4-mini</option><option>grok-3</option><option>Своя модель…</option></select><input class="inp key" placeholder="API-ключ"><button class="iconbtn" data-save title="Сохранить ключ"><span class="ic" data-i="save"></span></button><button class="iconbtn" data-test title="Проверить подключение"><span class="ic" data-i="plug"></span></button></div></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="pickhead"><div class="t">Локальные модели (Ollama)</div><div class="s">Работают офлайн и без ключа. Скачайте модель — и выберите её локальным резервом; «глаз» — модель видит скриншот.</div></div>
+          <div class="pickhead"><div class="t">Локальные модели</div></div>
           <div class="locmsg" data-localmsg hidden></div>
           <div data-locallist></div>
           <div class="addrow" data-localadd><input class="inp" data-localname placeholder="Имя модели или тег, напр. qwen3:8b"><button class="btn" data-localpull><span class="ic" data-i="download"></span>Скачать и выбрать</button></div>
@@ -447,9 +447,7 @@ var DICT={
   "Краткие тезисы":"Brief points","Развернуто":"Detailed","По-человечески":"Natural speech",
   "Гибрид":"Hybrid","Только Whisper":"Whisper only","Только Parakeet":"Parakeet only","Авто":"Auto",
   "Провайдеры и приоритет":"Providers and priority",
-  "Перетащите строки: кто выше — к тому обращаемся первым. Тумблер — отправлять ли этому провайдеру скриншот экрана.":"Drag the rows: the higher one is tried first. The toggle sends the screen capture to that provider.",
-  "Локальные модели (Ollama)":"Local models (Ollama)",
-  "Работают офлайн и без ключа. Скачайте модель — и выберите её локальным резервом; «глаз» — модель видит скриншот.":"Run offline, no key. Pull a model and pick it as the local fallback; the eye means it can see the screen capture.",
+  "Локальные модели":"Local models",
   "Скачать и выбрать":"Download and use",
   "Своя модель…":"Custom model…","Нет":"None",
   "Операционная система":"Operating system","Процессор":"Processor","Видеокарта":"Graphics card","Оперативная память":"Memory",
@@ -546,10 +544,10 @@ function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
 }
 
 function swap(row,cls){row.querySelector(".dot").className="dot "+cls;}
-var perm=document.querySelector("[data-perm]");if(perm){var pgb=perm.querySelector("[data-grant]");if(pgb)pgb.addEventListener("click",function(){var ld=document.createElement("span");ld.className="spinner";ld.style.width="16px";ld.style.height="16px";ld.style.color="var(--accent)";pgb.replaceWith(ld);setTimeout(function(){swap(perm,"ok");ld.remove();},1500);});}
+var perm=document.querySelector("[data-perm]");if(perm){var pgb=perm.querySelector("[data-grant]");if(pgb)pgb.addEventListener("click",function(){var ld=spinEl();ld.style.width="16px";ld.style.height="16px";ld.style.color="var(--accent)";pgb.replaceWith(ld);setTimeout(function(){swap(perm,"ok");ld.remove();},1500);});}
 
 function iconEl(id){var s=document.createElement("span");s.className="ic";s.appendChild(mk(id));return s;}
-function spinEl(){var s=document.createElement("span");s.className="spinner";return s;}
+function spinEl(){var NS="http://www.w3.org/2000/svg";var svg=document.createElementNS(NS,"svg");svg.setAttribute("class","spinner");svg.setAttribute("viewBox","0 0 24 24");var c=document.createElementNS(NS,"circle");c.setAttribute("cx","12");c.setAttribute("cy","12");c.setAttribute("r","9");c.setAttribute("fill","none");c.setAttribute("stroke","currentColor");c.setAttribute("stroke-width","3");c.setAttribute("stroke-linecap","round");c.setAttribute("stroke-dasharray","42 16");var a=document.createElementNS(NS,"animateTransform");a.setAttribute("attributeName","transform");a.setAttribute("type","rotate");a.setAttribute("from","0 12 12");a.setAttribute("to","360 12 12");a.setAttribute("dur","0.7s");a.setAttribute("repeatCount","indefinite");c.appendChild(a);svg.appendChild(c);return svg;}
 function setBusy(btn){btn.disabled=true;btn.classList.remove("ok","bad");btn.replaceChildren(spinEl());}
 function setRes(btn,id,cls){btn.disabled=false;btn.classList.remove("ok","bad");if(cls)btn.classList.add(cls);btn.replaceChildren(iconEl(id));}
 
