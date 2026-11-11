@@ -9,7 +9,7 @@ use wry::{WebViewBuilder, http::Request};
 use lma_core::app::{self, Options, ShellEvent};
 use lma_core::config::Config;
 use lma_core::control::Command;
-use lma_core::hub::{Hub, Update};
+use lma_core::hub::{Hub, Subtitle, Update};
 use lma_core::settings::Settings;
 
 mod settings_bridge;
@@ -197,6 +197,18 @@ fn main() -> anyhow::Result<()> {
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
+    if let Ok(v) = std::env::var("LMA_DEMO_SUBS") {
+        let n: u64 = v.parse().unwrap_or(4);
+        for i in 1..=n {
+            let text = match i % 4 {
+                1 => "Привет, это демо-строка для проверки анимаций".to_string(),
+                2 => "Вторая реплика, покороче".to_string(),
+                3 => "Третья строка — длиннее, чтобы проверить перенос и высоту баббла в панели".to_string(),
+                _ => format!("Реплика номер {i}"),
+            };
+            hub.subtitle(Subtitle { id: i, who: None, text, draft: false, voice: None });
+        }
+    }
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
     let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
 
