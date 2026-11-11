@@ -719,7 +719,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
       if (!overlayShown) { if (!ovAnim) ov.style.display = "none"; return; }
       overlayShown = false;
       if (ovAnim) { ovAnim.cancel(); ovAnim = null; }
-      if (!wiping && !reduceMotion && ov.animate) {
+      if (!wiping && !snapSubs && !reduceMotion && ov.animate) {
         ovAnim = ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: "ease", fill: "forwards" });
         ovAnim.onfinish = function () { ovAnim = null; ov.style.display = "none"; ov.style.opacity = ""; };
       } else { ov.style.display = "none"; ov.style.opacity = ""; }
@@ -729,7 +729,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     if (overlayShown) return;
     overlayShown = true;
     if (ovAnim) { ovAnim.cancel(); ovAnim = null; }
-    if (!reduceMotion && ov.animate) {
+    if (!snapSubs && !reduceMotion && ov.animate) {
       ov.style.opacity = "0";
       ovAnim = ov.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 190, easing: "ease" });
       ovAnim.onfinish = function () { ovAnim = null; ov.style.opacity = ""; };
@@ -851,7 +851,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     scheduleRects();
     capAnswers();
   }
-  var subsBusy = false, subsGen = 0;
+  var subsBusy = false, subsGen = 0, snapSubs = false, lastSubsAt = 0;
   function settleSubs() {
     subsGen++;
     Array.prototype.slice.call($("subs").children).forEach(function (c) {
@@ -861,8 +861,15 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
     subsBusy = false;
   }
   function setSubs(n) {
-    var was = keep, nn = n | 0, box = $("subs");
-    if (subsBusy) { settleSubs(); keep = nn; renderSubs(); updateEmpty(); return; }
+    var was = keep, nn = n | 0, box = $("subs"), now = Date.now();
+    var rapid = now - lastSubsAt < 250;
+    lastSubsAt = now;
+    if (subsBusy || rapid) {
+      snapSubs = true; suppressSubAnim = true;
+      settleSubs(); keep = nn; renderSubs(); updateEmpty();
+      suppressSubAnim = false; snapSubs = false;
+      return;
+    }
     if (nn < was && !reduceMotion && box.animate && box.childElementCount > Math.max(nn, 0)) {
       keep = nn;
       var leaving = [], over = box.childElementCount - Math.max(nn, 0);
