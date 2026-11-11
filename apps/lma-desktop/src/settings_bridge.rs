@@ -152,6 +152,13 @@ pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> Str
             names.push(n.clone());
         }
     }
+    // A custom tag being pulled is in neither the catalog nor `installed` yet —
+    // give it a row so its progress shows.
+    if let Some((pulling, _)) = &st.pulling
+        && !names.iter().any(|n| n == pulling)
+    {
+        names.push(pulling.clone());
+    }
     let models: Vec<Value> = names
         .iter()
         .map(|n| {
@@ -455,6 +462,19 @@ mod tests {
         no_local.llm.providers = vec![prov("claude", "opus")];
         let v2: Value = serde_json::from_str(&local_json(&no_local, None)).unwrap();
         assert_eq!(v2["configured"], false);
+
+        // a custom tag being pulled gets a row even before it is installed
+        let pulling = local::Status {
+            up: Some(true),
+            installed: vec![],
+            pulling: Some(("qwen3:8b".into(), 0.4)),
+            error: None,
+            sees: vec![],
+        };
+        let v3: Value = serde_json::from_str(&local_json(&base, Some(&pulling))).unwrap();
+        let row = v3["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3:8b");
+        assert!(row.is_some(), "the pulling custom tag shows up");
+        assert_eq!(row.unwrap()["installed"], false);
     }
 
     #[test]
