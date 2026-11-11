@@ -616,6 +616,12 @@ fn main() -> anyhow::Result<()> {
                             serde_json::json!({ "name": p.name, "ok": ok, "msg": msg }).to_string();
                         let _ = proxy.send_event(UserEvent::SettingsTestResult(payload));
                     });
+                } else {
+                    let payload = serde_json::json!({
+                        "name": name, "ok": false, "msg": "provider not found",
+                    })
+                    .to_string();
+                    let _ = proxy.send_event(UserEvent::SettingsTestResult(payload));
                 }
             }
             Event::UserEvent(UserEvent::SettingsTestResult(json)) => {
