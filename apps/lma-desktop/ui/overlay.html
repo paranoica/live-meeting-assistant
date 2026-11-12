@@ -156,6 +156,10 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
 @keyframes bob{0%,70%,100%{transform:translateY(0);opacity:.3}35%{transform:translateY(-3px);opacity:.85}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+/* low-power path (set by the frame monitor on slow hardware): drop the paint-heavy effects —
+   background-position sweeps, the box-shadow glow and the filter hover — keep cheap transforms */
+:root[data-perf="low"] .baura,:root[data-perf="low"] .bmark,:root[data-perf="low"] .btrack>i::after{animation:none!important}
+:root[data-perf="low"] .qsend{transition:none!important}
 #splash{display:none;position:fixed;inset:0;z-index:50;align-items:center;justify-content:center;pointer-events:none}
 html.lma-warmup #app{display:none}
 html.lma-warmup #splash{display:flex;opacity:0}
@@ -567,14 +571,17 @@ html.lma-warmup #splash{display:flex;opacity:0}
   }
 
   function classifyBubbles() {
-    var list = [];
+    var list = [], boxed = [];
     subEls.forEach(function (b) { b.classList.remove("boxed"); list.push(b); });
+    // read every height first, then write every class — interleaving them forced a synchronous
+    // layout per bubble on each subtitle update
     list.forEach(function (b) {
       var cs = getComputedStyle(b._txt);
       var lh = parseFloat(cs.lineHeight) || 19.5;
       var pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      if (Math.round((b._txt.offsetHeight - pad) / lh) >= 3) b.classList.add("boxed");
+      boxed.push(Math.round((b._txt.offsetHeight - pad) / lh) >= 3);
     });
+    list.forEach(function (b, i) { if (boxed[i]) b.classList.add("boxed"); });
   }
   var reduceMotion = false;
   try { reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
@@ -1128,6 +1135,28 @@ html.lma-warmup #splash{display:flex;opacity:0}
   scheduleRects();
 
   setInterval(tick, 1000);
+
+  // Auto-degrade on slow hardware so the overlay stays consistent across machines/engines. Sample a
+  // stretch of frames (the boot splash is animating then, a good load signal); if the median frame
+  // runs long, drop to the cheap path — reduceMotion skips the JS height reveals and data-perf="low"
+  // stops the paint-heavy splash effects via CSS. prefers-reduced-motion forces it outright.
+  (function perfWatch() {
+    if (reduceMotion) { document.documentElement.dataset.perf = "low"; return; }
+    var samples = [], last = 0, until = 0;
+    function step(t) {
+      if (!until) { until = t + 1300; last = t; requestAnimationFrame(step); return; }
+      if (last) samples.push(t - last);
+      last = t;
+      if (t < until) { requestAnimationFrame(step); return; }
+      samples.sort(function (a, b) { return a - b; });
+      if (samples.length >= 8 && samples[samples.length >> 1] > 28) {
+        reduceMotion = true;
+        document.documentElement.dataset.perf = "low";
+      }
+    }
+    requestAnimationFrame(step);
+  })();
+
   if (window.ipc) window.ipc.postMessage("ready");
 })();
 </script>
