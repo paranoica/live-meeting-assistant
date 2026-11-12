@@ -7,7 +7,7 @@ fn prompt_of(
     history: &[Turn],
     image: Option<Vec<u8>>,
 ) -> Prompt {
-    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image)
+    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image, None)
 }
 
 fn soon(ms: u64) -> tokio::time::Instant {
@@ -492,6 +492,60 @@ fn a_typed_question_is_the_participants_own_in_its_language() {
     assert!(!typed_task("what is CAP?", false).contains("Write it in"), "a fixed language");
 }
 
+#[test]
+fn a_detailed_answer_gets_more_room_than_a_brief_one_on_a_local_model() {
+    use crate::config::AnswerFormat;
+    use crate::llm::Dialect;
+    let ollama = crate::llm::ProviderConfig {
+        name: "ollama".into(),
+        kind: crate::llm::Kind::Openai,
+        model: "gemma3:4b".into(),
+        base_url: Some("http://127.0.0.1:11434/v1".into()),
+        api_key_env: None,
+        images: false,
+        max_tokens: None,
+        effort: None,
+        temperature: None,
+        seed: None,
+        fallbacks: false,
+        enabled: true,
+        extra_body: None,
+    };
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    let cap = |format: AnswerFormat, budget: Budget| {
+        let llm = crate::config::LlmConfig { answer_format: format, ..Default::default() };
+        let job = AskJob {
+            kind: AskKind::Hint,
+            find_question: false,
+            llm: &llm,
+            started: Instant::now(),
+            upto: 1,
+            began: Instant::now(),
+            budget,
+            fallback: None,
+            image: false,
+            typed: None,
+            from: Duration::ZERO,
+            whole: false,
+            cut: Arc::default(),
+        };
+        let (prompt, _) = job.prompt(&transcript, None, &[], None);
+        crate::llm::openai::OpenAi.build(&ollama, None, &prompt).body["max_tokens"]
+            .as_u64()
+            .expect("ollama caps the answer")
+    };
+    let local = Budget::local(crate::local::DEFAULT_WINDOW);
+    let brief = cap(AnswerFormat::Brief, local);
+    let detailed = cap(AnswerFormat::Detailed, local);
+    assert!(brief <= 768, "a brief answer stays tight: {brief}");
+    assert!(detailed >= 2048, "a detailed answer is not truncated at the brief cap: {detailed}");
+    assert!(detailed > brief, "detailed gets more room than brief: {detailed} vs {brief}");
+    assert!(
+        cap(AnswerFormat::Detailed, Budget::CLOUD) > detailed,
+        "a cloud model gets more room for a detailed answer than a small local one"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_typed_question_is_asked_instead_of_the_one_heard() {
     let (router, got) = llm_server(0).await;
@@ -781,8 +835,13 @@ async fn bench_hints() {
         .unwrap();
         provider.images = false;
         let router = Router::new(vec![provider], Timeouts::default()).unwrap();
-        let warm =
-            Prompt { system: system.clone(), text: "hi".into(), image_png: None, local: None };
+        let warm = Prompt {
+            system: system.clone(),
+            text: "hi".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
         let (tx, mut rx) = mpsc::channel(64);
         let drain = async { while rx.recv().await.is_some() {} };
         let (r, ()) = tokio::join!(router.ask(&warm, tx), drain);
@@ -809,7 +868,7 @@ async fn bench_hints() {
             let used = system.chars().count() + task.chars().count();
             let text =
                 tr.render_since(budget.transcript(used, llm.max_transcript_chars), Duration::ZERO);
-            let prompt = build_prompt(&system, &task, &text, "", None);
+            let prompt = build_prompt(&system, &task, &text, "", None, None);
             let (tx, mut rx) = mpsc::channel(64);
             let t = Instant::now();
             let ask = router.ask(&prompt, tx);
@@ -873,6 +932,8 @@ async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
         images: true,
         max_tokens: None,
         effort: None,
+        temperature: None,
+        seed: None,
         fallbacks: true,
         enabled: true,
         extra_body: None,

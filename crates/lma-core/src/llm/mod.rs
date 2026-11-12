@@ -18,6 +18,8 @@ pub struct Prompt {
     pub text: String,
     pub image_png: Option<Vec<u8>>,
 
+    pub max_tokens: Option<u32>,
+
     pub local: Option<Box<Prompt>>,
 }
 
@@ -48,6 +50,12 @@ pub struct ProviderConfig {
 
     #[serde(default)]
     pub effort: Option<String>,
+
+    #[serde(default)]
+    pub temperature: Option<f32>,
+
+    #[serde(default)]
+    pub seed: Option<i64>,
 
     #[serde(default = "default_true")]
     pub fallbacks: bool,
@@ -100,13 +108,8 @@ pub async fn check_connection(cfg: &ProviderConfig) -> Result<(), String> {
     for (k, v) in &req.headers {
         rb = rb.header(k, v);
     }
-    let resp =
-        rb.timeout(Duration::from_secs(10)).send().await.map_err(|e| e.to_string())?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("HTTP {}", resp.status()))
-    }
+    let resp = rb.timeout(Duration::from_secs(10)).send().await.map_err(|e| e.to_string())?;
+    if resp.status().is_success() { Ok(()) } else { Err(format!("HTTP {}", resp.status())) }
 }
 
 pub(crate) fn merge_extra(body: &mut Value, extra: Option<&toml::Table>) {
@@ -483,6 +486,8 @@ mod tests {
             images: true,
             max_tokens: None,
             effort: None,
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: true,
             extra_body: None,
@@ -510,6 +515,8 @@ mod tests {
             images: true,
             max_tokens: None,
             effort: None,
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: true,
             extra_body: None,
@@ -565,6 +572,8 @@ mod tests {
                 images: true,
                 max_tokens: None,
                 effort: None,
+                temperature: None,
+                seed: None,
                 fallbacks: true,
                 enabled: true,
                 extra_body: None,
@@ -574,8 +583,13 @@ mod tests {
         async fn run(providers: Vec<ProviderConfig>) -> (Result<(), LlmError>, Vec<LlmEvent>) {
             let router = Router::new(providers, Timeouts::default()).unwrap();
             let (tx, mut rx) = mpsc::channel(64);
-            let prompt =
-                Prompt { system: "s".into(), text: "t".into(), image_png: None, local: None };
+            let prompt = Prompt {
+                system: "s".into(),
+                text: "t".into(),
+                image_png: None,
+                max_tokens: None,
+                local: None,
+            };
             let result = router.ask(&prompt, tx).await;
             let mut events = Vec::new();
             while let Ok(e) = rx.try_recv() {
@@ -604,12 +618,18 @@ mod tests {
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let local = format!("http://{}", l.local_addr().unwrap());
             tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-            let small =
-                Prompt { system: "s".into(), text: "short".into(), image_png: None, local: None };
+            let small = Prompt {
+                system: "s".into(),
+                text: "short".into(),
+                image_png: None,
+                max_tokens: None,
+                local: None,
+            };
             let prompt = Prompt {
                 system: "s".into(),
                 text: "long".into(),
                 image_png: None,
+                max_tokens: None,
                 local: Some(Box::new(small)),
             };
             let ask = |providers| {
@@ -687,6 +707,7 @@ mod tests {
                 system: "s".into(),
                 text: "t".into(),
                 image_png: Some(vec![1]),
+                max_tokens: None,
                 local: None,
             };
             router.ask(&prompt, tx).await.unwrap();

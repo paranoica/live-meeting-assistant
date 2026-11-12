@@ -199,6 +199,8 @@ impl Settings {
                 images: false,
                 max_tokens: None,
                 effort: None,
+                temperature: None,
+                seed: None,
                 fallbacks: true,
                 enabled: true,
                 extra_body: None,
@@ -353,7 +355,10 @@ mod tests {
         s.apply(&mut cfg);
         assert_eq!(cfg.hotkeys.ask, "<Control><Alt>x");
         assert_eq!(cfg.hotkeys.solve, Config::default().hotkeys.solve, "others untouched");
-        let bad = Settings { hotkeys: [("nope".to_owned(), "x".to_owned())].into(), ..Settings::default() };
+        let bad = Settings {
+            hotkeys: [("nope".to_owned(), "x".to_owned())].into(),
+            ..Settings::default()
+        };
         let mut cfg2 = Config::default();
         bad.apply(&mut cfg2);
         assert_eq!(format!("{:?}", cfg2.hotkeys), format!("{:?}", Config::default().hotkeys));

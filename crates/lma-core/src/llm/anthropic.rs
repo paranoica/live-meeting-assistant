@@ -28,7 +28,7 @@ impl Dialect for Anthropic {
         content.push(json!({"type": "text", "text": prompt.text}));
         let mut body = json!({
             "model": cfg.model,
-            "max_tokens": cfg.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+            "max_tokens": cfg.max_tokens.or(prompt.max_tokens).unwrap_or(DEFAULT_MAX_TOKENS),
             "stream": true,
             "system": prompt.system,
             "messages": [{"role": "user", "content": content}],
@@ -100,6 +100,8 @@ mod tests {
             images: true,
             max_tokens: None,
             effort: Some("low".into()),
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: true,
             extra_body: None,
@@ -120,6 +122,7 @@ mod tests {
             system: "sys".into(),
             text: "hi".into(),
             image_png: Some(vec![1, 2, 3]),
+            max_tokens: None,
             local: None,
         };
         let r = Anthropic.build(&cfg(), Some("k"), &p);
@@ -143,7 +146,13 @@ mod tests {
         let mut c = cfg();
         c.base_url = Some("http://proxy.local/".into());
         c.effort = None;
-        let p = Prompt { system: String::new(), text: "t".into(), image_png: None, local: None };
+        let p = Prompt {
+            system: String::new(),
+            text: "t".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
         let r = Anthropic.build(&c, None, &p);
         assert_eq!(r.url, "http://proxy.local/v1/messages");
         assert_eq!(r.body["messages"][0]["content"].as_array().unwrap().len(), 1);
@@ -151,6 +160,25 @@ mod tests {
         assert!(r.body.get("output_config").is_none());
         assert_eq!(header(&r, "anthropic-beta"), None);
         assert_eq!(header(&r, "x-api-key"), None);
+    }
+
+    #[test]
+    fn a_configured_temperature_is_never_sent_to_anthropic() {
+        let p = Prompt {
+            system: "s".into(),
+            text: "t".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
+        let r = Anthropic.build(
+            &ProviderConfig { temperature: Some(0.5), seed: Some(7), ..cfg() },
+            Some("k"),
+            &p,
+        );
+        assert!(r.body.get("temperature").is_none(), "temperature/top_p 400 on the current API");
+        assert!(r.body.get("top_p").is_none());
+        assert!(r.body.get("seed").is_none());
     }
 
     #[test]

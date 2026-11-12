@@ -31,8 +31,14 @@ impl Dialect for OpenAi {
         let mut body = json!({"model": cfg.model, "stream": true, "messages": messages});
 
         let local = crate::local::is_ollama(cfg).then_some(crate::local::ANSWER_TOKENS);
-        if let Some(max) = cfg.max_tokens.or(local) {
+        if let Some(max) = cfg.max_tokens.or(prompt.max_tokens).or(local) {
             body["max_tokens"] = json!(max);
+        }
+        if let Some(temp) = cfg.temperature {
+            body["temperature"] = json!(temp);
+        }
+        if let Some(seed) = cfg.seed {
+            body["seed"] = json!(seed);
         }
         merge_extra(&mut body, cfg.extra_body.as_ref());
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
@@ -88,6 +94,8 @@ mod tests {
             images: false,
             max_tokens: Some(1000),
             effort: None,
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: true,
             extra_body: None,
@@ -100,7 +108,13 @@ mod tests {
 
     #[test]
     fn text_only_request_is_a_plain_string_with_bearer_auth() {
-        let p = Prompt { system: "s".into(), text: "q".into(), image_png: None, local: None };
+        let p = Prompt {
+            system: "s".into(),
+            text: "q".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
         let r = OpenAi.build(&cfg(), Some("k"), &p);
         assert_eq!(r.url, "https://api.deepseek.com/chat/completions");
         assert!(r.headers.contains(&("authorization".into(), "Bearer k".into())));
@@ -110,8 +124,35 @@ mod tests {
     }
 
     #[test]
+    fn sampling_settings_go_into_the_body_only_when_set() {
+        let p = Prompt {
+            system: "s".into(),
+            text: "q".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
+        let r = OpenAi.build(
+            &ProviderConfig { temperature: Some(0.5), seed: Some(7), ..cfg() },
+            None,
+            &p,
+        );
+        assert_eq!(r.body["temperature"], 0.5);
+        assert_eq!(r.body["seed"], 7);
+        let r = OpenAi.build(&cfg(), None, &p);
+        assert!(r.body.get("temperature").is_none(), "unset temperature is not sent");
+        assert!(r.body.get("seed").is_none(), "unset seed is not sent");
+    }
+
+    #[test]
     fn a_local_model_answers_within_the_room_left_for_it() {
-        let p = Prompt { system: String::new(), text: "q".into(), image_png: None, local: None };
+        let p = Prompt {
+            system: String::new(),
+            text: "q".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
         let ollama = ProviderConfig {
             base_url: Some("http://127.0.0.1:11434/v1".into()),
             max_tokens: None,
@@ -129,6 +170,7 @@ mod tests {
             system: String::new(),
             text: "q".into(),
             image_png: Some(vec![0xff]),
+            max_tokens: None,
             local: None,
         };
         let r =

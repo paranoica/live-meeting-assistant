@@ -159,13 +159,16 @@ impl AskJob<'_> {
         image: Option<Vec<u8>>,
     ) -> (Prompt, Said) {
         let earlier = render_history(history, self.budget.history);
+        let format = self.llm.answer_format;
+        let cap = Some(answer_budget(self.kind, format, self.budget.total.is_some()));
         let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier);
-        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone());
+        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone(), cap);
         if let Some(b) = self.fallback {
             let earlier = render_history(history, b.history);
+            let fcap = Some(answer_budget(self.kind, format, b.total.is_some()));
             let (system, task, local) = self.compose(b, transcript, asked, &earlier);
             prompt.local =
-                Some(Box::new(build_prompt(&system, &task, &local.text, &earlier, image)));
+                Some(Box::new(build_prompt(&system, &task, &local.text, &earlier, image, fcap)));
         }
         (prompt, said)
     }
@@ -445,12 +448,47 @@ pub fn pointed(
     out
 }
 
+fn answer_budget(kind: AskKind, format: crate::config::AnswerFormat, local: bool) -> u32 {
+    use crate::config::AnswerFormat;
+    match (kind, format) {
+        (_, AnswerFormat::Detailed) => {
+            if local {
+                2048
+            } else {
+                4096
+            }
+        }
+        (AskKind::Solve, _) => {
+            if local {
+                1536
+            } else {
+                2048
+            }
+        }
+        (_, AnswerFormat::Prompt) => {
+            if local {
+                1024
+            } else {
+                2048
+            }
+        }
+        _ => {
+            if local {
+                640
+            } else {
+                1024
+            }
+        }
+    }
+}
+
 pub fn build_prompt(
     system: &str,
     task: &str,
     transcript: &str,
     earlier: &str,
     image: Option<Vec<u8>>,
+    max_tokens: Option<u32>,
 ) -> Prompt {
     let body = if transcript.trim().is_empty() { "(nothing transcribed yet)" } else { transcript };
     let mut text = format!("{task}\n\n");
@@ -465,5 +503,5 @@ pub fn build_prompt(
             "\nThe attached image is a screenshot of the participant's screen right now.\n",
         );
     }
-    Prompt { system: system.to_owned(), text, image_png: image, local: None }
+    Prompt { system: system.to_owned(), text, image_png: image, max_tokens, local: None }
 }

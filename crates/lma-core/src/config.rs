@@ -581,8 +581,8 @@ impl Config {
 }
 
 fn builtin_providers() -> Vec<ProviderConfig> {
-    let cloud = |name: &str, kind, model: &str, env: &str, base: Option<&str>, images| {
-        ProviderConfig {
+    let cloud =
+        |name: &str, kind, model: &str, env: &str, base: Option<&str>, images| ProviderConfig {
             name: name.into(),
             kind,
             model: model.into(),
@@ -591,11 +591,12 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             images,
             max_tokens: None,
             effort: None,
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: false,
             extra_body: None,
-        }
-    };
+        };
     use crate::llm::Kind::{Anthropic, Gemini, Openai};
     vec![
         ProviderConfig {
@@ -604,7 +605,14 @@ fn builtin_providers() -> Vec<ProviderConfig> {
         },
         cloud("openai", Openai, "gpt-5", "OPENAI_API_KEY", None, true),
         cloud("gemini", Gemini, "gemini-2.5-pro", "GEMINI_API_KEY", None, true),
-        cloud("deepseek", Openai, "deepseek-chat", "DEEPSEEK_API_KEY", Some("https://api.deepseek.com"), false),
+        cloud(
+            "deepseek",
+            Openai,
+            "deepseek-chat",
+            "DEEPSEEK_API_KEY",
+            Some("https://api.deepseek.com"),
+            false,
+        ),
         cloud("grok", Openai, "grok-4", "XAI_API_KEY", Some("https://api.x.ai/v1"), false),
         ProviderConfig {
             name: "ollama".into(),
@@ -615,6 +623,8 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             images: crate::local::CATALOG[0].images,
             max_tokens: None,
             effort: None,
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: false,
             extra_body: None,
@@ -753,7 +763,10 @@ mod tests {
         assert!(s.contains("backend, 5 years"), "{s}");
         llm.answer_format = AnswerFormat::Detailed;
         let s = llm.system();
-        assert!(s.contains("in depth") && !s.contains("say out loud") && !s.contains("at most 5"), "{s}");
+        assert!(
+            s.contains("in depth") && !s.contains("say out loud") && !s.contains("at most 5"),
+            "{s}"
+        );
         llm.answer_format = AnswerFormat::Prompt;
         llm.code_language = "  ".into();
         let s = llm.system();

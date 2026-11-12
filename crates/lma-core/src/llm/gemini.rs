@@ -23,8 +23,18 @@ impl Dialect for Gemini {
         if !prompt.system.is_empty() {
             body["systemInstruction"] = json!({"parts": [{"text": prompt.system}]});
         }
-        if let Some(max) = cfg.max_tokens {
-            body["generationConfig"] = json!({"maxOutputTokens": max});
+        let mut gc = serde_json::Map::new();
+        if let Some(max) = cfg.max_tokens.or(prompt.max_tokens) {
+            gc.insert("maxOutputTokens".into(), json!(max));
+        }
+        if let Some(temp) = cfg.temperature {
+            gc.insert("temperature".into(), json!(temp));
+        }
+        if let Some(seed) = cfg.seed {
+            gc.insert("seed".into(), json!(seed));
+        }
+        if !gc.is_empty() {
+            body["generationConfig"] = Value::Object(gc);
         }
         merge_extra(&mut body, cfg.extra_body.as_ref());
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
@@ -96,6 +106,8 @@ mod tests {
             images: true,
             max_tokens: Some(512),
             effort: None,
+            temperature: None,
+            seed: None,
             fallbacks: true,
             enabled: true,
             extra_body: None,
@@ -108,8 +120,13 @@ mod tests {
 
     #[test]
     fn request_uses_header_key_and_inline_image() {
-        let p =
-            Prompt { system: "s".into(), text: "q".into(), image_png: Some(vec![1]), local: None };
+        let p = Prompt {
+            system: "s".into(),
+            text: "q".into(),
+            image_png: Some(vec![1]),
+            max_tokens: None,
+            local: None,
+        };
         let r = Gemini.build(&cfg(), Some("secret"), &p);
         assert_eq!(
             r.url,
@@ -121,6 +138,28 @@ mod tests {
         assert_eq!(r.body["contents"][0]["parts"][1]["text"], "q");
         assert_eq!(r.body["systemInstruction"]["parts"][0]["text"], "s");
         assert_eq!(r.body["generationConfig"]["maxOutputTokens"], 512);
+    }
+
+    #[test]
+    fn sampling_settings_join_the_generation_config_when_set() {
+        let p = Prompt {
+            system: "s".into(),
+            text: "q".into(),
+            image_png: None,
+            max_tokens: None,
+            local: None,
+        };
+        let r = Gemini.build(
+            &ProviderConfig { temperature: Some(0.5), seed: Some(7), ..cfg() },
+            Some("k"),
+            &p,
+        );
+        assert_eq!(r.body["generationConfig"]["temperature"], 0.5);
+        assert_eq!(r.body["generationConfig"]["seed"], 7);
+        assert_eq!(r.body["generationConfig"]["maxOutputTokens"], 512);
+        let r = Gemini.build(&cfg(), Some("k"), &p);
+        assert!(r.body["generationConfig"].get("temperature").is_none(), "unset is not sent");
+        assert!(r.body["generationConfig"].get("seed").is_none(), "unset is not sent");
     }
 
     #[test]
