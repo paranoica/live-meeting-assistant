@@ -340,6 +340,7 @@ fn main() -> anyhow::Result<()> {
         .build()?;
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
+    let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     if let Ok(v) = std::env::var("LMA_DEMO_SUBS") {
         let n: u64 = v.parse().unwrap_or(4);
@@ -451,10 +452,12 @@ fn main() -> anyhow::Result<()> {
         }
     };
 
-    let init_js = if app::warmup_enabled() {
-        "window.__warmup=true;document.documentElement.classList.add('lma-warmup');".to_owned()
-    } else {
-        "window.__warmup=false;".to_owned()
+    let init_js = {
+        let warm = app::warmup_enabled();
+        format!(
+            "window.__lmaLang={ui_lang:?};window.__warmup={warm};{cls}",
+            cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
+        )
     };
     #[cfg(target_os = "linux")]
     let webview = {

@@ -270,8 +270,34 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function $(id) { return document.getElementById(id); }
   function send(cmd) { if (window.ipc) window.ipc.postMessage(cmd); }
 
+  var L = window.__lmaLang === "en";
+  var DICT = {
+    "Очистить": "Clear", "Сброс": "Reset", "Подсказка": "Hint", "Решить": "Solve", "Свой вопрос": "Own question",
+    "Отправить": "Send", "Фокус": "Focus", "Настройки": "Settings", "Запуск": "Starting", "Закрыть": "Close",
+    "Спросить модель…": "Ask the model…",
+    "Очистить ответы (Ctrl+Alt+C) — эфир остаётся": "Clear answers (Ctrl+Alt+C) — the stream stays",
+    "Полный сброс: эфир, ответы и контекст": "Full reset: stream, answers and context",
+    "Задача на экране": "Task on screen", "Подсказка по разговору": "Hint on the conversation",
+    "Удалить эту реплику": "Delete this line", "Подсказка по этой реплике": "Hint on this line",
+    "Решить по этой реплике": "Solve on this line", "Я": "Me", "С": "They",
+    "Проверка окружения": "Checking the environment", "Загрузка распознавания речи": "Loading speech recognition",
+    "Подготовка модели ответов": "Preparing the answer model", "Проверка облачных моделей": "Checking cloud models", "Готово": "Done"
+  };
+  function tr(s) { return (L && s != null && DICT[s] != null) ? DICT[s] : s; }
+  function localize() {
+    document.documentElement.lang = L ? "en" : "ru";
+    if (!L) return;
+    var tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), node, hits = [];
+    while ((node = tw.nextNode())) { if (DICT[node.nodeValue.trim()] != null) hits.push(node); }
+    hits.forEach(function (n) { var k = n.nodeValue.trim(); n.nodeValue = n.nodeValue.replace(k, DICT[k]); });
+    document.querySelectorAll("[title],[placeholder]").forEach(function (e) {
+      ["title", "placeholder"].forEach(function (a) { var v = e.getAttribute(a); if (v != null && DICT[v] != null) e.setAttribute(a, DICT[v]); });
+    });
+  }
+
   $("toolbar").appendChild($("tb").content.cloneNode(true));
   document.querySelectorAll("[data-i]").forEach(function (e) { if (!e.querySelector("svg")) e.appendChild(mksvg(e.getAttribute("data-i"))); });
+  localize();
   document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 
   document.querySelectorAll("[data-cmd]").forEach(function (b) {
@@ -442,15 +468,15 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (seg) seg.textContent = clock(recBase + (s.recording ? Date.now() - recAt : 0));
   }
 
-  function qOf(kind, q) { return q || (kind === "solve" ? "Задача на экране" : "Подсказка по разговору"); }
+  function qOf(kind, q) { return q || tr(kind === "solve" ? "Задача на экране" : "Подсказка по разговору"); }
   function metaOf(provider, firstMs) {
-    var lat = firstMs != null ? " · " + (firstMs / 1000).toFixed(1) + " с" : "";
+    var lat = firstMs != null ? " · " + (firstMs / 1000).toFixed(1) + (L ? " s" : " с") : "";
     return (provider || "") + lat;
   }
 
   function actBtn(kind) {
     var b = el("button", "act " + kind);
-    b.title = kind === "del" ? "Удалить эту реплику" : (kind === "hint" ? "Подсказка" : "Решить") + " по этой реплике";
+    b.title = kind === "del" ? tr("Удалить эту реплику") : tr(kind === "hint" ? "Подсказка по этой реплике" : "Решить по этой реплике");
     var ic = el("span", "ic"); ic.append(mksvg(kind === "del" ? "x" : kind === "hint" ? "light" : "code"));
     b.append(ic);
     return b;
@@ -487,8 +513,8 @@ html.lma-warmup #splash{display:flex;opacity:0}
     var w = b._who;
     if (x.who) {
       w.style.display = "";
-      if (x.who === "me") { w.className = "who me"; b._wl.textContent = "Я"; }
-      else { var n = x.voice || 0; w.className = "who " + (n ? "v" + Math.min(n, 2) : "v1"); b._wl.textContent = (n && s.voices > 1) ? String(n) : "С"; }
+      if (x.who === "me") { w.className = "who me"; b._wl.textContent = tr("Я"); }
+      else { var n = x.voice || 0; w.className = "who " + (n ? "v" + Math.min(n, 2) : "v1"); b._wl.textContent = (n && s.voices > 1) ? String(n) : tr("С"); }
     } else w.style.display = "none";
   }
   function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
@@ -1025,9 +1051,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (boot) {
       if (!booting) showSplash();
       var st = $("splash").querySelector(".bstatus");
-      if (st && boot.stage && st.textContent !== boot.stage) {
+      if (st && boot.stage && st.textContent !== tr(boot.stage)) {
         st.style.opacity = 0;
-        setTimeout(function () { st.textContent = boot.stage; st.style.opacity = 1; }, 120);
+        setTimeout(function () { st.textContent = tr(boot.stage); st.style.opacity = 1; }, 120);
       }
       setBootPct(boot.pct || 0);
     } else {
