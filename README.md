@@ -42,6 +42,11 @@ install -Dm755 target/release/lma ~/.local/bin/lma
 install -Dm644 -t ~/.local/lib/lma target/release/libsherpa-onnx-c-api.so target/release/libonnxruntime.so
 ```
 
+The tao + wry shell (overlay + settings windows) is `apps/lma-desktop`; build it with
+`cargo build --release -p lma-desktop` and install the `lma-desktop` binary the same way. It
+carries the same rpath (`$ORIGIN:$ORIGIN/../lib/lma`), so the two shared libraries beside it (or
+in `../lib/lma`) are found without `LD_LIBRARY_PATH`.
+
 Then, once per user:
 
 ```sh
