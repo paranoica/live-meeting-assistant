@@ -11,14 +11,13 @@ pub struct Gemini;
 impl Dialect for Gemini {
     fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest {
         let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
-        let mut parts = Vec::new();
+        let mut parts = vec![json!({"text": prompt.text})];
         if let Some(png) = &prompt.image_png {
             parts.push(json!({"inline_data": {
                 "mime_type": "image/png",
                 "data": base64::engine::general_purpose::STANDARD.encode(png),
             }}));
         }
-        parts.push(json!({"text": prompt.text}));
         let mut body = json!({"contents": [{"role": "user", "parts": parts}]});
         if !prompt.system.is_empty() {
             body["systemInstruction"] = json!({"parts": [{"text": prompt.system}]});
@@ -134,8 +133,11 @@ mod tests {
         );
         assert!(!r.url.contains("secret"));
         assert!(r.headers.contains(&("x-goog-api-key".into(), "secret".into())));
-        assert_eq!(r.body["contents"][0]["parts"][0]["inline_data"]["data"], "AQ==");
-        assert_eq!(r.body["contents"][0]["parts"][1]["text"], "q");
+        assert_eq!(
+            r.body["contents"][0]["parts"][0]["text"], "q",
+            "Gemini reads text before image"
+        );
+        assert_eq!(r.body["contents"][0]["parts"][1]["inline_data"]["data"], "AQ==");
         assert_eq!(r.body["systemInstruction"]["parts"][0]["text"], "s");
         assert_eq!(r.body["generationConfig"]["maxOutputTokens"], 512);
     }
