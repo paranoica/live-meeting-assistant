@@ -14,6 +14,7 @@ pub struct Settings {
     pub context_secs: Option<u32>,
     pub remember: Option<bool>,
     pub screenshot: Option<bool>,
+    pub screenshot_on_hint: Option<bool>,
 
     #[serde(flatten)]
     pub answers: Answers,
@@ -177,6 +178,7 @@ impl Settings {
         set(&mut llm.context_secs, self.context_secs.as_ref());
         set(&mut llm.remember, self.remember.as_ref());
         set(&mut llm.screenshot, self.screenshot.as_ref());
+        set(&mut llm.screenshot_on_hint, self.screenshot_on_hint.as_ref());
         self.answers.apply(llm);
 
         match self.profile.as_ref().and_then(|p| self.profiles.get(p).map(|a| (p, a))) {

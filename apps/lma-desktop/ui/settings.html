@@ -232,6 +232,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel" data-set="source"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
           <div class="li"><div class="ld"><div class="t">Глубина контекста<span class="help" data-tip="Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.">?</span></div></div><div class="ct"><select class="sel" data-set="context_secs"><option>Весь созвон</option><option>Последняя минута</option><option>Последние 5 минут</option></select></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot" checked><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Скриншот и для подсказок<span class="help" data-tip="По умолчанию снимок экрана уходит только в «Решить». Включите, если хотите, чтобы ИИ видел экран и в подсказках — это медленнее.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot_on_hint"><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="remember" checked><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
@@ -436,7 +437,7 @@ var DICT={
   "больше 4B не помещаются в 6 ГБ рядом с Whisper":"over 4B won't fit in 6 GB next to Whisper",
   "Язык интерфейса":"Interface language","Строк субтитров":"Subtitle lines","Источник звука":"Audio source",
   "Глубина контекста":"Context depth","Помнить предыдущие вопросы":"Remember previous questions",
-  "Прикладывать скриншот экрана":"Attach a screenshot","Сохранять историю созвонов":"Save call history",
+  "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
   "Язык ответов":"Answer language","Формат ответа":"Answer format","Источник промпта":"Prompt source",
   "Резюме":"Résumé","Компания и продукт":"Company & product",
@@ -493,6 +494,7 @@ var TIP={
   "Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.":"How much recent conversation goes to the AI with each request. Less is faster and cheaper.",
   "Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.":"Past questions and answers stay in context until you start a new conversation.",
   "ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.":"The AI also sees a screenshot of your screen, useful for coding tasks.",
+  "По умолчанию снимок экрана уходит только в «Решить». Включите, если хотите, чтобы ИИ видел экран и в подсказках — это медленнее.":"By default the screenshot goes only to Solve. Enable it if you want the AI to see the screen in hints too — this is slower.",
   "Транскрипт, ответы и итог каждого созвона сохраняются в папку на диске.":"Each call's transcript, answers and summary are saved to a folder on disk.",
   "Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.":"Also saves mic.wav and system.wav, about 115 MB per hour.",
   "Проекты, фамилии и аббревиатуры через запятую.":"Projects, surnames and abbreviations, comma-separated.",
@@ -631,7 +633,7 @@ renderKeys("linux");
     var ss=q('[data-set=subtitle_lines]'); if(ss&&d.subtitle_lines!=null){setSeg(ss,Math.max(0,Math.min(4,d.subtitle_lines|0)));}
     var src=q('[data-set=source]'); if(src&&d.source!=null){setDrop(src,SRC_IDX[d.source]!=null?SRC_IDX[d.source]:1);}
     var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
-    ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
     var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
     var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
     var sdr=q('[data-set=show_drafts]'); if(sdr&&d.show_drafts!=null){sdr.checked=!!d.show_drafts;}
@@ -722,7 +724,7 @@ renderKeys("linux");
     if(touched.subtitle_lines){var ss=q('[data-set=subtitle_lines]'); if(ss)o.subtitle_lines=Math.max(0,segIdx(ss));}
     if(touched.source){var src=q('[data-set=source]'); if(src&&src.selectedIndex>=0)o.source=IDX_SRC[src.selectedIndex];}
     if(touched.context_secs){var ctx=q('[data-set=context_secs]'); if(ctx&&ctx.selectedIndex>=0)o.context_secs=IDX_CTX[ctx.selectedIndex];}
-    ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
     if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
     if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
     if(touched.show_drafts){var sdr=q('[data-set=show_drafts]'); if(sdr)o.show_drafts=!!sdr.checked;}
@@ -911,7 +913,7 @@ renderKeys("linux");
     inp.addEventListener("keydown",function(e){if(e.key==="Enter")done(true);else if(e.key==="Escape")done(false);});
     inp.addEventListener("blur",function(){done(false);});
   });
-  ["screenshot","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
+  ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});

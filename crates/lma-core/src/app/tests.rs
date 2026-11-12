@@ -546,6 +546,15 @@ fn a_detailed_answer_gets_more_room_than_a_brief_one_on_a_local_model() {
     );
 }
 
+#[test]
+fn a_plain_hint_grabs_the_screen_only_when_asked() {
+    let mut llm = crate::config::LlmConfig::default();
+    assert!(hotkey_may_shoot(AskKind::Solve, &llm), "solve always needs the screen");
+    assert!(!hotkey_may_shoot(AskKind::Hint, &llm), "a conversational hint does not, by default");
+    llm.screenshot_on_hint = true;
+    assert!(hotkey_may_shoot(AskKind::Hint, &llm), "opt-in brings the screen back to hints");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_typed_question_is_asked_instead_of_the_one_heard() {
     let (router, got) = llm_server(0).await;

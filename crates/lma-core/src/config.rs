@@ -133,6 +133,7 @@ pub struct LlmConfig {
 
     pub wait_for: WaitFor,
     pub screenshot: bool,
+    pub screenshot_on_hint: bool,
     pub hide_overlay_on_shot: bool,
     pub max_image_edge: u32,
     pub providers: Vec<ProviderConfig>,
@@ -293,6 +294,7 @@ impl Default for LlmConfig {
             remember: true,
             wait_for: WaitFor::Final,
             screenshot: true,
+            screenshot_on_hint: false,
             hide_overlay_on_shot: true,
             max_image_edge: 1568,
             providers: Vec::new(),

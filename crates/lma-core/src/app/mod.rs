@@ -258,7 +258,12 @@ pub async fn core(
             tracing::info!("startup: begin");
             hub.boot("Проверка окружения", 4);
             let cpus = std::thread::available_parallelism().map_or(0, |n| n.get());
-            tracing::info!(os = std::env::consts::OS, arch = std::env::consts::ARCH, cpus, "startup: environment");
+            tracing::info!(
+                os = std::env::consts::OS,
+                arch = std::env::consts::ARCH,
+                cpus,
+                "startup: environment"
+            );
             if !missing.is_empty() {
                 tracing::warn!(?missing, "startup: speech models are not installed");
             }
@@ -276,7 +281,10 @@ pub async fn core(
                     break;
                 }
             }
-            tracing::info!(secs = began.elapsed().as_secs_f32(), "startup: speech recognition ready");
+            tracing::info!(
+                secs = began.elapsed().as_secs_f32(),
+                "startup: speech recognition ready"
+            );
 
             hub.boot("Подготовка модели ответов", 72);
             if let Some((root, model)) = local {
@@ -310,8 +318,12 @@ pub async fn core(
                 tracing::info!(providers = cloud.len(), "startup: checking cloud providers");
                 for p in &cloud {
                     match crate::llm::check_connection(p).await {
-                        Ok(()) => tracing::info!(provider = %p.name, "startup: cloud provider reachable"),
-                        Err(e) => tracing::warn!(provider = %p.name, "startup: cloud provider unreachable: {e}"),
+                        Ok(()) => {
+                            tracing::info!(provider = %p.name, "startup: cloud provider reachable")
+                        }
+                        Err(e) => {
+                            tracing::warn!(provider = %p.name, "startup: cloud provider unreachable: {e}")
+                        }
                     }
                 }
             }
@@ -831,7 +843,7 @@ impl Core {
     }
 
     fn ask(&mut self, kind: AskKind) {
-        self.ask_typed(kind, None, true);
+        self.ask_typed(kind, None, hotkey_may_shoot(kind, &self.cfg.llm));
     }
 
     fn ask_typed(&mut self, kind: AskKind, typed: Option<String>, may_shoot: bool) {

@@ -482,6 +482,10 @@ fn answer_budget(kind: AskKind, format: crate::config::AnswerFormat, local: bool
     }
 }
 
+pub(super) fn hotkey_may_shoot(kind: AskKind, llm: &crate::config::LlmConfig) -> bool {
+    matches!(kind, AskKind::Solve) || (matches!(kind, AskKind::Hint) && llm.screenshot_on_hint)
+}
+
 pub fn build_prompt(
     system: &str,
     task: &str,
