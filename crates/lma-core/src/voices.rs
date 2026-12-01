@@ -9,6 +9,10 @@ pub trait Print: Send {
 
 pub const THRESHOLD: f32 = 0.3;
 
+// how far below the match threshold the last speaker may fall and still be kept, so one voice
+// drifting over a noisy utterance is not split into two. tune against the voices bench.
+pub const STICK: f32 = 0.08;
+
 pub fn model_path(cfg: &crate::config::SttConfig) -> Option<std::path::PathBuf> {
     let p = crate::config::Config::data_dir().join("models").join(MODEL);
     (cfg!(feature = "sherpa") && cfg.voices && p.exists()).then_some(p)
@@ -49,7 +53,12 @@ impl Prints {
             .map(|(i, (c, _))| (i, cosine(c, &print)))
             .max_by(|a, b| a.1.total_cmp(&b.1));
         let i = match best {
-            Some((i, score)) if score >= self.threshold || self.known.len() >= MAX_VOICES => {
+            Some((i, score))
+                if score >= self.threshold
+                    || self.known.len() >= MAX_VOICES
+                    || (self.last == u8::try_from(i + 1).ok()
+                        && score + STICK >= self.threshold) =>
+            {
                 let (c, n) = &mut self.known[i];
                 *n += 1;
                 let w = 1.0 / *n as f32;
@@ -126,6 +135,12 @@ mod tests {
         vec![x, y]
     }
 
+    fn basis(dim: usize, k: usize) -> Vec<f32> {
+        let mut e = vec![0.0; dim];
+        e[k] = 1.0;
+        e
+    }
+
     #[test]
     fn close_prints_are_one_voice_and_far_ones_a_new_one() {
         let mut p = Prints::new(0.8);
@@ -148,10 +163,39 @@ mod tests {
     fn a_crowded_call_reuses_the_closest_voice() {
         let mut p = Prints::new(0.999);
         for i in 0..MAX_VOICES {
-            let a = i as f32 * 0.3;
-            assert_eq!(p.place(Some(&v(a.cos(), a.sin()))), u8::try_from(i + 1).ok());
+            assert_eq!(p.place(Some(&basis(MAX_VOICES + 1, i))), u8::try_from(i + 1).ok());
         }
-        assert_eq!(p.place(Some(&v(1.0, 0.01))), Some(1), "no ninth voice");
+        let mut ninth = basis(MAX_VOICES + 1, MAX_VOICES);
+        ninth[0] = 0.1;
+        assert_eq!(p.place(Some(&ninth)), Some(1), "no ninth voice");
+    }
+
+    #[test]
+    fn a_voice_dipping_just_below_the_bar_is_kept_not_split() {
+        let mut p = Prints::new(THRESHOLD);
+        assert_eq!(p.place(Some(&v(1.0, 0.0))), Some(1));
+        let cos = THRESHOLD - STICK / 2.0;
+        let dip = v(cos, (1.0 - cos * cos).sqrt());
+        assert_eq!(p.place(Some(&dip)), Some(1), "the last speaker, barely below the bar, is kept");
+    }
+
+    #[test]
+    fn a_dip_past_the_sticky_band_is_a_new_voice() {
+        let mut p = Prints::new(THRESHOLD);
+        assert_eq!(p.place(Some(&v(1.0, 0.0))), Some(1));
+        let cos = THRESHOLD - STICK * 2.0;
+        let far = v(cos, (1.0 - cos * cos).sqrt());
+        assert_eq!(p.place(Some(&far)), Some(2), "below the band it is a different voice");
+    }
+
+    #[test]
+    fn stickiness_only_rescues_the_last_speaker() {
+        let mut p = Prints::new(THRESHOLD);
+        assert_eq!(p.place(Some(&[1.0, 0.0, 0.0])), Some(1));
+        assert_eq!(p.place(Some(&[0.0, 1.0, 0.0])), Some(2));
+        let cos = THRESHOLD - STICK / 2.0;
+        let near_first = vec![cos, 0.05, (1.0 - cos * cos - 0.0025).sqrt()];
+        assert_eq!(p.place(Some(&near_first)), Some(3), "an earlier voice is not stuck to");
     }
 
     #[cfg(feature = "sherpa")]
