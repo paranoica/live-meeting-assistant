@@ -90,7 +90,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
 .bubble.boxed{position:relative}
 
-.bubble.boxed .txt{flex:1;padding-right:64px}
+.bubble.boxed .txt{flex:1;padding-right:92px}
 .bubble.boxed .acts{position:absolute;right:11px;bottom:8px;width:auto}
 .act{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:transparent;border:0;color:var(--faint);cursor:pointer;transition:background-color .16s ease,color .16s ease,transform .12s ease}
 .act .ic{display:flex;width:14px;height:14px}.act .ic svg{display:block;width:14px;height:14px}
@@ -156,8 +156,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
 @keyframes bob{0%,70%,100%{transform:translateY(0);opacity:.3}35%{transform:translateY(-3px);opacity:.85}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
-/* low-power path (set by the frame monitor on slow hardware): drop the paint-heavy effects —
-   background-position sweeps, the box-shadow glow and the filter hover — keep cheap transforms */
+/* low-power path (set by the frame monitor on slow hardware): drop the paint-heavy effects
+   (background-position sweeps, the box-shadow glow, the filter hover), keep cheap transforms */
 :root[data-perf="low"] .baura,:root[data-perf="low"] .bmark,:root[data-perf="low"] .btrack>i::after{animation:none!important}
 :root[data-perf="low"] .qsend{transition:none!important}
 #splash{display:none;position:fixed;inset:0;z-index:50;align-items:center;justify-content:center;pointer-events:none}
@@ -510,10 +510,16 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function sigOf(x) {
     return x.id + "|" + (x.draft ? 1 : 0) + "|" + (x.who || "") + "|" + (x.voice || 0) + "|" + (s.voices || 0) + "|" + x.text;
   }
+  var SUB_WORD_CAP = 60;
+  function capWords(t) {
+    var w = t.split(/\s+/);
+    if (w.length <= SUB_WORD_CAP) return t;
+    return "… " + w.slice(w.length - SUB_WORD_CAP).join(" ");
+  }
   function fillBubble(b, x) {
     b._text = x.text; b._sig = sigOf(x);
     b.className = "bubble" + (x.draft ? " draft" : "") + (x.who ? "" : " nowho");
-    b._txt.textContent = x.text;
+    b._txt.textContent = capWords(x.text);
     var w = b._who;
     if (x.who) {
       w.style.display = "";
@@ -573,7 +579,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function classifyBubbles() {
     var list = [], boxed = [];
     subEls.forEach(function (b) { b.classList.remove("boxed"); list.push(b); });
-    // read every height first, then write every class — interleaving them forced a synchronous
+    // read every height first, then write every class: interleaving them forced a synchronous
     // layout per bubble on each subtitle update
     list.forEach(function (b) {
       var cs = getComputedStyle(b._txt);
@@ -1136,9 +1142,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
 
   setInterval(tick, 1000);
 
-  // Auto-degrade the paint-heavy splash on slow hardware. Sample a stretch of frames (the boot splash
+  // auto-degrade the paint-heavy splash on slow hardware. sample a stretch of frames (the boot splash
   // is animating then, a good load signal); if the median frame runs long, set data-perf="low" so the
-  // splash effects drop via CSS. The UI animations stay; only prefers-reduced-motion turns those off.
+  // splash effects drop via CSS. the UI animations stay; only prefers-reduced-motion turns those off.
   (function perfWatch() {
     if (reduceMotion) { document.documentElement.dataset.perf = "low"; return; }
     var samples = [], last = 0, until = 0;
