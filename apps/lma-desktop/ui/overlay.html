@@ -434,31 +434,68 @@ html.lma-warmup #splash{display:flex;opacity:0}
     return frag;
   }
 
-  function markdown(src) {
-    var root = document.createDocumentFragment();
-    var para = [], list = null, code = null, codeBuf = null;
-    function flushPara() { if (para.length) { var p = el("p"); inline(p, para.join(" ")); root.append(p); para = []; } }
+  // one markdown block = a paragraph, list, fenced code, heading or rule, split on blank lines and
+  // block starts. splitBlocks + renderBlock are the single source of truth for both the full render
+  // (markdown) and the streaming diff (streamBlocks), so the two can never disagree.
+  function splitBlocks(src) {
+    var out = [], para = [], list = null, code = null;
+    function flushPara() { if (para.length) { out.push({ type: "p", text: para.join(" ") }); para = []; } }
     (src || "").split("\n").forEach(function (line) {
       if (code) {
-        if (line.trimStart().startsWith("```")) { code.replaceChildren(highlight(codeBuf.join("\n"))); code = null; codeBuf = null; }
-        else codeBuf.push(line);
+        if (line.trimStart().startsWith("```")) { code.closed = true; out.push(code); code = null; }
+        else code.inner.push(line);
         return;
       }
       var t = line.trim(), m;
-      if (t.startsWith("```")) { flushPara(); list = null; var pre = el("pre"); code = el("code"); codeBuf = []; pre.append(code); root.append(pre); }
+      if (t.startsWith("```")) { flushPara(); list = null; code = { type: "code", inner: [], closed: false }; }
       else if (!t) { flushPara(); list = null; }
-      else if (/^([-*_])(\s*\1){2,}$/.test(t)) { flushPara(); list = null; root.append(el("hr")); }
-      else if ((m = t.match(/^(#{1,6}) (.*)$/))) { flushPara(); list = null; var h = el("h" + Math.min(3, m[1].length)); inline(h, m[2]); root.append(h); }
+      else if (/^([-*_])(\s*\1){2,}$/.test(t)) { flushPara(); list = null; out.push({ type: "hr" }); }
+      else if ((m = t.match(/^(#{1,6}) (.*)$/))) { flushPara(); list = null; out.push({ type: "h", level: m[1].length, text: m[2] }); }
       else if ((m = t.match(/^(?:([-*+])|(\d{1,3})[.)]) (.*)$/))) {
         flushPara();
         var tag = m[1] ? "ul" : "ol";
-        if (!list || list.tagName.toLowerCase() !== tag) { list = el(tag); if (m[2]) list.start = Number(m[2]); root.append(list); }
-        var li = el("li"); inline(li, m[3]); list.append(li);
+        if (!list || list.tag !== tag) { list = { type: "list", tag: tag, start: m[2] ? Number(m[2]) : null, items: [] }; out.push(list); }
+        list.items.push(m[3]);
       } else { list = null; para.push(t); }
     });
     flushPara();
-    if (code && codeBuf) code.replaceChildren(highlight(codeBuf.join("\n")));
+    if (code) out.push(code);
+    return out;
+  }
+  function renderBlock(b) {
+    if (b.type === "p") { var p = el("p"); inline(p, b.text); return p; }
+    if (b.type === "h") { var h = el("h" + Math.min(3, b.level)); inline(h, b.text); return h; }
+    if (b.type === "hr") return el("hr");
+    if (b.type === "list") {
+      var lst = el(b.tag); if (b.start != null) lst.start = b.start;
+      b.items.forEach(function (it) { var li = el("li"); inline(li, it); lst.append(li); });
+      return lst;
+    }
+    var pre = el("pre"), cd = el("code"); pre.append(cd);
+    cd.replaceChildren(highlight(b.inner.join("\n")));
+    return pre;
+  }
+  function blockKey(b) {
+    if (b.type === "p") return "p\x00" + b.text;
+    if (b.type === "h") return "h" + b.level + "\x00" + b.text;
+    if (b.type === "hr") return "hr";
+    if (b.type === "list") return "l\x00" + b.tag + "\x00" + b.start + "\x00" + b.items.join("\x01");
+    return "c" + (b.closed ? 1 : 0) + "\x00" + b.inner.join("\n");
+  }
+  function markdown(src) {
+    var root = document.createDocumentFragment();
+    splitBlocks(src).forEach(function (b) { root.append(renderBlock(b)); });
     return root;
+  }
+  // re-render only the blocks that changed since the last delta (settled blocks keep their key and
+  // their node), instead of re-parsing the whole answer on every newline.
+  function streamBlocks(card, a) {
+    var body = card.querySelector(".body");
+    var blocks = splitBlocks(a), keys = blocks.map(blockKey), old = card._blockKeys || [], i = 0;
+    while (i < keys.length && i < old.length && keys[i] === old[i]) i++;
+    while (body.childNodes.length > i) body.removeChild(body.lastChild);
+    for (var j = i; j < blocks.length; j++) body.appendChild(renderBlock(blocks[j]));
+    card._blockKeys = keys;
   }
 
   function clock(ms) {
@@ -721,14 +758,15 @@ html.lma-warmup #splash{display:flex;opacity:0}
     setText(ans.querySelector(".meta"), o.meta);
     var body = ans.querySelector(".body");
     body.replaceChildren();
+    ans._blockKeys = null;
     if (ans === curCard) { curStreamNode = null; curCodeEl = null; curCodeText = ""; streamFences = 0; }
     if (o.error) { body.append(errBox(o.error)); return; }
     if (o.busy && !(o.answer || "").length) {
       var th = el("div", "thinking"); th.append(el("i"), el("i"), el("i")); body.append(th); return;
     }
     if (o.busy) {
-
       body.append(markdown(o.answer || ""));
+      if (window.__streamFast) ans._blockKeys = splitBlocks(o.answer || "").map(blockKey);
       if (ans === curCard) grabStreamHandles(body, o.answer || "");
       return;
     }
@@ -823,16 +861,20 @@ html.lma-warmup #splash{display:flex;opacity:0}
 
   function streamDelta(text) {
     if (!curCard) { renderAnswerBody(); return; }
-    var a = s.answer || "", fences = fenceCount(a), inCode = (fences % 2) === 1;
-    var body = curCard.querySelector(".body");
-    if (fences !== streamFences) {
-      body.replaceChildren(markdown(a)); grabStreamHandles(body, a);
-    } else if (inCode && curCodeEl) {
-      curCodeText += text; curCodeEl.replaceChildren(highlight(curCodeText));
-    } else if (curStreamNode && curStreamNode.isConnected && text.indexOf("\n") < 0) {
-      curStreamNode.appendData(text);
+    if (window.__streamFast) {
+      streamBlocks(curCard, s.answer || "");
     } else {
-      body.replaceChildren(markdown(a)); grabStreamHandles(body, a);
+      var a = s.answer || "", fences = fenceCount(a), inCode = (fences % 2) === 1;
+      var body = curCard.querySelector(".body");
+      if (fences !== streamFences) {
+        body.replaceChildren(markdown(a)); grabStreamHandles(body, a);
+      } else if (inCode && curCodeEl) {
+        curCodeText += text; curCodeEl.replaceChildren(highlight(curCodeText));
+      } else if (curStreamNode && curStreamNode.isConnected && text.indexOf("\n") < 0) {
+        curStreamNode.appendData(text);
+      } else {
+        body.replaceChildren(markdown(a)); grabStreamHandles(body, a);
+      }
     }
     setText(curCard.querySelector(".meta"), metaOf(s.provider, s.first_token_ms));
     scrollAns();
