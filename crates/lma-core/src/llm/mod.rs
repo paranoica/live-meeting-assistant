@@ -178,10 +178,27 @@ impl Router {
         self.providers.iter().any(|p| p.images && resolve_key(p).is_ok())
     }
 
-    pub async fn ask(&self, prompt: &Prompt, tx: mpsc::Sender<LlmEvent>) -> Result<(), LlmError> {
+    // the try order for one ask. normally config priority; when the ask carries an image and
+    // solve is set to prefer the cloud, image-capable cloud providers move ahead of local ollama
+    // (its vision tower is the slow path on this GPU), each group keeping its configured order.
+    fn order(&self, prefer_image: bool) -> Vec<&ProviderConfig> {
+        if !prefer_image {
+            return self.providers.iter().collect();
+        }
+        let (cloud_image, rest): (Vec<_>, Vec<_>) =
+            self.providers.iter().partition(|p| p.images && !crate::local::is_ollama(p));
+        cloud_image.into_iter().chain(rest).collect()
+    }
+
+    pub async fn ask(
+        &self,
+        prompt: &Prompt,
+        prefer_image: bool,
+        tx: mpsc::Sender<LlmEvent>,
+    ) -> Result<(), LlmError> {
         let mut reasons = Vec::new();
         let mut tried = false;
-        for cfg in &self.providers {
+        for cfg in self.order(prefer_image) {
             let key = match resolve_key(cfg) {
                 Ok(key) => key,
                 Err(reason) => {
@@ -580,6 +597,30 @@ mod tests {
             }
         }
 
+        fn names(ps: &[&ProviderConfig]) -> Vec<String> {
+            ps.iter().map(|p| p.name.clone()).collect()
+        }
+
+        #[test]
+        fn solve_prefers_cloud_floats_image_providers_ahead_of_ollama() {
+            let text = |name: &str| {
+                let mut c = p(name, "http://x", "ok");
+                c.images = false;
+                c
+            };
+            let ollama = p("ollama", "http://x", "v1");
+            assert!(crate::local::is_ollama(&ollama));
+            let cloud_a = p("cloud-a", "http://x", "ok");
+            let cloud_b = p("cloud-b", "http://x", "ok");
+            let r = Router::new(
+                vec![ollama, cloud_a, text("cloud-text"), cloud_b],
+                Timeouts::default(),
+            )
+            .unwrap();
+            assert_eq!(names(&r.order(false)), ["ollama", "cloud-a", "cloud-text", "cloud-b"]);
+            assert_eq!(names(&r.order(true)), ["cloud-a", "cloud-b", "ollama", "cloud-text"]);
+        }
+
         async fn run(providers: Vec<ProviderConfig>) -> (Result<(), LlmError>, Vec<LlmEvent>) {
             let router = Router::new(providers, Timeouts::default()).unwrap();
             let (tx, mut rx) = mpsc::channel(64);
@@ -590,7 +631,7 @@ mod tests {
                 max_tokens: None,
                 local: None,
             };
-            let result = router.ask(&prompt, tx).await;
+            let result = router.ask(&prompt, false, tx).await;
             let mut events = Vec::new();
             while let Ok(e) = rx.try_recv() {
                 events.push(e);
@@ -637,7 +678,7 @@ mod tests {
                 async move {
                     let router = Router::new(providers, Timeouts::default()).unwrap();
                     let (tx, mut rx) = mpsc::channel(64);
-                    let r = router.ask(&prompt, tx).await;
+                    let r = router.ask(&prompt, false, tx).await;
                     while rx.try_recv().is_ok() {}
                     r
                 }
@@ -710,7 +751,7 @@ mod tests {
                 max_tokens: None,
                 local: None,
             };
-            router.ask(&prompt, tx).await.unwrap();
+            router.ask(&prompt, false, tx).await.unwrap();
             assert_eq!(
                 rx.recv().await.unwrap(),
                 LlmEvent::Started { provider: "b".into(), image_sent: false }

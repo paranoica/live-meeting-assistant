@@ -130,7 +130,7 @@ impl AskJob<'_> {
             (None, AskKind::Hint) => {
                 pointed(llm.hint_task(), asked, self.find_question, &self.recent(transcript), auto)
             }
-            (None, AskKind::Solve) => llm.solve_task().to_owned(),
+            (None, AskKind::Solve) => solve_prompt(llm.solve_task(), &self.recent(transcript), auto),
         };
         let fixed = task.chars().count()
             + earlier.chars().count()
@@ -207,6 +207,8 @@ pub(super) async fn answer(
     hub.ask_begin(job.kind, asked.as_deref(), llm.remember);
     let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
     let image = shot.await;
+    let prefer_image =
+        matches!(job.kind, AskKind::Solve) && llm.solve_prefers_cloud && image.is_some();
     let (first, said) = job.prompt(transcript, asked.as_deref(), &history, image.clone());
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
@@ -221,7 +223,17 @@ pub(super) async fn answer(
             said.drafts.iter().map(|(id, d)| tr.text_of(*id).unwrap_or(d)).collect();
         crate::transcript::changes_meaning(&draft.join(" "), &now.join(" "))
     };
-    match stream(router, &first, hub, job.began, current, speculating.then_some(corrected)).await {
+    match stream(
+        router,
+        &first,
+        prefer_image,
+        hub,
+        job.began,
+        current,
+        speculating.then_some(corrected),
+    )
+    .await
+    {
         Some(result) => result,
         None => {
             let asked = job.question(transcript);
@@ -229,21 +241,32 @@ pub(super) async fn answer(
             tracing::info!("the accurate text changed a term; asking again");
             hub.answer_again(again.question.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
-            stream(router, &prompt, hub, job.began, current, none).await.unwrap_or(Ok(()))
+            stream(router, &prompt, prefer_image, hub, job.began, current, none)
+                .await
+                .unwrap_or(Ok(()))
         }
     }
+}
+
+pub(super) async fn settle_and_shot(
+    settle: impl std::future::Future<Output = ()>,
+    shot: impl std::future::Future<Output = Option<Vec<u8>>>,
+) -> Option<Vec<u8>> {
+    let (_, image) = tokio::join!(settle, shot);
+    image
 }
 
 pub(super) async fn stream(
     router: &Router,
     prompt: &crate::llm::Prompt,
+    prefer_image: bool,
     hub: &Hub,
     began: Instant,
     current: &(dyn Fn() -> bool + Sync),
     restart: Option<impl std::future::Future<Output = bool>>,
 ) -> Option<Result<(), crate::llm::LlmError>> {
     let (tx, mut rx) = mpsc::channel::<LlmEvent>(64);
-    let ask = router.ask(prompt, tx);
+    let ask = router.ask(prompt, prefer_image, tx);
     tokio::pin!(ask);
     let restart = async {
         match restart {
@@ -443,6 +466,16 @@ pub fn pointed(
         None => return task.to_owned(),
     };
     if auto_language && let Some(lang) = lang {
+        out.push_str(&format!("\nWrite it in {lang}."));
+    }
+    out
+}
+
+// solve has no question text, so without this the small local model drifts to a neighbouring
+// language (Ukrainian on a Russian screen). anchor it to the meeting language when auto.
+pub(super) fn solve_prompt(task: &str, recent: &str, auto_language: bool) -> String {
+    let mut out = task.to_owned();
+    if auto_language && let Some(lang) = language_of(recent) {
         out.push_str(&format!("\nWrite it in {lang}."));
     }
     out

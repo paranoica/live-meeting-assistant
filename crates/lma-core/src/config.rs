@@ -134,6 +134,7 @@ pub struct LlmConfig {
     pub wait_for: WaitFor,
     pub screenshot: bool,
     pub screenshot_on_hint: bool,
+    pub solve_prefers_cloud: bool,
     pub hide_overlay_on_shot: bool,
     pub max_image_edge: u32,
     pub providers: Vec<ProviderConfig>,
@@ -210,7 +211,8 @@ impl LlmConfig {
         lines.push(
             match self.answer_language {
                 AnswerLanguage::Auto => {
-                    "Answer in the language of the question, or of the meeting when there is none."
+                    "Answer in the language of the question, or of the meeting when there is none. \
+                     Do not answer in any other language."
                 }
                 AnswerLanguage::Ru => {
                     "Answer in Russian; keep technical terms the way Russian speakers write them."
@@ -295,6 +297,7 @@ impl Default for LlmConfig {
             wait_for: WaitFor::Final,
             screenshot: true,
             screenshot_on_hint: false,
+            solve_prefers_cloud: false,
             hide_overlay_on_shot: true,
             max_image_edge: 1568,
             providers: Vec::new(),
@@ -338,7 +341,11 @@ pub struct OverlayConfig {
 
     pub hide_from_screencast: bool,
 
+    pub stealth: bool,
+
     pub language: String,
+
+    pub stream_fast: bool,
 }
 
 impl Default for OverlayConfig {
@@ -352,7 +359,9 @@ impl Default for OverlayConfig {
             font_size: 14.0,
             subtitle_lines: 4,
             hide_from_screencast: true,
+            stealth: true,
             language: "en".into(),
+            stream_fast: false,
         }
     }
 }
@@ -378,6 +387,7 @@ impl Default for WebConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct HotkeyConfig {
     pub portal: bool,
+    pub watch_gnome: bool,
     pub ask: String,
     pub solve: String,
     pub toggle: String,
@@ -437,6 +447,7 @@ impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
             portal: true,
+            watch_gnome: false,
             ask: "<Control><Alt>space".into(),
             solve: "<Control><Alt>s".into(),
             toggle: "<Control><Alt>h".into(),
@@ -802,6 +813,14 @@ mod tests {
         assert!(parse("[audio]\nmode = \"pipewire\"\nsource = \"mic\"\n").is_ok());
         let e = parse("[audio]\nmode = \"virtual-sink\"\n").unwrap_err().to_string();
         assert!(e.contains("always captures through PipeWire"), "{e}");
+    }
+
+    #[test]
+    fn stealth_is_on_by_default_and_can_be_turned_off() {
+        assert!(OverlayConfig::default().stealth, "stealth must default on: never ship visible");
+        assert!(Config::default().overlay.stealth);
+        assert!(!parse("[overlay]\nstealth = false\n").unwrap().overlay.stealth);
+        assert!(parse("[overlay]\nstealth = \"no\"\n").is_err(), "stealth is a bool");
     }
 
     #[test]

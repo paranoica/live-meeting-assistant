@@ -146,6 +146,57 @@ pub fn clear(cfg: &Config) -> anyhow::Result<usize> {
     Ok(entries.len())
 }
 
+// the shortcut id a `dconf watch` line reports, when the line is a changed key path under one of
+// our `lma-<id>/` entries. value lines and foreign keybindings return None.
+pub fn changed_keybinding_id(line: &str) -> Option<String> {
+    let line = line.trim();
+    if !line.starts_with('/') {
+        return None;
+    }
+    let after = &line[line.find("/lma-")? + "/lma-".len()..];
+    let id = &after[..after.find('/').unwrap_or(after.len())];
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+fn labels_from_gnome(
+    h: &crate::config::HotkeyConfig,
+) -> std::collections::BTreeMap<String, String> {
+    crate::app::shortcuts(h)
+        .into_iter()
+        .filter_map(|s| {
+            let raw = gget(&format!("{SUB}:{}", path_for(s.id)), "binding").ok()?;
+            let accel = raw.trim().trim_matches(['\'', '"']).to_owned();
+            Some((s.id.to_owned(), crate::i18n::accel_label(&accel)))
+        })
+        .collect()
+}
+
+// watch GNOME's custom keybindings and push refreshed labels when one of ours changes, so a
+// rebind in GNOME's own shortcut dialog updates the toolbar. opt-in (`[hotkeys] watch_gnome`),
+// read-only, best effort: does nothing if `dconf` is missing.
+pub fn watch(
+    h: crate::config::HotkeyConfig,
+    on_change: impl Fn(std::collections::BTreeMap<String, String>) + Send + 'static,
+) {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command as P, Stdio};
+    std::thread::spawn(move || {
+        let mut child = match P::new("dconf").args(["watch", ROOT]).stdout(Stdio::piped()).spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("cannot watch GNOME shortcuts ({e}); toolbar will not auto-sync");
+                return;
+            }
+        };
+        let Some(out) = child.stdout.take() else { return };
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if changed_keybinding_id(&line).is_some() {
+                on_change(labels_from_gnome(&h));
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,5 +243,25 @@ mod tests {
     fn gvar_str_escapes_quotes() {
         assert_eq!(gvar_str("plain"), "'plain'");
         assert_eq!(gvar_str("it's"), "'it\\'s'");
+    }
+
+    #[test]
+    fn watch_line_names_the_changed_lma_shortcut_and_ignores_the_rest() {
+        let key = |id| format!("{ROOT}/lma-{id}/binding");
+        assert_eq!(changed_keybinding_id(&key("solve")).as_deref(), Some("solve"));
+        assert_eq!(changed_keybinding_id(&key("ask")).as_deref(), Some("ask"));
+        assert_eq!(
+            changed_keybinding_id(&format!("{ROOT}/lma-opacity_up/name")).as_deref(),
+            Some("opacity_up")
+        );
+        assert_eq!(changed_keybinding_id(&format!("{ROOT}/custom0/binding")), None);
+        assert_eq!(changed_keybinding_id("  '<Control><Alt>x'"), None);
+        assert_eq!(changed_keybinding_id(""), None);
+        for s in crate::app::shortcuts(&crate::config::HotkeyConfig::default()) {
+            assert_eq!(
+                changed_keybinding_id(&format!("{}binding", path_for(s.id))).as_deref(),
+                Some(s.id)
+            );
+        }
     }
 }

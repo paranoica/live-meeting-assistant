@@ -184,6 +184,11 @@ pub async fn core(
         });
     }
 
+    if !cfg.hotkeys.portal && cfg.hotkeys.watch_gnome {
+        let labels = hub.clone();
+        crate::gnome_keys::watch(cfg.hotkeys.clone(), move |map| labels.set_hotkeys(map));
+    }
+
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let (audio_err_tx, mut audio_err_rx) = mpsc::channel::<String>(4);
     let prints = Arc::new(Mutex::new(crate::voices::Prints::new(crate::voices::THRESHOLD)));
@@ -886,10 +891,6 @@ impl Core {
                 }
             }
             let upto = last_id.load(Ordering::SeqCst);
-            settle(&left, upto, llm.wait_for, began + SETTLE_LIMIT).await;
-            if !current() {
-                return;
-            }
             let shot = async {
                 if !(may_shoot && llm.screenshot && router.wants_image()) {
                     return None;
@@ -902,6 +903,12 @@ impl Core {
                     None => None,
                 }
             };
+            let captured =
+                settle_and_shot(settle(&left, upto, llm.wait_for, began + SETTLE_LIMIT), shot)
+                    .await;
+            if !current() {
+                return;
+            }
             let image = may_shoot && llm.screenshot && router.wants_image();
             let job = AskJob {
                 kind,
@@ -918,7 +925,9 @@ impl Core {
                 whole: summary,
                 cut: cut_seen,
             };
-            let result = answer(job, &hub, &router, &transcript, &left, shot, &current).await;
+            let result =
+                answer(job, &hub, &router, &transcript, &left, async move { captured }, &current)
+                    .await;
 
             let record = journal.lock().expect("journal lock");
             if !current() {

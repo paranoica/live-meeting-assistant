@@ -14,6 +14,22 @@ fn soon(ms: u64) -> tokio::time::Instant {
     tokio::time::Instant::now() + Duration::from_millis(ms)
 }
 
+#[tokio::test]
+async fn the_screenshot_is_grabbed_while_the_audio_settles() {
+    // settle cannot finish until shot has started, so only concurrent execution returns.
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let waiting = gate.clone();
+    let settle = async move { waiting.notified().await };
+    let shot = async move {
+        gate.notify_one();
+        Some(vec![7u8])
+    };
+    let out = tokio::time::timeout(Duration::from_secs(1), settle_and_shot(settle, shot))
+        .await
+        .expect("settle and the screenshot must run concurrently, not one after the other");
+    assert_eq!(out, Some(vec![7u8]));
+}
+
 use futures_util::StreamExt;
 
 #[tokio::test]
@@ -493,6 +509,30 @@ fn a_typed_question_is_the_participants_own_in_its_language() {
 }
 
 #[test]
+fn solve_speaks_the_meeting_language_when_auto() {
+    assert!(
+        solve_prompt("Solve the task.", "Them: как бы вы спроектировали кэш", true)
+            .ends_with("Write it in Russian."),
+        "a Russian meeting anchors the answer"
+    );
+    assert!(
+        solve_prompt("Solve the task.", "Them: how would you design a cache", true)
+            .ends_with("Write it in English."),
+        "an English meeting anchors the answer"
+    );
+    assert_eq!(
+        solve_prompt("Solve the task.", "", true),
+        "Solve the task.",
+        "no meeting, no anchor"
+    );
+    assert_eq!(
+        solve_prompt("Solve the task.", "Them: привет", false),
+        "Solve the task.",
+        "a fixed answer language is left alone"
+    );
+}
+
+#[test]
 fn a_detailed_answer_gets_more_room_than_a_brief_one_on_a_local_model() {
     use crate::config::AnswerFormat;
     use crate::llm::Dialect;
@@ -853,7 +893,7 @@ async fn bench_hints() {
         };
         let (tx, mut rx) = mpsc::channel(64);
         let drain = async { while rx.recv().await.is_some() {} };
-        let (r, ()) = tokio::join!(router.ask(&warm, tx), drain);
+        let (r, ()) = tokio::join!(router.ask(&warm, false, tx), drain);
         r.unwrap();
         for case in &bench.case {
             let mut tr = Transcript::default();
@@ -880,7 +920,7 @@ async fn bench_hints() {
             let prompt = build_prompt(&system, &task, &text, "", None, None);
             let (tx, mut rx) = mpsc::channel(64);
             let t = Instant::now();
-            let ask = router.ask(&prompt, tx);
+            let ask = router.ask(&prompt, false, tx);
             let mut answer = String::new();
             let mut first = None;
             let collect = async {
