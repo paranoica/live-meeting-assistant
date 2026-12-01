@@ -15,6 +15,9 @@ use lma_core::settings::Settings;
 mod settings_bridge;
 
 const APP_ID: &str = "io.github.paranoica.Lma";
+// dev app id without the "paranoica" marker the Mutter patch hides on, so `[overlay] stealth =
+// false` yields an ordinary window you can screen-record and inspect frame by frame.
+const APP_ID_DEV: &str = "io.github.dev.LmaDev";
 
 type Rect = (i32, i32, i32, i32);
 type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
@@ -103,7 +106,7 @@ fn synth_env(name: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
         .collect();
-    // Names that differ only in punctuation or are non-ASCII collapse to the same tail,
+    // names that differ only in punctuation or are non-ASCII collapse to the same tail,
     // so a hash of the raw name keeps distinct providers on distinct keyring entries.
     let mut h = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut h);
@@ -122,6 +125,7 @@ fn session_dir(name: &str) -> Option<std::path::PathBuf> {
 fn open_settings(
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+    anchor: &tao::window::Window,
 ) -> anyhow::Result<(tao::window::Window, wry::WebView)> {
     use tao::dpi::LogicalSize;
     let window = WindowBuilder::new()
@@ -133,9 +137,20 @@ fn open_settings(
         .with_decorations(false)
         .build(target)?;
 
+    // anchor to the toolbar's monitor, not the focused one: it is maximized so its current_monitor
+    // is reliable, whereas primary_monitor is None on Wayland. upper third, horizontally centred.
+    if let Some(mon) = anchor.current_monitor().or_else(|| window.primary_monitor()) {
+        let scale = mon.scale_factor();
+        let (mp, ms) = (mon.position(), mon.size());
+        let (ww, wh) = ((920.0 * scale) as i32, (680.0 * scale) as i32);
+        let x = mp.x + ((ms.width as i32 - ww) / 2).max(0);
+        let y = mp.y + ((ms.height as i32 - wh) / 3).max(0);
+        window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
+    }
+
     #[cfg(target_os = "linux")]
     {
-        use gtk::prelude::{CssProviderExt, StyleContextExt, WidgetExt};
+        use gtk::prelude::{CssProviderExt, GtkWindowExt, StyleContextExt, WidgetExt};
         use tao::platform::unix::WindowExtUnix;
         let provider = gtk::CssProvider::new();
         if provider.load_from_data(b"window { background-color: #0e1116; }").is_ok() {
@@ -144,6 +159,10 @@ fn open_settings(
                 .style_context()
                 .add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
+        // wayland ignores set_outer_position above, so parent the window to the toolbar and centre
+        // on it: the compositor then opens it on the toolbar's monitor, not the focused one.
+        window.gtk_window().set_transient_for(Some(anchor.gtk_window()));
+        window.gtk_window().set_position(gtk::WindowPosition::CenterOnParent);
     }
 
     let ipc = move |req: Request<String>| {
@@ -307,15 +326,6 @@ fn main() -> anyhow::Result<()> {
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
 
-    #[cfg(target_os = "linux")]
-    unsafe {
-        unsafe extern "C" {
-            fn g_set_prgname(prgname: *const std::os::raw::c_char);
-        }
-        let name = std::ffi::CString::new(APP_ID).unwrap();
-        g_set_prgname(name.as_ptr());
-    }
-
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config_path = args
         .iter()
@@ -341,6 +351,7 @@ fn main() -> anyhow::Result<()> {
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
     let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
+    let stream_fast = config.overlay.stream_fast;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     if let Ok(v) = std::env::var("LMA_DEMO_SUBS") {
         let n: u64 = v.parse().unwrap_or(4);
@@ -361,8 +372,19 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     let event_loop = {
         use tao::platform::unix::EventLoopBuilderExtUnix;
+        let app_id = if config.overlay.stealth { APP_ID } else { APP_ID_DEV };
+        if !config.overlay.stealth {
+            eprintln!("lma-desktop: overlay stealth OFF, visible to screen capture (dev)");
+        }
+        unsafe {
+            unsafe extern "C" {
+                fn g_set_prgname(prgname: *const std::os::raw::c_char);
+            }
+            let name = std::ffi::CString::new(app_id).unwrap();
+            g_set_prgname(name.as_ptr());
+        }
         let mut b = EventLoopBuilder::<UserEvent>::with_user_event();
-        b.with_app_id(APP_ID);
+        b.with_app_id(app_id);
         b.build()
     };
     #[cfg(not(target_os = "linux"))]
@@ -455,7 +477,7 @@ fn main() -> anyhow::Result<()> {
     let init_js = {
         let warm = app::warmup_enabled();
         format!(
-            "window.__lmaLang={ui_lang:?};window.__warmup={warm};{cls}",
+            "window.__lmaLang={ui_lang:?};window.__warmup={warm};window.__streamFast={stream_fast};{cls}",
             cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
         )
     };
@@ -971,7 +993,7 @@ fn main() -> anyhow::Result<()> {
                         w.set_visible(true);
                         w.set_focus();
                     }
-                    None => match open_settings(target, proxy.clone()) {
+                    None => match open_settings(target, proxy.clone(), &window) {
                         Ok(pair) => {
                             let sz = pair.0.inner_size();
                             eprintln!(
