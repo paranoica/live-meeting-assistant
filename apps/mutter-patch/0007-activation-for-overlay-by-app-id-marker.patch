@@ -1,0 +1,40 @@
+diff --git a/src/wayland/meta-wayland-gtk-shell.c b/src/wayland/meta-wayland-gtk-shell.c
+--- a/src/wayland/meta-wayland-gtk-shell.c
++++ b/src/wayland/meta-wayland-gtk-shell.c
+@@ -20,6 +20,8 @@
+ 
+ #include "config.h"
+ 
++#include <string.h>
++
+ #include "wayland/meta-wayland-gtk-shell.h"
+ 
+ #include "core/bell.h"
+@@ -151,6 +153,7 @@
+   MetaWaylandGtkSurface *gtk_surface = wl_resource_get_user_data (resource);
+   MetaWaylandSurface *surface = gtk_surface->surface;
+   MetaWindow *window;
++  const char *wm_class;
+ 
+   if (!surface)
+     return;
+@@ -159,6 +162,19 @@
+   if (!window)
+     return;
+ 
++  /* The LMA overlay asks to be presented from a global hotkey, which carries no valid
++   * activation timestamp, so GNOME's focus-stealing prevention drops the request. Give
++   * our own window (by app-id marker) a fresh server timestamp so the activation lands. */
++  wm_class = meta_window_get_wm_class (window);
++  if (wm_class && strstr (wm_class, "paranoica"))
++    {
++      MetaContext *context =
++        meta_wayland_compositor_get_context (surface->compositor);
++      MetaDisplay *display = meta_context_get_display (context);
++
++      timestamp = meta_display_get_current_time_roundtrip (display);
++    }
++
+   meta_window_activate_full (window, timestamp,
+                              META_CLIENT_TYPE_APPLICATION, NULL);
+ }

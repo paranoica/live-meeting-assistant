@@ -1,7 +1,7 @@
 pkgname=mutter-lma
 _pkgname=mutter
 pkgver=51.1
-pkgrel=6
+pkgrel=7
 pkgdesc="Window manager and compositor for GNOME (hides windows marked _LMA_HIDE_FROM_SCREENCAST from screencasts and screenshots)"
 url="https://gitlab.gnome.org/GNOME/mutter"
 arch=(x86_64)
@@ -86,6 +86,7 @@ source=(
   "0004-input-passthrough-for-overlay-by-app-id-marker.patch"
   "0005-seat-overlay-on-primary-monitor-by-app-id-marker.patch"
   "0006-repick-pointer-focus-for-overlay-on-input-region-change.patch"
+  "0007-activation-for-overlay-by-app-id-marker.patch"
 )
 b2sums=('0064caf6a85d9cb42d9544ad2dab31ef158a957d20d5a99aabe27f40986f128714f97a5cbe970c1aba1cb9c86f0b94f2f279a22072bbfefb9c0c7e715d7a411f'
         'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
@@ -94,7 +95,8 @@ b2sums=('0064caf6a85d9cb42d9544ad2dab31ef158a957d20d5a99aabe27f40986f128714f97a5
         'ff5873225110721ad54ea40d0eec2a3526f55ca1e59b1256c579e0a962925a3bfbe84199f07b508f73ecab1b8eb0c47721712787ca19655bd60dcfc04a6483ed'
         '3e779bd2479e1baa3353bd87772addf499d9acfedb48c3fcf8d1dbe3aea03715dc53d877e35c5d15c60b1fb710c07a8df6cbb8f8ecc5fce77747d5f3136a6eba'
         '859c597ef47f4ec2099ccf439232776a4c0282c229dd45c0036e0979c5b5df48422c63b0783ad1acec6af2ce16d68281c568388488ac02a91791ef2e1024358f'
-        '6522d4869a50edd9cd74c5c36a7bd4c10b63dc291aff242ce799d17fb3aee7abfb1d4dc1e122cd055ac986f83b0e7dd863bab1aac831d76b675724063d6313fc')
+        '6522d4869a50edd9cd74c5c36a7bd4c10b63dc291aff242ce799d17fb3aee7abfb1d4dc1e122cd055ac986f83b0e7dd863bab1aac831d76b675724063d6313fc'
+        '34627b094af676c371ae5eb4ab24d7b5db17ef867ae8f251f24fd6141292f6928e46fd320c145c6dc106dcc52aa70d8699dfd013b2938714688340ed595025da')
 
 prepare() {
   cd $_pkgname
@@ -104,6 +106,7 @@ prepare() {
   git apply -3 ../0004-input-passthrough-for-overlay-by-app-id-marker.patch
   git apply -3 ../0005-seat-overlay-on-primary-monitor-by-app-id-marker.patch
   git apply -3 ../0006-repick-pointer-focus-for-overlay-on-input-region-change.patch
+  git apply -3 ../0007-activation-for-overlay-by-app-id-marker.patch
 }
 
 build() {
