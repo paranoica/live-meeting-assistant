@@ -987,6 +987,23 @@ fn main() -> anyhow::Result<()> {
                     let on = !clickable.get();
                     clickable.set(on);
                     let _ = webview.evaluate_script(&format!("window.__lma.focus({on})"));
+                    // becoming interactive: grab focus so hover and clicks land without a stray
+                    // click first (needs the mutter activation patch to beat focus-stealing).
+                    if on {
+                        #[cfg(target_os = "linux")]
+                        {
+                            use gtk::prelude::GtkWindowExt;
+                            use tao::platform::unix::WindowExtUnix;
+                            let t = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u32)
+                                .unwrap_or(1)
+                                .max(1);
+                            window.gtk_window().present_with_time(t);
+                        }
+                        window.set_focus();
+                        let _ = webview.focus();
+                    }
                 }
                 ShellEvent::OpenSettings => match &settings {
                     Some((w, _)) => {
