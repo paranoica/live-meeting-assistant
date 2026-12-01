@@ -884,14 +884,29 @@ pub mod sherpa {
             stream.accept_waveform(crate::audio::SAMPLE_RATE as i32, audio);
             self.recognizer.decode(&stream);
             let text = stream.get_result().map(|r| r.text).unwrap_or_default();
-            Ok(Heard { text: text.trim().to_owned(), lang: None })
+            Ok(Heard { text: strip_unk(&text), lang: None })
         }
+    }
+
+    // parakeet emits a literal <unk> token for audio it cannot place; drop it.
+    pub(crate) fn strip_unk(text: &str) -> String {
+        text.replace("<unk>", " ").split_whitespace().collect::<Vec<_>>().join(" ")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sherpa")]
+    #[test]
+    fn unk_tokens_are_dropped_from_recognised_text() {
+        use super::sherpa::strip_unk;
+        assert_eq!(strip_unk("как работает <unk> рукопожатие"), "как работает рукопожатие");
+        assert_eq!(strip_unk("<unk>"), "");
+        assert_eq!(strip_unk("  hello   world  "), "hello world");
+        assert_eq!(strip_unk("<unk> <unk> ok"), "ok");
+    }
 
     #[test]
     fn hybrid_is_whisper_after_a_parakeet_draft_each_with_its_own_model() {
