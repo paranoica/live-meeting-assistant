@@ -960,6 +960,11 @@ fn main() -> anyhow::Result<()> {
                     {
                         use gtk::prelude::GtkWindowExt;
                         use tao::platform::unix::WindowExtUnix;
+                        // a global-hotkey present is refused focus on wayland without a fresh
+                        // activation token; the portal hands us one per key press, pass it on.
+                        if let Some(token) = lma_core::portal::take_activation_token() {
+                            window.gtk_window().set_startup_id(&token);
+                        }
                         let t = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis() as u32)
@@ -988,12 +993,15 @@ fn main() -> anyhow::Result<()> {
                     clickable.set(on);
                     let _ = webview.evaluate_script(&format!("window.__lma.focus({on})"));
                     // becoming interactive: grab focus so hover and clicks land without a stray
-                    // click first (needs the mutter activation patch to beat focus-stealing).
+                    // click first. wayland grants focus only with the portal's activation token.
                     if on {
                         #[cfg(target_os = "linux")]
                         {
                             use gtk::prelude::GtkWindowExt;
                             use tao::platform::unix::WindowExtUnix;
+                            if let Some(token) = lma_core::portal::take_activation_token() {
+                                window.gtk_window().set_startup_id(&token);
+                            }
                             let t = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map(|d| d.as_millis() as u32)

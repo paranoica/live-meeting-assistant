@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use ashpd::desktop::global_shortcuts::{
     BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, NewShortcut,
@@ -12,6 +13,20 @@ use tokio::sync::mpsc;
 use crate::control::Command;
 
 pub const APP_ID: &str = "io.github.paranoica.Lma";
+
+// the last activation token the GlobalShortcuts portal handed us. wayland grants focus only with a
+// fresh token tied to the key press, never a bare present, so the shell reads this before focusing.
+static LAST_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_activation_token(token: Option<String>) {
+    if let Ok(mut g) = LAST_ACTIVATION_TOKEN.lock() {
+        *g = token;
+    }
+}
+
+pub fn take_activation_token() -> Option<String> {
+    LAST_ACTIVATION_TOKEN.lock().ok().and_then(|mut g| g.take())
+}
 
 pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -85,6 +100,12 @@ pub async fn run_shortcuts(
     loop {
         tokio::select! {
             Some(event) = activated.next() => {
+                let token = event
+                    .options()
+                    .get("activation_token")
+                    .and_then(|v| v.try_clone().ok())
+                    .and_then(|v| String::try_from(v).ok());
+                set_activation_token(token);
                 let Some(cmd) =
                     shortcuts.iter().find(|s| s.id == event.shortcut_id()).map(|s| s.command.clone())
                 else {
