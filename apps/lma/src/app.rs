@@ -11,22 +11,26 @@ use crate::settings::Settings;
 
 pub use lma_core::app::{Budget, Options, ShellEvent, local_model};
 
-impl From<ShellEvent> for UiEvent {
-    fn from(e: ShellEvent) -> Self {
-        match e {
-            ShellEvent::ShotHide => UiEvent::ShotHide,
-            ShellEvent::ShotShow => UiEvent::ShotShow,
-            ShellEvent::Toggle => UiEvent::Toggle,
-            ShellEvent::Focus => UiEvent::Focus,
-            ShellEvent::Zoom(z) => UiEvent::Zoom(z),
-            ShellEvent::Opacity(o) => UiEvent::Opacity(o),
-            ShellEvent::ResetView => UiEvent::ResetView,
-            ShellEvent::OpenSettings => UiEvent::OpenSettings,
-            ShellEvent::OpenSetup => UiEvent::OpenSetup,
-            ShellEvent::OpenQuestion => UiEvent::OpenQuestion,
-            ShellEvent::Quit => UiEvent::Quit,
+// Overlay geometry events (move, resize, monitor placement) are handled by the
+// Tauri overlay in lma-desktop; the egui overlay seats and sizes itself and has
+// no shell-driven geometry, so those events carry nothing for it.
+fn ui_event(e: ShellEvent) -> Option<UiEvent> {
+    Some(match e {
+        ShellEvent::ShotHide => UiEvent::ShotHide,
+        ShellEvent::ShotShow => UiEvent::ShotShow,
+        ShellEvent::Toggle => UiEvent::Toggle,
+        ShellEvent::Focus => UiEvent::Focus,
+        ShellEvent::Zoom(z) => UiEvent::Zoom(z),
+        ShellEvent::Opacity(o) => UiEvent::Opacity(o),
+        ShellEvent::ResetView => UiEvent::ResetView,
+        ShellEvent::OpenSettings => UiEvent::OpenSettings,
+        ShellEvent::OpenSetup => UiEvent::OpenSetup,
+        ShellEvent::OpenQuestion => UiEvent::OpenQuestion,
+        ShellEvent::Quit => UiEvent::Quit,
+        ShellEvent::MoveOverlay(..) | ShellEvent::ResizeOverlay(_) | ShellEvent::NextMonitor => {
+            return None;
         }
-    }
+    })
 }
 
 pub fn run(opts: Options) -> anyhow::Result<()> {
@@ -57,7 +61,9 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
         let shell_proxy = proxy.clone();
         rt.spawn(async move {
             while let Some(e) = shell_rx.recv().await {
-                let _ = shell_proxy.send_event(e.into());
+                if let Some(ui) = ui_event(e) {
+                    let _ = shell_proxy.send_event(ui);
+                }
             }
         });
         let core_proxy = proxy.clone();
