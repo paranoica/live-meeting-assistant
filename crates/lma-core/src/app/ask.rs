@@ -130,7 +130,9 @@ impl AskJob<'_> {
             (None, AskKind::Hint) => {
                 pointed(llm.hint_task(), asked, self.find_question, &self.recent(transcript), auto)
             }
-            (None, AskKind::Solve) => solve_prompt(llm.solve_task(), &self.recent(transcript), auto),
+            (None, AskKind::Solve) => {
+                solve_prompt(llm.solve_task(), &self.recent(transcript), auto)
+            }
         };
         let fixed = task.chars().count()
             + earlier.chars().count()

@@ -1,4 +1,3 @@
-
 use std::process::Command as Proc;
 
 use crate::config::Config;
@@ -67,8 +66,7 @@ pub fn restore(h: &crate::config::HotkeyConfig) {
 }
 
 pub fn merge(current: &[String], ours: &[String]) -> Vec<String> {
-    let mut out: Vec<String> =
-        current.iter().filter(|p| !p.contains("/lma-")).cloned().collect();
+    let mut out: Vec<String> = current.iter().filter(|p| !p.contains("/lma-")).cloned().collect();
     for p in ours {
         if !out.contains(p) {
             out.push(p.clone());
