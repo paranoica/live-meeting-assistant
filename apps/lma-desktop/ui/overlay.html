@@ -27,16 +27,18 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
 .toolbar{display:inline-flex;align-items:stretch;background:#12161e;background-clip:padding-box;border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden}
 .toolbar.focus{border-color:var(--accent)}
+/* off focus the overlay is click-through, so drop pointer-events too: this clears any latched :hover the compositor can't leave while there is no input region */
+#app:not(.focus) .toolbar,#app:not(.focus) .overlay{pointer-events:none}
 .seg.close{padding:9px 13px}
 .seg.close .ic{color:var(--faint)}
-.toolbar.focus .seg.close:hover .ic{color:var(--err)}
+.toolbar.focus .seg.close.hov .ic{color:var(--err)}
 .seg{display:flex;align-items:center;gap:9px;padding:9px 15px;position:relative;cursor:default}
 .seg[data-cmd]{cursor:pointer}
 .seg>*{position:relative;z-index:1}
 .seg+.seg::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:1px;background:var(--line-soft);z-index:2}
 
 .seg[data-cmd]::after{content:"";position:absolute;top:0;bottom:0;left:0;right:-1px;background-color:transparent;transition:background-color .16s ease}
-.toolbar.focus .seg[data-cmd]:hover::after{background-color:rgba(255,255,255,.05)}
+.toolbar.focus .seg[data-cmd].hov::after{background-color:rgba(255,255,255,.05)}
 .seg .ic{width:18px;height:18px;flex:none;color:var(--dim)}
 .seg.rec .recind{width:13px;height:13px;flex:none;display:inline-flex;align-items:center;justify-content:center}
 .seg.rec .dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none;display:none}
@@ -64,13 +66,13 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .meta{flex:none;font-family:var(--mono);font-size:11px;color:var(--faint)}
 .chev{width:15px;height:15px;color:var(--faint);transition:transform .15s}
 .ans .bar .del{width:14px;height:14px;color:var(--faint);opacity:.5;cursor:pointer;transition:opacity .15s ease,color .15s ease}
-.ans .bar .del:hover{opacity:1;color:var(--err)}
+.ans .bar .del.hov{opacity:1;color:var(--err)}
 .chat{position:relative;display:flex;flex-direction:column;gap:9px;border:1px solid var(--line-soft);border-radius:var(--r);padding:11px 12px 12px}
 .chat::before{content:"";position:absolute;inset:0;border-radius:inherit;background:#0f141c;z-index:-1}
 .chat-top{display:flex;align-items:center;justify-content:space-between;height:22px}
 .mark{font-family:var(--mono);font-size:11px;line-height:1;letter-spacing:.16em;color:var(--faint)}
 .clear{display:inline-flex;align-items:center;gap:7px;line-height:1;font-size:11px;color:var(--faint);background:none;border:0;border-radius:6px;padding:4px 6px;cursor:pointer;font-family:var(--sans)}
-.clear:hover{color:var(--dim);background:rgba(255,255,255,.03)}
+.clear.hov{color:var(--dim);background:rgba(255,255,255,.03)}
 .clear:active{background:rgba(255,255,255,.07)}
 .clear .ic{width:12px;height:12px;transition:transform .15s ease}
 .clear:active .ic{transform:scale(.78)}
@@ -86,7 +88,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .bubble.draft .txt{color:var(--faint);font-style:italic}
 
 .acts{display:inline-flex;gap:2px;flex:none;align-self:center;width:76px;opacity:0;pointer-events:none;transition:opacity .16s ease}
-.bubble:hover .acts{opacity:1;pointer-events:auto}
+.bubble.hov .acts{opacity:1;pointer-events:auto}
 
 .bubble.boxed{position:relative}
 
@@ -94,8 +96,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .bubble.boxed .acts{position:absolute;right:11px;bottom:8px;width:auto}
 .act{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:transparent;border:0;color:var(--faint);cursor:pointer;transition:background-color .16s ease,color .16s ease,transform .12s ease}
 .act .ic{display:flex;width:14px;height:14px}.act .ic svg{display:block;width:14px;height:14px}
-.act:hover{background:rgba(255,255,255,.06)}
-.act.hint:hover{color:var(--accent)}.act.solve:hover{color:var(--solve)}.act.del:hover{color:var(--err)}
+.act.hov{background:rgba(255,255,255,.06)}
+.act.hint.hov{color:var(--accent)}.act.solve.hov{color:var(--solve)}.act.del.hov{color:var(--err)}
 .act:active{transform:scale(.86)}
 
 #answers{display:flex;flex-direction:column;gap:7px;max-height:min(58vh,520px);overflow-y:auto;overflow-x:hidden}
@@ -106,7 +108,7 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .ans .bar{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;user-select:none}
 
 .ans{cursor:pointer}
-.ans:hover{background-color:#191f2b}
+.ans.hov{background-color:#191f2b}
 
 .ans .q{flex:1;min-width:0;font-size:13px;color:var(--dim);overflow:hidden}
 .ans .q .qt{display:inline-block;white-space:nowrap;transition:transform .25s ease}
@@ -303,6 +305,30 @@ html.lma-warmup #splash{display:flex;opacity:0}
   document.querySelectorAll("[data-i]").forEach(function (e) { if (!e.querySelector("svg")) e.appendChild(mksvg(e.getAttribute("data-i"))); });
   localize();
   document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  // manual hover. the window is a fullscreen transparent surface whose input region
+  // is only live in focus mode, so webkit freezes its pointer position whenever the
+  // overlay is click-through and later re-asserts a stale :hover on the old element.
+  // drive hover from real pointer moves into our document instead: when the cursor is
+  // not over a live region no move arrives, so nothing can light up. a move with no
+  // change in coords is a synthetic re-assert and is ignored.
+  var hovX = NaN, hovY = NaN;
+  function clearHov() {
+    var on = document.querySelectorAll(".hov");
+    for (var i = 0; i < on.length; i++) on[i].classList.remove("hov");
+  }
+  function setHov(target) {
+    clearHov();
+    for (var el = target; el && el.nodeType === 1; el = el.parentElement) el.classList.add("hov");
+  }
+  document.addEventListener("pointermove", function (e) {
+    if (e.clientX === hovX && e.clientY === hovY) return;
+    hovX = e.clientX; hovY = e.clientY;
+    setHov(e.target);
+  }, true);
+  document.addEventListener("pointerout", function (e) {
+    if (!e.relatedTarget) { hovX = NaN; hovY = NaN; clearHov(); }
+  }, true);
 
   document.querySelectorAll("[data-cmd]").forEach(function (b) {
     b.addEventListener("click", function () { send(b.getAttribute("data-cmd")); });
@@ -1035,6 +1061,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
   }
   function focusMode(on) {
     document.querySelector(".toolbar").classList.toggle("focus", on);
+    $("app").classList.toggle("focus", on);
+    hovX = NaN; hovY = NaN;
+    clearHov();
     sendRects();
   }
   function view(o, z) {
