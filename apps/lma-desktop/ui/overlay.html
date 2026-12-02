@@ -55,7 +55,14 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg.hint .t{color:var(--accent)} .seg.solve .t{color:var(--solve)}
 .seg .lab .k{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:1px}
 
-.overlay{width:100%}
+.overlay{width:100%;position:relative}
+/* smooth out discrete keyboard/hotkey nudges; mouse drag removes this class so it tracks 1:1 */
+#app.animating{transition:left .13s ease,top .13s ease,width .13s ease}
+/* in focus the toolbar doubles as a drag handle; buttons keep their own cursor */
+.toolbar.focus{cursor:move}
+/* invisible resize edge on the panel: just an ew-resize cursor, no visible chrome */
+.wgrip{position:absolute;top:6px;bottom:6px;right:0;width:7px;cursor:ew-resize}
+#app:not(.focus) .wgrip{display:none}
 .who{flex:none;width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;line-height:1;font-size:11px;font-weight:600;font-family:var(--mono)}
 .who>span{transform:translateY(-.5px)}
 .who.me{background:var(--good-weak);color:var(--good)}.who.v1{background:var(--accent-weak);color:var(--accent)}.who.v2{background:rgba(201,138,255,.16);color:var(--violet)}
@@ -208,7 +215,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
     </div>
     <div id="subs"></div>
     <div class="answers" id="answers"></div>
-  </div></div>
+  </div><div class="wgrip" title="Ширина панели (в фокусе)"></div></div>
 
   <div class="qwin" id="qwin">
     <div class="qseg" id="qseg">
@@ -333,6 +340,14 @@ html.lma-warmup #splash{display:flex;opacity:0}
   document.querySelectorAll("[data-cmd]").forEach(function (b) {
     b.addEventListener("click", function () { send(b.getAttribute("data-cmd")); });
   });
+  // the toolbar background is the drag handle; clicks on its buttons still fire normally.
+  var tbEl = document.querySelector(".toolbar");
+  if (tbEl) tbEl.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0 || e.target.closest("[data-cmd]")) return;
+    startGeomDrag(e, "move");
+  });
+  var wgripEl = document.querySelector(".wgrip");
+  if (wgripEl) wgripEl.addEventListener("pointerdown", function (e) { startGeomDrag(e, "width"); });
   var qinput = $("qinput"), qmode = "hint";
   function qCmd(t) { return (qmode === "solve" ? "solve " : "question ") + t; }
   function growQ() {
@@ -383,6 +398,26 @@ html.lma-warmup #splash{display:flex;opacity:0}
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && $("qwin").classList.contains("show")) { e.preventDefault(); closeQ(); }
+  });
+  // Ctrl+Shift+arrows move the panel, Ctrl+Shift+ +/- change its width. active only in focus
+  // mode and not while typing in the ask-pill, so it never fights text editing.
+  document.addEventListener("keydown", function (e) {
+    if (!(e.ctrlKey && e.shiftKey) || e.altKey || e.metaKey) return;
+    if (!$("app").classList.contains("focus")) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    var step = 20, dx = 0, dy = 0, dw = 0;
+    switch (e.code) {
+      case "ArrowLeft": dx = -step; break;
+      case "ArrowRight": dx = step; break;
+      case "ArrowUp": dy = -step; break;
+      case "ArrowDown": dy = step; break;
+      case "Equal": dw = step; break;
+      case "Minus": dw = -step; break;
+      default: return;
+    }
+    e.preventDefault();
+    nudge(dx, dy, dw);
   });
   $("qwin").addEventListener("mousedown", function (e) {
     if (e.target === qinput) return;
@@ -1055,7 +1090,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
   }
   var rectsPending = false;
   function scheduleRects() {
-    if (rectsPending) return;
+    // during a mouse drag the region is resynced once on release; rebuilding it every frame
+    // forces a paint per frame and makes the drag stutter on the nvidia path.
+    if (dragging || rectsPending) return;
     rectsPending = true;
     requestAnimationFrame(function () { rectsPending = false; sendRects(); });
   }
@@ -1066,11 +1103,109 @@ html.lma-warmup #splash{display:flex;opacity:0}
     clearHov();
     sendRects();
   }
+  // panel geometry. gX < 0 means centered horizontally; otherwise gX is the left edge in px.
+  var GW_MIN = 600, GW_MAX = 2000, gX = -1, gY = 14, gW = 700, dragging = false;
+  function clampGeom() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    gW = Math.max(GW_MIN, Math.min(gW, GW_MAX, vw - 8));
+    if (gX >= 0) gX = Math.max(0, Math.min(gX, vw - gW));
+    gY = Math.max(0, Math.min(gY, vh - 40));
+  }
+  function applyGeom() {
+    var a = $("app");
+    clampGeom();
+    var centered = gX < 0;
+    a.style.left = centered ? "50%" : gX + "px";
+    a.style.top = gY + "px";
+    a.style.width = gW + "px";
+    a.style.transformOrigin = centered ? "50% 0" : "0 0";
+    a.style.transform = (centered ? "translateX(-50%) " : "") + "scale(" + curZoom + ")";
+    scheduleRects();
+  }
+  function geom(o) {
+    if (o) {
+      if (o.x != null) gX = o.x | 0;
+      if (o.y != null) gY = o.y | 0;
+      if (o.w != null) gW = o.w | 0;
+    }
+    applyGeom();
+    capAnswers();
+  }
+  function persistGeom() {
+    send("geom " + Math.round(gX) + " " + Math.round(gY) + " " + Math.round(gW));
+  }
+  // relative nudge from a key or hotkey; works regardless of focus and persists itself.
+  // eased so each discrete step glides instead of snapping.
+  function nudge(dx, dy, dw) {
+    var a = $("app");
+    // leaving centered switches left from 50% to a px value; do that jump untransitioned so
+    // only the delta animates.
+    if ((dx || dy) && gX < 0) { a.classList.remove("animating"); anchorX(); applyGeom(); }
+    a.classList.add("animating");
+    if (dx || dy) { gX = Math.max(0, gX + dx); gY = Math.max(0, gY + dy); }
+    if (dw) gW += dw;
+    applyGeom();
+    capAnswers();
+    persistGeomSoon();
+  }
+  var geomSaveT = null;
+  function persistGeomSoon() {
+    if (geomSaveT) clearTimeout(geomSaveT);
+    geomSaveT = setTimeout(persistGeom, 400);
+  }
+  // a centered panel has no explicit left; pin it to its current left before a relative move.
+  function anchorX() {
+    if (gX < 0) gX = Math.round($("app").getBoundingClientRect().left);
+  }
+  function startGeomDrag(e, mode) {
+    if (!$("app").classList.contains("focus")) return;
+    e.preventDefault();
+    var a = $("app");
+    // no easing and no per-frame region rebuild while dragging.
+    a.classList.remove("animating");
+    dragging = true;
+    var sx = e.clientX, sy = e.clientY, ow = gW, dx = 0, dy = 0, raf = 0;
+    if (mode === "move") anchorX();
+    var baseX = gX, baseY = gY;
+    // coalesce pointer events to one update per frame. moving only touches transform so the
+    // browser skips layout and paint; the real left/top is committed once on release.
+    // clamp inside the viewport; negative gX is the centered sentinel, so a move never goes
+    // below 0 or it would snap back to center.
+    function destX() { return Math.max(0, Math.min(baseX + dx, window.innerWidth - gW)); }
+    function destY() { return Math.max(0, Math.min(baseY + dy, window.innerHeight - 40)); }
+    function frame() {
+      raf = 0;
+      if (mode === "move") {
+        a.style.transform =
+          "translate(" + (destX() - baseX) + "px," + (destY() - baseY) + "px) scale(" + curZoom + ")";
+      } else {
+        gW = ow + dx;
+        applyGeom();
+      }
+    }
+    function mv(ev) {
+      dx = ev.clientX - sx;
+      dy = ev.clientY - sy;
+      if (!raf) raf = requestAnimationFrame(frame);
+    }
+    function up() {
+      document.removeEventListener("pointermove", mv, true);
+      document.removeEventListener("pointerup", up, true);
+      if (raf) cancelAnimationFrame(raf);
+      dragging = false;
+      if (mode === "move") { gX = destX(); gY = destY(); }
+      applyGeom();
+      sendRects();
+      persistGeom();
+    }
+    document.addEventListener("pointermove", mv, true);
+    document.addEventListener("pointerup", up, true);
+  }
   function view(o, z) {
     var a = $("app");
     if (o != null) a.style.opacity = o;
-    if (z != null) { curZoom = z; a.style.zoom = ""; a.style.transform = "translateX(-50%) scale(" + z + ")"; }
-    scheduleRects();
+    if (z != null) { curZoom = z; a.style.zoom = ""; }
+    applyGeom();
     capAnswers();
   }
   var subsBusy = false, subsGen = 0, snapSubs = false, lastSubsAt = 0;
@@ -1119,7 +1254,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
     }
     keep = nn; renderSubs(); updateEmpty();
   }
-  window.__lma = { apply: apply, focus: focusMode, view: view, subs: setSubs, ask: openQ };
+  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ };
 
   var warmup = !!window.__warmup, booting = false, bootCur = 0, bootTarget = 0, bootRaf = null;
   function bootTick() {
