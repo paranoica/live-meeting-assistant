@@ -300,6 +300,18 @@ fn monitor_title(monitor: u32) -> String {
     format!("LMA mon={monitor}")
 }
 
+/// The next logical monitor in a wrap-around cycle; a single monitor (or none)
+/// stays put, so the modulo never divides by zero.
+fn next_monitor(cur: u32, count: u32) -> u32 {
+    if count > 1 { (cur + 1) % count } else { cur }
+}
+
+/// Keep a saved monitor index within the monitors actually present; out of range
+/// falls back to primary (0), matching the mutter patch.
+fn clamp_monitor(idx: u32, count: u32) -> u32 {
+    if idx < count { idx } else { 0 }
+}
+
 /// Parse a `geom` IPC payload "x y w" (x/y signed, w unsigned). Returns None unless
 /// it is exactly three tokens that each parse into their type, so a stray token can
 /// never shift the triple's meaning.
@@ -481,7 +493,7 @@ fn main() -> anyhow::Result<()> {
         .unwrap();
     let monitor_count = window.available_monitors().count().max(1) as u32;
     // an out-of-range saved monitor falls back to primary, matching the mutter patch.
-    let mut cur_monitor = if init_monitor < monitor_count { init_monitor } else { 0 };
+    let mut cur_monitor = clamp_monitor(init_monitor, monitor_count);
 
     let ready_proxy = proxy.clone();
     let hotkeys_hub = hub.clone();
@@ -1128,7 +1140,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 ShellEvent::NextMonitor => {
                     if monitor_count > 1 {
-                        cur_monitor = (cur_monitor + 1) % monitor_count;
+                        cur_monitor = next_monitor(cur_monitor, monitor_count);
                         window.set_title(&monitor_title(cur_monitor));
                         if let Err(e) =
                             settings_bridge::save_monitor(&base_ui, &settings_path, cur_monitor)
@@ -1164,7 +1176,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_geom, synth_env};
+    use super::{clamp_monitor, next_monitor, parse_geom, synth_env};
 
     #[test]
     fn distinct_names_get_distinct_envs_even_when_tails_collapse() {
@@ -1191,5 +1203,31 @@ mod tests {
         // a non-numeric token must reject, not get skipped so the rest shifts into place
         assert_eq!(parse_geom("1 2 bad 999"), None);
         assert_eq!(parse_geom("1 bad 999"), None);
+    }
+
+    #[test]
+    fn next_monitor_cycles_through_all_and_wraps() {
+        // three monitors: 0 -> 1 -> 2 -> 0
+        assert_eq!(next_monitor(0, 3), 1);
+        assert_eq!(next_monitor(1, 3), 2);
+        assert_eq!(next_monitor(2, 3), 0);
+        // two monitors toggle
+        assert_eq!(next_monitor(0, 2), 1);
+        assert_eq!(next_monitor(1, 2), 0);
+        // one monitor or none never moves (and never divides by zero)
+        assert_eq!(next_monitor(0, 1), 0);
+        assert_eq!(next_monitor(0, 0), 0);
+    }
+
+    #[test]
+    fn clamp_monitor_keeps_in_range_and_falls_back_to_primary() {
+        // in range is kept, including the last valid index
+        assert_eq!(clamp_monitor(0, 2), 0);
+        assert_eq!(clamp_monitor(1, 2), 1);
+        assert_eq!(clamp_monitor(2, 3), 2);
+        // a saved index at or beyond the current monitor count -> primary
+        assert_eq!(clamp_monitor(2, 2), 0);
+        assert_eq!(clamp_monitor(3, 3), 0);
+        assert_eq!(clamp_monitor(1, 1), 0);
     }
 }
