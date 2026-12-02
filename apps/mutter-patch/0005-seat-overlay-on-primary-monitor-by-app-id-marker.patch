@@ -1,4 +1,5 @@
 diff --git a/src/core/window.c b/src/core/window.c
+index 39e85aa8a0..3f9946f3d5 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -4164,6 +4164,32 @@ find_monitor_by_id (MetaWindow                 *window,
