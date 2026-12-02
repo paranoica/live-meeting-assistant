@@ -1434,7 +1434,9 @@ fn unbound_actions_are_left_out_and_binding_one_adds_it() {
     // move/resize ship unbound by default, so they must not be registered (that would change
     // the portal's approved shortcut set and need re-approval).
     let def = shortcuts(&crate::config::HotkeyConfig::default());
-    for id in ["move_left", "move_right", "move_up", "move_down", "wider", "narrower"] {
+    for id in
+        ["move_left", "move_right", "move_up", "move_down", "wider", "narrower", "monitor_next"]
+    {
         assert!(def.iter().all(|s| s.id != id), "{id} should be unbound by default");
     }
     // clearing an existing shortcut also drops it from the set.

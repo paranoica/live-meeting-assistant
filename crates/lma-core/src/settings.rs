@@ -14,6 +14,7 @@ pub struct Settings {
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
     pub overlay_width: Option<u32>,
+    pub overlay_monitor: Option<u32>,
 
     pub source: Option<AudioSource>,
     pub context_secs: Option<u32>,
@@ -181,6 +182,7 @@ impl Settings {
         set(&mut cfg.overlay.pos_x, self.overlay_x.as_ref());
         set(&mut cfg.overlay.pos_y, self.overlay_y.as_ref());
         set(&mut cfg.overlay.width, self.overlay_width.as_ref());
+        set(&mut cfg.overlay.monitor, self.overlay_monitor.as_ref());
         set(&mut cfg.audio.source, self.source.as_ref());
         let llm = &mut cfg.llm;
         set(&mut llm.context_secs, self.context_secs.as_ref());

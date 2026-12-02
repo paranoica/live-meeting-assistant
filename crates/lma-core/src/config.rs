@@ -341,6 +341,10 @@ pub struct OverlayConfig {
     pub pos_x: i32,
     pub pos_y: i32,
 
+    // logical monitor the overlay lives on; 0 is primary. the mutter patch reads it
+    // from the window title and seats/moves the overlay there.
+    pub monitor: u32,
+
     pub opacity: f32,
     pub font_size: f32,
     pub subtitle_lines: usize,
@@ -363,6 +367,7 @@ impl Default for OverlayConfig {
             top_margin: 48,
             pos_x: -1,
             pos_y: 14,
+            monitor: 0,
             opacity: 1.0,
             font_size: 14.0,
             subtitle_lines: 4,
@@ -414,6 +419,7 @@ pub struct HotkeyConfig {
     pub move_down: String,
     pub wider: String,
     pub narrower: String,
+    pub monitor_next: String,
 
     pub question: String,
 }
@@ -438,6 +444,7 @@ impl HotkeyConfig {
             "move_down" => &self.move_down,
             "wider" => &self.wider,
             "narrower" => &self.narrower,
+            "monitor_next" => &self.monitor_next,
             "question" => &self.question,
             _ => return None,
         })
@@ -462,6 +469,7 @@ impl HotkeyConfig {
             "move_down" => &mut self.move_down,
             "wider" => &mut self.wider,
             "narrower" => &mut self.narrower,
+            "monitor_next" => &mut self.monitor_next,
             "question" => &mut self.question,
             _ => return false,
         };
@@ -494,6 +502,7 @@ impl Default for HotkeyConfig {
             move_down: String::new(),
             wider: String::new(),
             narrower: String::new(),
+            monitor_next: String::new(),
             question: "<Control><Alt>Return".into(),
         }
     }

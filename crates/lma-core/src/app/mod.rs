@@ -27,6 +27,7 @@ pub enum ShellEvent {
     Opacity(f32),
     MoveOverlay(i32, i32),
     ResizeOverlay(i32),
+    NextMonitor,
     ResetView,
     OpenSettings,
     OpenSetup,
@@ -486,6 +487,12 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
         s("move_down", "Move the overlay down", &h.move_down, Command::MoveDown),
         s("wider", "Make the overlay wider", &h.wider, Command::Wider),
         s("narrower", "Make the overlay narrower", &h.narrower, Command::Narrower),
+        s(
+            "monitor_next",
+            "Move the overlay to the next monitor",
+            &h.monitor_next,
+            Command::MonitorNext,
+        ),
         s("question", "Type a question to the model", &h.question, Command::OpenQuestion),
     ]
     .into_iter()
@@ -605,6 +612,7 @@ impl Core {
             Command::MoveDown => self.to_shell(ShellEvent::MoveOverlay(0, MOVE_STEP)),
             Command::Wider => self.to_shell(ShellEvent::ResizeOverlay(WIDTH_STEP)),
             Command::Narrower => self.to_shell(ShellEvent::ResizeOverlay(-WIDTH_STEP)),
+            Command::MonitorNext => self.to_shell(ShellEvent::NextMonitor),
             Command::Settings => match &self.shell {
                 Some(_) => self.to_shell(ShellEvent::OpenSettings),
                 None => open_settings(&self.config_path),

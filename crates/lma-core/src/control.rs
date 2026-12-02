@@ -47,6 +47,7 @@ pub enum Command {
     MoveDown,
     Wider,
     Narrower,
+    MonitorNext,
 
     ConfigureKeys,
 
@@ -92,6 +93,7 @@ impl Command {
             "move-down" => Self::MoveDown,
             "wider" => Self::Wider,
             "narrower" => Self::Narrower,
+            "monitor-next" => Self::MonitorNext,
             "configure-keys" => Self::ConfigureKeys,
             _ => return None,
         })
@@ -153,6 +155,7 @@ impl Command {
             Self::MoveDown => "move-down",
             Self::Wider => "wider",
             Self::Narrower => "narrower",
+            Self::MonitorNext => "monitor-next",
             Self::ConfigureKeys => "configure-keys",
             Self::SuppressInput(_) => "suppress-input",
         }
