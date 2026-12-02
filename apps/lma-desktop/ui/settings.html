@@ -233,6 +233,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Строк субтитров<span class="help" data-tip="Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.">?</span></div></div><div class="ct"><div class="seg" data-set="subtitle_lines"><button aria-pressed="false">0</button><button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">3</button><button aria-pressed="false">4</button></div></div></div>
           <div class="li"><div class="ld"><div class="t">Ширина панели<span class="help" data-tip="Ширина карточки ответов в пикселях. В режиме фокуса можно тянуть за правый край панели или жать +/-.">?</span></div></div><div class="ct"><input type="range" class="wrange" data-range="overlay_width" min="600" max="2000" step="10"><span class="wval" data-wval></span></div></div>
           <div class="li"><div class="ld"><div class="t">Позиция панели<span class="help" data-tip="В режиме фокуса перетаскивайте панель за тулбар или двигайте стрелками. Кнопка возвращает её в центр сверху.">?</span></div></div><div class="ct"><button class="btn" data-geom-center>Центрировать</button></div></div>
+          <div class="li" data-monitor-row hidden><div class="ld"><div class="t">Монитор<span class="help" data-tip="На каком мониторе показывать оверлей. Доступно, если мониторов несколько.">?</span></div></div><div class="ct"><select data-sel="overlay_monitor"></select></div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel" data-set="source"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
@@ -344,6 +345,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Плотнее / прозрачнее</div></div><div class="ct" data-keyids="opacity_up|opacity_down" data-keys="Ctrl+Alt+]|Ctrl+Alt+["></div></div>
           <div class="li"><div class="ld"><div class="t">Двигать панель</div></div><div class="ct" data-keyids="move_left|move_right|move_up|move_down" data-keys="|||"></div></div>
           <div class="li"><div class="ld"><div class="t">Менять ширину</div></div><div class="ct" data-keyids="wider|narrower" data-keys="|"></div></div>
+          <div class="li"><div class="ld"><div class="t">На следующий монитор</div></div><div class="ct" data-keyids="monitor_next" data-keys=""></div></div>
         </div></div>
       </div>
     </section>
@@ -444,7 +446,7 @@ var DICT={
   "больше 4B не помещаются в 6 ГБ рядом с Whisper":"over 4B won't fit in 6 GB next to Whisper",
   "Язык интерфейса":"Interface language","Строк субтитров":"Subtitle lines","Источник звука":"Audio source",
   "Ширина панели":"Panel width","Позиция панели":"Panel position","Центрировать":"Center",
-  "Двигать панель":"Move panel","Менять ширину":"Change width",
+  "Двигать панель":"Move panel","Менять ширину":"Change width","Монитор":"Monitor","На следующий монитор":"To next monitor",
   "Глубина контекста":"Context depth","Помнить предыдущие вопросы":"Remember previous questions",
   "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
@@ -501,6 +503,7 @@ var TIP={
   "Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.":"How many lines of recognized speech to keep on screen. 0 hides subtitles.",
   "Ширина карточки ответов в пикселях. В режиме фокуса можно тянуть за правый край панели или жать +/-.":"Answer card width in pixels. In focus mode you can drag the panel's right edge or press +/-.",
   "В режиме фокуса перетаскивайте панель за тулбар или двигайте стрелками. Кнопка возвращает её в центр сверху.":"In focus mode drag the panel by its toolbar or move it with the arrow keys. The button returns it to the top center.",
+  "На каком мониторе показывать оверлей. Доступно, если мониторов несколько.":"Which monitor shows the overlay. Available when there is more than one.",
   "Что распознавать: звук собеседника, ваш микрофон или оба.":"Which audio to transcribe: the call, your mic, or both.",
   "Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.":"How much recent conversation goes to the AI with each request. Less is faster and cheaper.",
   "Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.":"Past questions and answers stay in context until you start a new conversation.",
@@ -642,6 +645,8 @@ renderKeys("linux");
     var ls=q(".seg-lang"); if(ls&&d.language!=null){var li=(d.language==="ru")?0:1; setSeg(ls,li); if(typeof setLang==="function")setLang(li===0?"ru":"en");}
     var ss=q('[data-set=subtitle_lines]'); if(ss&&d.subtitle_lines!=null){setSeg(ss,Math.max(0,Math.min(4,d.subtitle_lines|0)));}
     var wr=q('[data-range=overlay_width]'); if(wr&&d.overlay_width!=null){wr.value=d.overlay_width; var wv=q('[data-wval]'); if(wv)wv.textContent=(d.overlay_width|0)+" px";}
+    var ms=q('[data-sel=overlay_monitor]'), mrow=q('[data-monitor-row]'), mc=(window.__lmaMonitors|0)||1;
+    if(ms&&mrow){ if(mc>1){mrow.hidden=false; if(ms.options.length!==mc){ms.replaceChildren(); for(var mi=0;mi<mc;mi++){var op=document.createElement("option"); op.value=mi; op.textContent=(mi===0?(lang==="en"?"Primary":"Основной"):(lang==="en"?("Monitor "+(mi+1)):("Монитор "+(mi+1)))); ms.appendChild(op);}} if(d.overlay_monitor!=null)ms.value=Math.max(0,Math.min(mc-1,d.overlay_monitor|0)); } else { mrow.hidden=true; } }
     var src=q('[data-set=source]'); if(src&&d.source!=null){setDrop(src,SRC_IDX[d.source]!=null?SRC_IDX[d.source]:1);}
     var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
@@ -736,6 +741,7 @@ renderKeys("linux");
     if(touched.overlay_width){var wr=q('[data-range=overlay_width]'); if(wr)o.overlay_width=parseInt(wr.value,10)||600;}
     if(touched.overlay_x){o.overlay_x=-1;}
     if(touched.overlay_y){o.overlay_y=14;}
+    if(touched.overlay_monitor){var ms=q('[data-sel=overlay_monitor]'); if(ms)o.overlay_monitor=parseInt(ms.value,10)||0;}
     if(touched.source){var src=q('[data-set=source]'); if(src&&src.selectedIndex>=0)o.source=IDX_SRC[src.selectedIndex];}
     if(touched.context_secs){var ctx=q('[data-set=context_secs]'); if(ctx&&ctx.selectedIndex>=0)o.context_secs=IDX_CTX[ctx.selectedIndex];}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
@@ -934,6 +940,7 @@ renderKeys("linux");
   var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});
   var wrEl=q('[data-range=overlay_width]'); if(wrEl)wrEl.addEventListener("input",function(){var wv=q('[data-wval]'); if(wv)wv.textContent=(parseInt(wrEl.value,10)||600)+" px"; if(loading)return;touched.overlay_width=true;push();});
   var gcEl=q('[data-geom-center]'); if(gcEl)gcEl.addEventListener("click",function(){if(loading)return;touched.overlay_x=true;touched.overlay_y=true;push();});
+  var msEl=q('[data-sel=overlay_monitor]'); if(msEl)msEl.addEventListener("change",function(){if(loading)return;touched.overlay_monitor=true;push();});
   document.querySelectorAll('[data-set=dictionaries] input[data-dict]').forEach(function(c){c.addEventListener("change",function(){if(loading)return;touched.dictionaries=true;push();});});
   document.querySelectorAll('[data-set=wait_for] input[name=strat]').forEach(function(r){r.addEventListener("change",function(){if(loading)return;touched.wait_for=true;push();});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});

@@ -294,6 +294,12 @@ fn geom_script(x: i32, y: i32, w: u32) -> String {
     format!("window.__lma.geom({{x:{x},y:{y},w:{w}}})")
 }
 
+/// The overlay window title that tells the mutter patch which logical monitor to
+/// seat the overlay on (`mon=<N>`, 0 = primary).
+fn monitor_title(monitor: u32) -> String {
+    format!("LMA mon={monitor}")
+}
+
 /// Parse a `geom` IPC payload "x y w" (x/y signed, w unsigned). Returns None unless
 /// it is exactly three tokens that each parse into their type, so a stray token can
 /// never shift the triple's meaning.
@@ -371,6 +377,7 @@ fn main() -> anyhow::Result<()> {
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
     let init_geom = (config.overlay.pos_x, config.overlay.pos_y, config.overlay.width);
+    let init_monitor = config.overlay.monitor;
     let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
     let stream_fast = config.overlay.stream_fast;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
@@ -464,13 +471,17 @@ fn main() -> anyhow::Result<()> {
     }
 
     let window = WindowBuilder::new()
-        .with_title("LMA")
+        // the mutter patch reads the target monitor from the title "mon=<N>".
+        .with_title(monitor_title(init_monitor))
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
         .with_maximized(true)
         .build(&event_loop)
         .unwrap();
+    let monitor_count = window.available_monitors().count().max(1) as u32;
+    // an out-of-range saved monitor falls back to primary, matching the mutter patch.
+    let mut cur_monitor = if init_monitor < monitor_count { init_monitor } else { 0 };
 
     let ready_proxy = proxy.clone();
     let hotkeys_hub = hub.clone();
@@ -606,6 +617,8 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsReady) => {
                 if let Some((w, wv)) = &settings {
+                    let _ =
+                        wv.evaluate_script(&format!("window.__lmaMonitors={monitor_count}"));
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
                     w.set_visible(true);
@@ -622,6 +635,13 @@ fn main() -> anyhow::Result<()> {
                         let gy = s.overlay_y.unwrap_or(base_ui.overlay.pos_y);
                         let gw = s.overlay_width.unwrap_or(base_ui.overlay.width);
                         let _ = webview.evaluate_script(&geom_script(gx, gy, gw));
+                        // a monitor change from the settings pane moves the whole window:
+                        // retitle it so the mutter patch reseats the overlay.
+                        let m = s.overlay_monitor.unwrap_or(base_ui.overlay.monitor);
+                        if m != cur_monitor && m < monitor_count {
+                            cur_monitor = m;
+                            window.set_title(&monitor_title(m));
+                        }
                         let _ = settings_tx.try_send(s);
                     }
                     Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
@@ -675,6 +695,10 @@ fn main() -> anyhow::Result<()> {
                     base_ui.overlay.pos_y,
                     base_ui.overlay.width,
                 ));
+                if base_ui.overlay.monitor != cur_monitor {
+                    cur_monitor = base_ui.overlay.monitor;
+                    window.set_title(&monitor_title(cur_monitor));
+                }
                 let _ = settings_tx.try_send(s);
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
@@ -1101,6 +1125,17 @@ fn main() -> anyhow::Result<()> {
                 }
                 ShellEvent::ResizeOverlay(dw) => {
                     let _ = webview.evaluate_script(&format!("window.__lma.nudge(0,0,{dw})"));
+                }
+                ShellEvent::NextMonitor => {
+                    if monitor_count > 1 {
+                        cur_monitor = (cur_monitor + 1) % monitor_count;
+                        window.set_title(&monitor_title(cur_monitor));
+                        if let Err(e) =
+                            settings_bridge::save_monitor(&base_ui, &settings_path, cur_monitor)
+                        {
+                            eprintln!("lma-desktop: save monitor: {e:#}");
+                        }
+                    }
                 }
                 ShellEvent::ResetView => {
                     opacity = init_opacity;

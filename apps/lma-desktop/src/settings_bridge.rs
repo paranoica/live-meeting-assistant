@@ -201,6 +201,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "overlay_x": cfg.overlay.pos_x,
         "overlay_y": cfg.overlay.pos_y,
         "overlay_width": cfg.overlay.width,
+        "overlay_monitor": cfg.overlay.monitor,
         "source": cfg.audio.source,
         "context_secs": cfg.llm.context_secs,
         "screenshot": cfg.llm.screenshot,
@@ -266,6 +267,10 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     if let Some(w) = v.get("overlay_width").and_then(Value::as_u64) {
         let w = (w as u32).clamp(CARD_MIN.0, CARD_MAX);
         s.overlay_width = (w != base.overlay.width).then_some(w);
+    }
+    if let Some(m) = v.get("overlay_monitor").and_then(Value::as_u64) {
+        let m = m as u32;
+        s.overlay_monitor = (m != base.overlay.monitor).then_some(m);
     }
     if let Some(src) = v.get("source").cloned()
         && let Ok(src) = serde_json::from_value::<AudioSource>(src)
@@ -385,6 +390,15 @@ pub fn save_geom(base: &Config, path: &Path, x: i32, y: i32, w: u32) -> anyhow::
     Ok(s)
 }
 
+/// Persist the logical monitor the overlay lives on (0 = primary). A value equal to
+/// the base config drops the override, keeping settings.toml minimal.
+pub fn save_monitor(base: &Config, path: &Path, monitor: u32) -> anyhow::Result<Settings> {
+    let mut s = Settings::load(path);
+    s.overlay_monitor = (monitor != base.overlay.monitor).then_some(monitor);
+    s.save(path)?;
+    Ok(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +407,19 @@ mod tests {
         std::env::temp_dir()
             .join(format!("lma-bridge-{}-{name}", std::process::id()))
             .join("settings.toml")
+    }
+
+    #[test]
+    fn save_monitor_stores_delta_and_drops_default() {
+        let base = Config::default();
+        let path = tmp("monitor");
+        // base monitor is 0, so a non-zero choice is stored and round-trips through merge.
+        let s = save_monitor(&base, &path, 1).unwrap();
+        assert_eq!(s.overlay_monitor, Some(1));
+        assert_eq!(s.merged(&base).unwrap().overlay.monitor, 1);
+        // choosing the base monitor drops the override.
+        let s2 = save_monitor(&base, &path, base.overlay.monitor).unwrap();
+        assert_eq!(s2.overlay_monitor, None);
     }
 
     #[test]
