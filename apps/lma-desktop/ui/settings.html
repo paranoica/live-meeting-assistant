@@ -231,8 +231,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Язык интерфейса</div></div><div class="ct"><div class="seg seg-lang"><button aria-pressed="true">Русский</button><button aria-pressed="false">English</button></div></div></div>
           <div class="li"><div class="ld"><div class="t">Строк субтитров<span class="help" data-tip="Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.">?</span></div></div><div class="ct"><div class="seg" data-set="subtitle_lines"><button aria-pressed="false">0</button><button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">3</button><button aria-pressed="false">4</button></div></div></div>
-          <div class="li"><div class="ld"><div class="t">Ширина панели<span class="help" data-tip="Ширина карточки ответов в пикселях. В режиме фокуса можно тянуть за правый край панели или жать +/-.">?</span></div></div><div class="ct"><input type="range" class="wrange" data-range="overlay_width" min="600" max="2000" step="10"><span class="wval" data-wval></span></div></div>
-          <div class="li"><div class="ld"><div class="t">Позиция панели<span class="help" data-tip="В режиме фокуса перетаскивайте панель за тулбар или двигайте стрелками. Кнопка возвращает её в центр сверху.">?</span></div></div><div class="ct"><button class="btn" data-geom-center>Центрировать</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Панель<span class="help" data-tip="Ширина карточки ответов в пикселях. В режиме фокуса тяните за правый край или жмите +/-. Кнопка возвращает панель в центр сверху.">?</span></div></div><div class="ct"><input type="range" class="wrange" data-range="overlay_width" min="600" max="2000" step="10"><span class="wval" data-wval></span><button class="iconbtn" data-geom-center><span class="ic" data-i="center"></span></button></div></div>
           <div class="li" data-monitor-row hidden><div class="ld"><div class="t">Монитор<span class="help" data-tip="На каком мониторе показывать оверлей. Доступно, если мониторов несколько.">?</span></div></div><div class="ct"><select data-sel="overlay_monitor"></select></div></div>
         </div></div>
         <div class="grp"><div class="list">
@@ -417,6 +416,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
   <g id="i-opt"><path d="M3 5h6l6 14h6M14 5h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-shift"><path d="M12 4.5l6.7 7.2H15v6.3H9v-6.3H5.3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></g>
   <g id="i-cmd"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></g>
+  <g id="i-center"><circle cx="12" cy="12" r="2.3" fill="currentColor"/><path d="M12 3v3.6M12 17.4V21M3 12h3.6M17.4 12H21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
 </defs></svg>
 <script>
 (function(){"use strict";var ns="http://www.w3.org/2000/svg";
@@ -445,7 +445,7 @@ var DICT={
   "перетащите, чтобы изменить приоритет":"drag to reorder by priority",
   "больше 4B не помещаются в 6 ГБ рядом с Whisper":"over 4B won't fit in 6 GB next to Whisper",
   "Язык интерфейса":"Interface language","Строк субтитров":"Subtitle lines","Источник звука":"Audio source",
-  "Ширина панели":"Panel width","Позиция панели":"Panel position","Центрировать":"Center",
+  "Панель":"Panel",
   "Двигать панель":"Move panel","Менять ширину":"Change width","Монитор":"Monitor","На следующий монитор":"To next monitor",
   "Глубина контекста":"Context depth","Помнить предыдущие вопросы":"Remember previous questions",
   "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
@@ -501,8 +501,7 @@ var TIP={
   "Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.":"Your résumé in PDF. The AI draws on its experience and projects in answers on your behalf.",
   "Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.":"A document about the company and product in PDF. The AI relies on it for related questions.",
   "Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.":"How many lines of recognized speech to keep on screen. 0 hides subtitles.",
-  "Ширина карточки ответов в пикселях. В режиме фокуса можно тянуть за правый край панели или жать +/-.":"Answer card width in pixels. In focus mode you can drag the panel's right edge or press +/-.",
-  "В режиме фокуса перетаскивайте панель за тулбар или двигайте стрелками. Кнопка возвращает её в центр сверху.":"In focus mode drag the panel by its toolbar or move it with the arrow keys. The button returns it to the top center.",
+  "Ширина карточки ответов в пикселях. В режиме фокуса тяните за правый край или жмите +/-. Кнопка возвращает панель в центр сверху.":"Answer card width in pixels. In focus mode drag the right edge or press +/-. The button returns the panel to the top center.",
   "На каком мониторе показывать оверлей. Доступно, если мониторов несколько.":"Which monitor shows the overlay. Available when there is more than one.",
   "Что распознавать: звук собеседника, ваш микрофон или оба.":"Which audio to transcribe: the call, your mic, or both.",
   "Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.":"How much recent conversation goes to the AI with each request. Less is faster and cheaper.",
@@ -549,11 +548,12 @@ document.querySelectorAll("[data-tip]").forEach(function(el){var k=el.getAttribu
 document.querySelectorAll("[placeholder]").forEach(function(el){var k=el.getAttribute("placeholder");if(PH[k]!=null)PHS.push({el:el,ru:k,en:PH[k]});});
 
 function placeMenu(btn,menu){var r=btn.getBoundingClientRect();menu.style.width=r.width+"px";menu.style.left=r.left+"px";var below=window.innerHeight-r.bottom;if(below<250&&r.top>below){menu.style.top="auto";menu.style.bottom=(window.innerHeight-r.top+5)+"px";menu.style.transformOrigin="bottom center";}else{menu.style.bottom="auto";menu.style.top=(r.bottom+5)+"px";menu.style.transformOrigin="top center";}}
-document.querySelectorAll("select.sel").forEach(function(sel){var w=document.createElement("div");w.className="ddwrap";if(sel.classList.contains("wide"))w.classList.add("wide");if(sel.classList.contains("mdl"))w.classList.add("mdl");var b=document.createElement("button");b.type="button";b.className="dd-btn";var v=document.createElement("span");v.className="v";v.textContent=sel.options[sel.selectedIndex].textContent;var ic=document.createElement("span");ic.className="ic";ic.appendChild(mk("chev"));b.append(v,ic);var m=document.createElement("div");m.className="dd-menu";var opts=[];Array.prototype.forEach.call(sel.options,function(o,i){var ob=document.createElement("button");ob.type="button";ob.className="dd-opt";ob.textContent=o.textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");ob.addEventListener("click",function(){sel.selectedIndex=i;v.textContent=o.textContent;m.querySelectorAll(".dd-opt").forEach(function(x){x.removeAttribute("aria-selected")});ob.setAttribute("aria-selected","true");w.classList.remove("open");});m.appendChild(ob);opts.push(ob);
+function enhanceSel(sel){var w=document.createElement("div");w.className="ddwrap";if(sel.classList.contains("wide"))w.classList.add("wide");if(sel.classList.contains("mdl"))w.classList.add("mdl");var b=document.createElement("button");b.type="button";b.className="dd-btn";var v=document.createElement("span");v.className="v";v.textContent=sel.options[sel.selectedIndex].textContent;var ic=document.createElement("span");ic.className="ic";ic.appendChild(mk("chev"));b.append(v,ic);var m=document.createElement("div");m.className="dd-menu";var opts=[];Array.prototype.forEach.call(sel.options,function(o,i){var ob=document.createElement("button");ob.type="button";ob.className="dd-opt";ob.textContent=o.textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");ob.addEventListener("click",function(){sel.selectedIndex=i;v.textContent=o.textContent;m.querySelectorAll(".dd-opt").forEach(function(x){x.removeAttribute("aria-selected")});ob.setAttribute("aria-selected","true");w.classList.remove("open");});m.appendChild(ob);opts.push(ob);
   if(sel.hasAttribute("data-custom")&&o.textContent.trim().indexOf("Своя модель")===0){ob.addEventListener("click",function(){enterCustom(w,sel,v);});}
   var tn=o.firstChild;var kk=o.textContent.trim();if(DICT[kk]!=null)OPTS.push({node:tn,ru:tn?tn.nodeValue:o.textContent,en:DICT[kk]});});
 b.addEventListener("click",function(e){e.stopPropagation();var op=!w.classList.contains("open");closeDD();if(op){placeMenu(b,m);w.classList.add("open");}});sel.parentNode.insertBefore(w,sel);w.append(b,m);sel.style.display="none";w.appendChild(sel);
-RELABEL.push(function(){v.textContent=sel.options[sel.selectedIndex].textContent;opts.forEach(function(ob,i){ob.textContent=sel.options[i].textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");else ob.removeAttribute("aria-selected");});});});
+RELABEL.push(function(){v.textContent=sel.options[sel.selectedIndex].textContent;opts.forEach(function(ob,i){ob.textContent=sel.options[i].textContent;if(i===sel.selectedIndex)ob.setAttribute("aria-selected","true");else ob.removeAttribute("aria-selected");});});return w;}
+document.querySelectorAll("select.sel").forEach(enhanceSel);
 function closeDD(){document.querySelectorAll(".ddwrap.open").forEach(function(w){w.classList.remove("open")});}
 document.addEventListener("click",closeDD);
 document.querySelectorAll(".body").forEach(function(b){b.addEventListener("scroll",function(){closeDD();hideTip();});});
@@ -640,13 +640,20 @@ renderKeys("linux");
   function setDrop(sel,i){if(!sel||i<0||i>=sel.options.length)return;sel.selectedIndex=i;var w=sel.closest(".ddwrap");if(!w)return;var v=w.querySelector(".dd-btn .v");if(v)v.textContent=sel.options[i].textContent;w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o,idx){if(idx===i)o.setAttribute("aria-selected","true");else o.removeAttribute("aria-selected");});}
   function setDropId(sel,id){if(!sel)return;for(var i=0;i<sel.options.length;i++){if(sel.options[i].getAttribute("data-id")===id){setDrop(sel,i);return;}}}
   function dropId(sel){if(!sel||sel.selectedIndex<0)return null;return sel.options[sel.selectedIndex].getAttribute("data-id");}
+  function monLabel(i){return (lang==="en"?"Monitor ":"Монитор ")+(i+1);}
+  function buildMonitorDD(sel){
+    if(sel.closest(".ddwrap"))return;
+    enhanceSel(sel);
+    sel.closest(".ddwrap").querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.overlay_monitor=true;push();});});
+    RELABEL.push(function(){var w=sel.closest(".ddwrap");var dopts=w?w.querySelectorAll(".dd-menu .dd-opt"):[];for(var i=0;i<sel.options.length;i++){sel.options[i].textContent=monLabel(i);if(dopts[i])dopts[i].textContent=monLabel(i);}setDrop(sel,sel.selectedIndex<0?0:sel.selectedIndex);});
+  }
   function applyGeneral(d){
     loading=true; touched={};
     var ls=q(".seg-lang"); if(ls&&d.language!=null){var li=(d.language==="ru")?0:1; setSeg(ls,li); if(typeof setLang==="function")setLang(li===0?"ru":"en");}
     var ss=q('[data-set=subtitle_lines]'); if(ss&&d.subtitle_lines!=null){setSeg(ss,Math.max(0,Math.min(4,d.subtitle_lines|0)));}
     var wr=q('[data-range=overlay_width]'); if(wr&&d.overlay_width!=null){wr.value=d.overlay_width; var wv=q('[data-wval]'); if(wv)wv.textContent=(d.overlay_width|0)+" px";}
     var ms=q('[data-sel=overlay_monitor]'), mrow=q('[data-monitor-row]'), mc=(window.__lmaMonitors|0)||1;
-    if(ms&&mrow){ if(mc>1){mrow.hidden=false; if(ms.options.length!==mc){ms.replaceChildren(); for(var mi=0;mi<mc;mi++){var op=document.createElement("option"); op.value=mi; op.textContent=(mi===0?(lang==="en"?"Primary":"Основной"):(lang==="en"?("Monitor "+(mi+1)):("Монитор "+(mi+1)))); ms.appendChild(op);}} if(d.overlay_monitor!=null)ms.value=Math.max(0,Math.min(mc-1,d.overlay_monitor|0)); } else { mrow.hidden=true; } }
+    if(ms&&mrow){ if(mc>1){mrow.hidden=false; if(ms.options.length!==mc){ms.replaceChildren(); for(var mi=0;mi<mc;mi++){var op=document.createElement("option"); op.value=mi; op.textContent=monLabel(mi); ms.appendChild(op);} buildMonitorDD(ms);} setDrop(ms,(d.overlay_monitor!=null)?Math.max(0,Math.min(mc-1,d.overlay_monitor|0)):(ms.selectedIndex<0?0:ms.selectedIndex)); } else { mrow.hidden=true; } }
     var src=q('[data-set=source]'); if(src&&d.source!=null){setDrop(src,SRC_IDX[d.source]!=null?SRC_IDX[d.source]:1);}
     var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
@@ -939,8 +946,7 @@ renderKeys("linux");
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});
   var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});
   var wrEl=q('[data-range=overlay_width]'); if(wrEl)wrEl.addEventListener("input",function(){var wv=q('[data-wval]'); if(wv)wv.textContent=(parseInt(wrEl.value,10)||600)+" px"; if(loading)return;touched.overlay_width=true;push();});
-  var gcEl=q('[data-geom-center]'); if(gcEl)gcEl.addEventListener("click",function(){if(loading)return;touched.overlay_x=true;touched.overlay_y=true;push();});
-  var msEl=q('[data-sel=overlay_monitor]'); if(msEl)msEl.addEventListener("change",function(){if(loading)return;touched.overlay_monitor=true;push();});
+  var gcEl=q('[data-geom-center]'); if(gcEl){function gcTitle(){gcEl.title=lang==="en"?"Center":"Центрировать";}gcTitle();RELABEL.push(gcTitle);gcEl.addEventListener("click",function(){if(loading)return;touched.overlay_x=true;touched.overlay_y=true;push();});}
   document.querySelectorAll('[data-set=dictionaries] input[data-dict]').forEach(function(c){c.addEventListener("change",function(){if(loading)return;touched.dictionaries=true;push();});});
   document.querySelectorAll('[data-set=wait_for] input[name=strat]').forEach(function(r){r.addEventListener("change",function(){if(loading)return;touched.wait_for=true;push();});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
