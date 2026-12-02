@@ -1107,7 +1107,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
   var GW_MIN = 600, GW_MAX = 2000, gX = -1, gY = 14, gW = 700, dragging = false;
   function clampGeom() {
     var vw = window.innerWidth, vh = window.innerHeight;
-    gW = Math.max(GW_MIN, Math.min(gW, GW_MAX, vw - 8));
+    // width prefers GW_MIN..GW_MAX, but never wider than the window itself (vw-8),
+    // so a window narrower than GW_MIN just fills it instead of overflowing.
+    gW = Math.min(vw - 8, Math.max(GW_MIN, Math.min(gW, GW_MAX)));
     if (gX >= 0) gX = Math.max(0, Math.min(gX, vw - gW));
     gY = Math.max(0, Math.min(gY, vh - 40));
   }
