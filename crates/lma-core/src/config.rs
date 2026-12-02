@@ -335,6 +335,12 @@ pub struct OverlayConfig {
     pub width: u32,
     pub height: u32,
     pub top_margin: u32,
+
+    // panel position within the monitor work area, in CSS px. pos_x < 0 means
+    // "centered horizontally" (the default), otherwise it is the left edge.
+    pub pos_x: i32,
+    pub pos_y: i32,
+
     pub opacity: f32,
     pub font_size: f32,
     pub subtitle_lines: usize,
@@ -355,6 +361,8 @@ impl Default for OverlayConfig {
             width: 640,
             height: 420,
             top_margin: 48,
+            pos_x: -1,
+            pos_y: 14,
             opacity: 1.0,
             font_size: 14.0,
             subtitle_lines: 4,
@@ -400,6 +408,13 @@ pub struct HotkeyConfig {
     pub opacity_down: String,
     pub settings: String,
 
+    pub move_left: String,
+    pub move_right: String,
+    pub move_up: String,
+    pub move_down: String,
+    pub wider: String,
+    pub narrower: String,
+
     pub question: String,
 }
 
@@ -417,6 +432,12 @@ impl HotkeyConfig {
             "opacity_up" => &self.opacity_up,
             "opacity_down" => &self.opacity_down,
             "settings" => &self.settings,
+            "move_left" => &self.move_left,
+            "move_right" => &self.move_right,
+            "move_up" => &self.move_up,
+            "move_down" => &self.move_down,
+            "wider" => &self.wider,
+            "narrower" => &self.narrower,
             "question" => &self.question,
             _ => return None,
         })
@@ -435,6 +456,12 @@ impl HotkeyConfig {
             "opacity_up" => &mut self.opacity_up,
             "opacity_down" => &mut self.opacity_down,
             "settings" => &mut self.settings,
+            "move_left" => &mut self.move_left,
+            "move_right" => &mut self.move_right,
+            "move_up" => &mut self.move_up,
+            "move_down" => &mut self.move_down,
+            "wider" => &mut self.wider,
+            "narrower" => &mut self.narrower,
             "question" => &mut self.question,
             _ => return false,
         };
@@ -459,6 +486,14 @@ impl Default for HotkeyConfig {
             opacity_up: "<Control><Alt>bracketright".into(),
             opacity_down: "<Control><Alt>bracketleft".into(),
             settings: "<Control><Alt>comma".into(),
+            // opt-in: empty by default so they are not registered with the portal and do not
+            // change the approved shortcut set. bind one in settings to enable it.
+            move_left: String::new(),
+            move_right: String::new(),
+            move_up: String::new(),
+            move_down: String::new(),
+            wider: String::new(),
+            narrower: String::new(),
             question: "<Control><Alt>Return".into(),
         }
     }

@@ -41,6 +41,13 @@ pub enum Command {
     Settings,
     ResetView,
 
+    MoveLeft,
+    MoveRight,
+    MoveUp,
+    MoveDown,
+    Wider,
+    Narrower,
+
     ConfigureKeys,
 
     SuppressInput(bool),
@@ -79,6 +86,12 @@ impl Command {
             "opacity-down" => Self::OpacityDown,
             "settings" => Self::Settings,
             "reset-view" => Self::ResetView,
+            "move-left" => Self::MoveLeft,
+            "move-right" => Self::MoveRight,
+            "move-up" => Self::MoveUp,
+            "move-down" => Self::MoveDown,
+            "wider" => Self::Wider,
+            "narrower" => Self::Narrower,
             "configure-keys" => Self::ConfigureKeys,
             _ => return None,
         })
@@ -134,6 +147,12 @@ impl Command {
             Self::OpacityDown => "opacity-down",
             Self::Settings => "settings",
             Self::ResetView => "reset-view",
+            Self::MoveLeft => "move-left",
+            Self::MoveRight => "move-right",
+            Self::MoveUp => "move-up",
+            Self::MoveDown => "move-down",
+            Self::Wider => "wider",
+            Self::Narrower => "narrower",
             Self::ConfigureKeys => "configure-keys",
             Self::SuppressInput(_) => "suppress-input",
         }

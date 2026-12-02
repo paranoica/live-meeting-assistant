@@ -25,6 +25,8 @@ pub enum ShellEvent {
     Focus,
     Zoom(f32),
     Opacity(f32),
+    MoveOverlay(i32, i32),
+    ResizeOverlay(i32),
     ResetView,
     OpenSettings,
     OpenSetup,
@@ -426,6 +428,8 @@ struct AudioGuard {
 
 const ZOOM_STEP: f32 = 0.1;
 const OPACITY_STEP: f32 = 0.1;
+const MOVE_STEP: i32 = 20;
+const WIDTH_STEP: i32 = 20;
 
 fn open_settings(path: &std::path::Path) -> String {
     if !path.exists() {
@@ -457,7 +461,9 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
         trigger: trigger.clone(),
         command,
     };
-    vec![
+    // an empty trigger means the action is unbound: leave it out so it is not registered
+    // with the portal and does not change the approved shortcut set.
+    [
         s("ask", "Hint: answer the question just asked", &h.ask, Command::Ask),
         s("solve", "Solve the task on the screen", &h.solve, Command::Solve),
         s("toggle", "Show or hide the overlay", &h.toggle, Command::Toggle),
@@ -474,8 +480,17 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
             Command::OpacityDown,
         ),
         s("settings", "Open the settings", &h.settings, Command::Settings),
+        s("move_left", "Move the overlay left", &h.move_left, Command::MoveLeft),
+        s("move_right", "Move the overlay right", &h.move_right, Command::MoveRight),
+        s("move_up", "Move the overlay up", &h.move_up, Command::MoveUp),
+        s("move_down", "Move the overlay down", &h.move_down, Command::MoveDown),
+        s("wider", "Make the overlay wider", &h.wider, Command::Wider),
+        s("narrower", "Make the overlay narrower", &h.narrower, Command::Narrower),
         s("question", "Type a question to the model", &h.question, Command::OpenQuestion),
     ]
+    .into_iter()
+    .filter(|s| !s.trigger.is_empty())
+    .collect()
 }
 
 fn auto_available(cfg: &Config) -> bool {
@@ -584,6 +599,12 @@ impl Core {
             Command::ZoomOut => self.to_shell(ShellEvent::Zoom(-ZOOM_STEP)),
             Command::OpacityUp => self.to_shell(ShellEvent::Opacity(OPACITY_STEP)),
             Command::OpacityDown => self.to_shell(ShellEvent::Opacity(-OPACITY_STEP)),
+            Command::MoveLeft => self.to_shell(ShellEvent::MoveOverlay(-MOVE_STEP, 0)),
+            Command::MoveRight => self.to_shell(ShellEvent::MoveOverlay(MOVE_STEP, 0)),
+            Command::MoveUp => self.to_shell(ShellEvent::MoveOverlay(0, -MOVE_STEP)),
+            Command::MoveDown => self.to_shell(ShellEvent::MoveOverlay(0, MOVE_STEP)),
+            Command::Wider => self.to_shell(ShellEvent::ResizeOverlay(WIDTH_STEP)),
+            Command::Narrower => self.to_shell(ShellEvent::ResizeOverlay(-WIDTH_STEP)),
             Command::Settings => match &self.shell {
                 Some(_) => self.to_shell(ShellEvent::OpenSettings),
                 None => open_settings(&self.config_path),

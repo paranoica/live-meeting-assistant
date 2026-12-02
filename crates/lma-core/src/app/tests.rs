@@ -1429,6 +1429,26 @@ fn every_configured_hotkey_is_a_shortcut() {
     assert_eq!(unique.len(), ids.len());
 }
 
+#[test]
+fn unbound_actions_are_left_out_and_binding_one_adds_it() {
+    // move/resize ship unbound by default, so they must not be registered (that would change
+    // the portal's approved shortcut set and need re-approval).
+    let def = shortcuts(&crate::config::HotkeyConfig::default());
+    for id in ["move_left", "move_right", "move_up", "move_down", "wider", "narrower"] {
+        assert!(def.iter().all(|s| s.id != id), "{id} should be unbound by default");
+    }
+    // clearing an existing shortcut also drops it from the set.
+    let cleared = crate::config::HotkeyConfig { focus: String::new(), ..Default::default() };
+    assert!(shortcuts(&cleared).iter().all(|s| s.id != "focus"));
+    // binding move_left makes it a real shortcut with the right command.
+    let bound = crate::config::HotkeyConfig {
+        move_left: "<Control><Alt><Shift>Left".into(),
+        ..Default::default()
+    };
+    let s = shortcuts(&bound).into_iter().find(|s| s.id == "move_left").expect("move_left bound");
+    assert_eq!((s.command, s.trigger.as_str()), (Command::MoveLeft, "<Control><Alt><Shift>Left"));
+}
+
 fn turn(kind: AskKind, q: Option<&str>, a: &str) -> Turn {
     Turn {
         id: 0,
