@@ -273,7 +273,11 @@ fn window_region(rects: &[(i32, i32, i32, i32)]) -> gtk::cairo::Region {
 fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i32)]) {
     use gtk::prelude::WidgetExt;
     use tao::platform::unix::WindowExtUnix;
-    window.gtk_window().input_shape_combine_region(Some(&window_region(rects)));
+    let gw = window.gtk_window();
+    gw.input_shape_combine_region(Some(&window_region(rects)));
+    // gtk syncs the input shape to the wayland surface only on the next paint, and the transparent
+    // toplevel rarely paints on its own, so force one to apply the region (and fire the mutter hook).
+    gw.queue_draw();
 }
 
 fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {
