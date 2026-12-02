@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use lma_core::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
+use lma_core::config::{
+    AnswerFormat, AnswerLanguage, AudioSource, CARD_MAX, CARD_MIN, Config, WaitFor,
+};
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
@@ -41,13 +43,14 @@ fn system_info() -> &'static Value {
         let line = |file: &str, key: &str| {
             std::fs::read_to_string(file).ok().and_then(|s| {
                 s.lines().find_map(|l| {
-                    l.strip_prefix(key)
-                        .map(|v| v.trim().trim_start_matches(['=', ':']).trim().trim_matches('"').to_owned())
+                    l.strip_prefix(key).map(|v| {
+                        v.trim().trim_start_matches(['=', ':']).trim().trim_matches('"').to_owned()
+                    })
                 })
             })
         };
-        let os =
-            line("/etc/os-release", "PRETTY_NAME").unwrap_or_else(|| std::env::consts::OS.to_owned());
+        let os = line("/etc/os-release", "PRETTY_NAME")
+            .unwrap_or_else(|| std::env::consts::OS.to_owned());
         let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
         let cpu = match line("/proc/cpuinfo", "model name") {
             Some(m) => format!("{m} · {cores} cores"),
@@ -195,6 +198,9 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "profiles": settings.profiles.keys().collect::<Vec<_>>(),
         "language": cfg.overlay.language,
         "subtitle_lines": cfg.overlay.subtitle_lines,
+        "overlay_x": cfg.overlay.pos_x,
+        "overlay_y": cfg.overlay.pos_y,
+        "overlay_width": cfg.overlay.width,
         "source": cfg.audio.source,
         "context_secs": cfg.llm.context_secs,
         "screenshot": cfg.llm.screenshot,
@@ -248,6 +254,18 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     if let Some(n) = v.get("subtitle_lines").and_then(Value::as_u64) {
         let n = n as usize;
         s.subtitle_lines = (n != base.overlay.subtitle_lines).then_some(n);
+    }
+    if let Some(x) = v.get("overlay_x").and_then(Value::as_i64) {
+        let x = x as i32;
+        s.overlay_x = (x != base.overlay.pos_x).then_some(x);
+    }
+    if let Some(y) = v.get("overlay_y").and_then(Value::as_i64) {
+        let y = y as i32;
+        s.overlay_y = (y != base.overlay.pos_y).then_some(y);
+    }
+    if let Some(w) = v.get("overlay_width").and_then(Value::as_u64) {
+        let w = (w as u32).clamp(CARD_MIN.0, CARD_MAX);
+        s.overlay_width = (w != base.overlay.width).then_some(w);
     }
     if let Some(src) = v.get("source").cloned()
         && let Ok(src) = serde_json::from_value::<AudioSource>(src)
@@ -353,6 +371,20 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     Ok(s)
 }
 
+/// Persist the overlay panel geometry chosen by a live drag, a hotkey nudge or the
+/// settings pane. `x < 0` means "centered horizontally". Width is clamped to the
+/// card range so the merged config always validates. A value equal to the base
+/// config drops the override, keeping settings.toml minimal.
+pub fn save_geom(base: &Config, path: &Path, x: i32, y: i32, w: u32) -> anyhow::Result<Settings> {
+    let w = w.clamp(CARD_MIN.0, CARD_MAX);
+    let mut s = Settings::load(path);
+    s.overlay_x = (x != base.overlay.pos_x).then_some(x);
+    s.overlay_y = (y != base.overlay.pos_y).then_some(y);
+    s.overlay_width = (w != base.overlay.width).then_some(w);
+    s.save(path)?;
+    Ok(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +393,33 @@ mod tests {
         std::env::temp_dir()
             .join(format!("lma-bridge-{}-{name}", std::process::id()))
             .join("settings.toml")
+    }
+
+    #[test]
+    fn save_geom_stores_deltas_clamps_width_and_drops_defaults() {
+        let base = Config::default();
+        let path = tmp("geom");
+
+        // a non-default position and an over-max width: stored, width clamped to the card max.
+        let s = save_geom(&base, &path, 120, 40, 9000).unwrap();
+        assert_eq!(s.overlay_x, Some(120));
+        assert_eq!(s.overlay_y, Some(40));
+        assert_eq!(s.overlay_width, Some(CARD_MAX));
+        // and it must round-trip onto the config through merge.
+        let cfg = s.merged(&base).unwrap();
+        assert_eq!((cfg.overlay.pos_x, cfg.overlay.pos_y, cfg.overlay.width), (120, 40, CARD_MAX));
+
+        // values equal to the base config drop their overrides, keeping settings.toml minimal.
+        let s2 =
+            save_geom(&base, &path, base.overlay.pos_x, base.overlay.pos_y, base.overlay.width)
+                .unwrap();
+        assert_eq!(s2.overlay_x, None);
+        assert_eq!(s2.overlay_y, None);
+        assert_eq!(s2.overlay_width, None);
+
+        // a below-min width is clamped up, not rejected.
+        let s3 = save_geom(&base, &path, -1, 14, 10).unwrap();
+        assert_eq!(s3.overlay_width, Some(CARD_MIN.0));
     }
 
     #[test]
@@ -386,7 +445,11 @@ mod tests {
 
         let same = json!({ "engine": base.stt.engine, "words": base.stt.words }).to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
-        assert_eq!((s2.engine, s2.words), (None, None), "a value equal to the config is not an override");
+        assert_eq!(
+            (s2.engine, s2.words),
+            (None, None),
+            "a value equal to the config is not an override"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -418,8 +481,8 @@ mod tests {
         base.llm.providers = vec![prov("claude", "opus"), prov("ollama", "gemma")];
         base.llm.order = vec!["claude".into(), "ollama".into()];
         let path = tmp("models");
-        let page = json!({ "models": { "claude": "sonnet" }, "order": ["ollama", "claude"] })
-            .to_string();
+        let page =
+            json!({ "models": { "claude": "sonnet" }, "order": ["ollama", "claude"] }).to_string();
         let s = save_general(&base, &path, &page).unwrap();
         assert_eq!(s.models.get("claude").map(String::as_str), Some("sonnet"));
         assert_eq!(s.order, Some(vec!["ollama".to_owned(), "claude".to_owned()]));
@@ -493,7 +556,10 @@ mod tests {
         assert_eq!(gemma["vision"], true);
         assert!(gemma["size_gb"].is_number());
         let other = models.iter().find(|m| m["name"] == "qwen2.5:3b").unwrap();
-        assert_eq!(other["installed"], false, "a catalog model that is not pulled reads as missing");
+        assert_eq!(
+            other["installed"], false,
+            "a catalog model that is not pulled reads as missing"
+        );
 
         let mut no_local = Config::default();
         no_local.llm.providers = vec![prov("claude", "opus")];
@@ -530,8 +596,11 @@ mod tests {
         let base = Config::default();
         let path = tmp("general");
         let other_lang = if base.overlay.language == "ru" { "en" } else { "ru" };
-        let flip_src =
-            if base.audio.source == AudioSource::Mic { AudioSource::System } else { AudioSource::Mic };
+        let flip_src = if base.audio.source == AudioSource::Mic {
+            AudioSource::System
+        } else {
+            AudioSource::Mic
+        };
         let page = json!({
             "language": other_lang,
             "subtitle_lines": base.overlay.subtitle_lines + 1,
@@ -573,7 +642,8 @@ mod tests {
     fn current_general_json_carries_every_key_the_ui_reads() {
         let mut base = Config::default();
         base.llm.providers = vec![prov("claude", "opus")];
-        let v: Value = serde_json::from_str(&current_general_json(&base, &tmp("contract"))).unwrap();
+        let v: Value =
+            serde_json::from_str(&current_general_json(&base, &tmp("contract"))).unwrap();
         for key in [
             "language",
             "subtitle_lines",
@@ -624,8 +694,7 @@ mod tests {
     #[test]
     fn current_json_carries_the_effective_speech_config() {
         let base = Config::default();
-        let v: Value =
-            serde_json::from_str(&current_general_json(&base, &tmp("cur"))).unwrap();
+        let v: Value = serde_json::from_str(&current_general_json(&base, &tmp("cur"))).unwrap();
         assert_eq!(v["engine"], base.stt.engine);
         assert_eq!(v["speech_language"], base.stt.language);
         assert_eq!(v["show_drafts"], base.stt.show_drafts);

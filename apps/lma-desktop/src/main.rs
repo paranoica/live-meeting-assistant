@@ -30,6 +30,7 @@ enum UserEvent {
     Backend(String),
     Shell(ShellEvent),
     OverlayRects(String),
+    OverlayGeom(String),
     SettingsReady,
     SettingsSave(String),
     SettingsClose,
@@ -234,8 +235,8 @@ fn open_settings(
         } else if let Some(rest) = body.strip_prefix("rebind ")
             && let Some((id, accel)) = rest.split_once(' ')
         {
-            let _ = proxy
-                .send_event(UserEvent::SettingsRebind(id.to_owned(), accel.trim().to_owned()));
+            let _ =
+                proxy.send_event(UserEvent::SettingsRebind(id.to_owned(), accel.trim().to_owned()));
         } else if let Some(on) = body.strip_prefix("keys-capture ") {
             let _ = proxy.send_event(UserEvent::SettingsSuppress(on.trim() == "1"));
         }
@@ -287,6 +288,21 @@ fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {
             if let [x, y, w, h] = n[..] { Some((x, y, w, h)) } else { None }
         })
         .collect()
+}
+
+fn geom_script(x: i32, y: i32, w: u32) -> String {
+    format!("window.__lma.geom({{x:{x},y:{y},w:{w}}})")
+}
+
+/// Parse a `geom` IPC payload "x y w" (x/y signed, w unsigned). Returns None unless
+/// it is exactly three tokens that each parse into their type, so a stray token can
+/// never shift the triple's meaning.
+fn parse_geom(s: &str) -> Option<(i32, i32, u32)> {
+    let mut it = s.split_whitespace();
+    let x = it.next()?.parse().ok()?;
+    let y = it.next()?.parse().ok()?;
+    let w = it.next()?.parse().ok()?;
+    it.next().is_none().then_some((x, y, w))
 }
 
 fn view_script(opacity: f64, zoom: f64) -> String {
@@ -354,6 +370,7 @@ fn main() -> anyhow::Result<()> {
         .build()?;
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
+    let init_geom = (config.overlay.pos_x, config.overlay.pos_y, config.overlay.width);
     let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
     let stream_fast = config.overlay.stream_fast;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
@@ -363,7 +380,8 @@ fn main() -> anyhow::Result<()> {
             let text = match i % 4 {
                 1 => "Привет, это демо-строка для проверки анимаций".to_string(),
                 2 => "Вторая реплика, покороче".to_string(),
-                3 => "Третья строка — длиннее, чтобы проверить перенос и высоту баббла в панели".to_string(),
+                3 => "Третья строка — длиннее, чтобы проверить перенос и высоту баббла в панели"
+                    .to_string(),
                 _ => format!("Реплика номер {i}"),
             };
             hub.subtitle(Subtitle { id: i, who: None, text, draft: false, voice: None });
@@ -463,6 +481,8 @@ fn main() -> anyhow::Result<()> {
             let _ = ready_proxy.send_event(UserEvent::Ready);
         } else if let Some(r) = body.strip_prefix("rects ") {
             let _ = ready_proxy.send_event(UserEvent::OverlayRects(r.to_owned()));
+        } else if let Some(g) = body.strip_prefix("geom ") {
+            let _ = ready_proxy.send_event(UserEvent::OverlayGeom(g.to_owned()));
         } else if let Some(id) =
             body.strip_prefix("drop-turn ").and_then(|s| s.trim().parse::<u64>().ok())
         {
@@ -553,6 +573,8 @@ fn main() -> anyhow::Result<()> {
                     apply(&webview, &json);
                 }
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                let _ = webview
+                    .evaluate_script(&geom_script(init_geom.0, init_geom.1, init_geom.2));
                 let _ = webview.evaluate_script(&format!("window.__lma.subs({init_subs})"));
             }
             Event::UserEvent(UserEvent::Backend(json)) => {
@@ -574,6 +596,14 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(not(target_os = "linux"))]
                 let _ = r;
             }
+            Event::UserEvent(UserEvent::OverlayGeom(g)) => {
+                // the webview already applied the new geometry live; just persist it.
+                if let Some((x, y, w)) = parse_geom(&g)
+                    && let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, x, y, w)
+                {
+                    eprintln!("lma-desktop: save geom: {e:#}");
+                }
+            }
             Event::UserEvent(UserEvent::SettingsReady) => {
                 if let Some((w, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
@@ -587,6 +617,11 @@ fn main() -> anyhow::Result<()> {
                     Ok(s) => {
                         let n = s.subtitle_lines.unwrap_or(base_ui.overlay.subtitle_lines);
                         let _ = webview.evaluate_script(&format!("window.__lma.subs({n})"));
+                        // geometry set from the settings pane must reach the overlay live.
+                        let gx = s.overlay_x.unwrap_or(base_ui.overlay.pos_x);
+                        let gy = s.overlay_y.unwrap_or(base_ui.overlay.pos_y);
+                        let gw = s.overlay_width.unwrap_or(base_ui.overlay.width);
+                        let _ = webview.evaluate_script(&geom_script(gx, gy, gw));
                         let _ = settings_tx.try_send(s);
                     }
                     Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
@@ -613,6 +648,17 @@ fn main() -> anyhow::Result<()> {
                 zoom = 1.0;
                 opacity = init_opacity;
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                // "reset size" also returns the panel to its default position and width.
+                let (dx, dy, dw) =
+                    (base_ui.overlay.pos_x, base_ui.overlay.pos_y, base_ui.overlay.width);
+                if let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, dx, dy, dw) {
+                    eprintln!("lma-desktop: reset geom: {e:#}");
+                }
+                let _ = webview.evaluate_script(&geom_script(dx, dy, dw));
+                if let Some((_, wv)) = &settings {
+                    let json = settings_bridge::current_general_json(&base_ui, &settings_path);
+                    let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                }
             }
             Event::UserEvent(UserEvent::SettingsResetAll) => {
                 let s = Settings::default();
@@ -624,6 +670,11 @@ fn main() -> anyhow::Result<()> {
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
                 let _ = webview
                     .evaluate_script(&format!("window.__lma.subs({})", base_ui.overlay.subtitle_lines));
+                let _ = webview.evaluate_script(&geom_script(
+                    base_ui.overlay.pos_x,
+                    base_ui.overlay.pos_y,
+                    base_ui.overlay.width,
+                ));
                 let _ = settings_tx.try_send(s);
                 if let Some((_, wv)) = &settings {
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
@@ -1045,10 +1096,22 @@ fn main() -> anyhow::Result<()> {
                     zoom = (zoom + d as f64).clamp(0.5, 2.0);
                     let _ = webview.evaluate_script(&view_script(opacity, zoom));
                 }
+                ShellEvent::MoveOverlay(dx, dy) => {
+                    let _ = webview.evaluate_script(&format!("window.__lma.nudge({dx},{dy},0)"));
+                }
+                ShellEvent::ResizeOverlay(dw) => {
+                    let _ = webview.evaluate_script(&format!("window.__lma.nudge(0,0,{dw})"));
+                }
                 ShellEvent::ResetView => {
                     opacity = init_opacity;
                     zoom = 1.0;
                     let _ = webview.evaluate_script(&view_script(opacity, zoom));
+                    let (dx, dy, dw) =
+                        (base_ui.overlay.pos_x, base_ui.overlay.pos_y, base_ui.overlay.width);
+                    if let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, dx, dy, dw) {
+                        eprintln!("lma-desktop: reset geom: {e:#}");
+                    }
+                    let _ = webview.evaluate_script(&geom_script(dx, dy, dw));
                 }
                 other => eprintln!("lma-desktop: shell event not handled yet: {other:?}"),
             },
@@ -1066,12 +1129,32 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::synth_env;
+    use super::{parse_geom, synth_env};
 
     #[test]
     fn distinct_names_get_distinct_envs_even_when_tails_collapse() {
         assert_ne!(synth_env("my-llm"), synth_env("my_llm"));
         assert_ne!(synth_env("тест"), synth_env("прод"));
         assert_eq!(synth_env("local"), synth_env("local"));
+    }
+
+    #[test]
+    fn parse_geom_reads_a_well_formed_triple() {
+        assert_eq!(parse_geom("120 40 800"), Some((120, 40, 800)));
+        // a centered panel reports a negative x
+        assert_eq!(parse_geom("-1 14 640"), Some((-1, 14, 640)));
+    }
+
+    #[test]
+    fn parse_geom_rejects_malformed_or_out_of_range() {
+        assert_eq!(parse_geom(""), None);
+        assert_eq!(parse_geom("120 40"), None);
+        assert_eq!(parse_geom("120 40 800 9"), None);
+        assert_eq!(parse_geom("a b c"), None);
+        // a negative width does not fit u32
+        assert_eq!(parse_geom("0 0 -5"), None);
+        // a non-numeric token must reject, not get skipped so the rest shifts into place
+        assert_eq!(parse_geom("1 2 bad 999"), None);
+        assert_eq!(parse_geom("1 bad 999"), None);
     }
 }
