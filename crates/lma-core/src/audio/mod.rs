@@ -167,6 +167,23 @@ fn format_pod() -> anyhow::Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
+// Silero VAD knobs, exposed so the STT benchmark can sweep endpointing (stutter/pause tuning).
+// Defaults equal the shipped values, so `Cutter::new` behaves exactly as before.
+#[derive(Clone, Copy, Debug)]
+pub struct VadTune {
+    pub threshold: f32,
+    pub min_silence: f32,
+    pub min_speech: f32,
+    pub max_speech: f32,
+    pub pad_secs: f32,
+}
+
+impl Default for VadTune {
+    fn default() -> Self {
+        Self { threshold: 0.5, min_silence: 0.5, min_speech: 0.25, max_speech: 15.0, pad_secs: 0.2 }
+    }
+}
+
 pub enum Cutter {
     Loud(utter::Utterer),
     #[cfg(feature = "sherpa")]
@@ -175,15 +192,19 @@ pub enum Cutter {
 
 impl Cutter {
     pub fn new(silence_dbfs: f32, silero: Option<&std::path::Path>) -> Self {
+        Self::tuned(silence_dbfs, silero, VadTune::default())
+    }
+
+    pub fn tuned(silence_dbfs: f32, silero: Option<&std::path::Path>, tune: VadTune) -> Self {
         #[cfg(feature = "sherpa")]
         if let Some(model) = silero {
-            match vad::Silero::new(model) {
+            match vad::Silero::tuned(model, tune) {
                 Ok(v) => return Self::Silero(Box::new(v)),
                 Err(e) => tracing::warn!("{e:#}; cutting speech by loudness"),
             }
         }
         #[cfg(not(feature = "sherpa"))]
-        let _ = silero;
+        let _ = (silero, tune);
         Self::Loud(utter::Utterer::new(silence_dbfs))
     }
 

@@ -77,6 +77,7 @@ pub struct Options {
 
     pub cut: String,
     pub threads: i32,
+    pub vad_tune: crate::audio::VadTune,
 }
 
 #[cfg(feature = "whisper")]
@@ -142,7 +143,7 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
         let rate = crate::audio::SAMPLE_RATE as f32;
         let segments: Vec<(usize, usize)> = match o.cut.as_str() {
             "offline" => vad
-                .segments_from_samples(utterances(), &audio)
+                .segments_from_samples(utterances(&o.vad_tune), &audio)
                 .context("voice activity detection")?
                 .map(|seg| {
                     let a = ((seg.start / 100.0 * rate) as usize).min(audio.len());
@@ -152,8 +153,11 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
 
             live => {
                 let model = models_dir().join("silero_vad.onnx");
-                let mut cut =
-                    crate::audio::Cutter::new(-45.0, (live == "silero").then_some(&*model));
+                let mut cut = crate::audio::Cutter::tuned(
+                    -45.0,
+                    (live == "silero").then_some(&*model),
+                    o.vad_tune,
+                );
                 anyhow::ensure!(cut.is_silero() == (live == "silero"), "Silero did not load");
                 let mut out: Vec<_> = audio.chunks(320).flat_map(|c| cut.push(c)).collect();
                 out.extend(cut.flush());
@@ -215,19 +219,183 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
     Ok(())
 }
 
+// Score every `<clip>.<tag>.txt` transcript in `clips` against its `<clip>.txt` reference in
+// `texts`, using the same WER/CER as the live harness. Lets transcripts produced by external
+// engines (gigastt, parakeet-rs) be compared on one metric. The `<tag>` may contain dots.
+pub fn score(clips: &std::path::Path, texts: &std::path::Path) -> anyhow::Result<()> {
+    use std::collections::BTreeMap;
+
+    let mut entries: Vec<_> =
+        std::fs::read_dir(clips)?.filter_map(Result::ok).map(|e| e.path()).collect();
+    entries.sort();
+    let mut rows: Vec<(String, String, f64, f64)> = Vec::new();
+    for p in entries {
+        if p.extension().and_then(|x| x.to_str()) != Some("txt") {
+            continue;
+        }
+        let file = p.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let stem = file.strip_suffix(".txt").unwrap_or(file);
+        let Some((name, tag)) = stem.split_once('.') else { continue };
+        if tag.is_empty() {
+            continue;
+        }
+        let Ok(reference) = std::fs::read_to_string(texts.join(format!("{name}.txt"))) else {
+            continue;
+        };
+        if reference.trim().is_empty() {
+            continue;
+        }
+        let hyp = std::fs::read_to_string(&p).unwrap_or_default();
+        rows.push((
+            name.to_owned(),
+            tag.to_owned(),
+            crate::wer::wer(&reference, &hyp) * 100.0,
+            crate::wer::cer(&reference, &hyp) * 100.0,
+        ));
+    }
+    anyhow::ensure!(
+        !rows.is_empty(),
+        "no `<clip>.<tag>.txt` transcripts with a non-empty reference in {}",
+        texts.display()
+    );
+    rows.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    println!("{:<12} {:<42} {:>6} {:>6}", "clip", "engine", "WER", "CER");
+    for (name, tag, w, c) in &rows {
+        println!("{name:<12} {tag:<42} {w:>5.1}% {c:>5.1}%");
+    }
+    let mut agg: BTreeMap<String, (f64, f64, usize)> = BTreeMap::new();
+    for (_, tag, w, c) in &rows {
+        let e = agg.entry(tag.clone()).or_default();
+        e.0 += w;
+        e.1 += c;
+        e.2 += 1;
+    }
+    println!("\n{:<42} {:>6} {:>6}", "engine (mean)", "WER", "CER");
+    for (tag, (w, c, n)) in &agg {
+        println!("{tag:<42} {:>5.1}% {:>5.1}%  n={n}", w / *n as f64, c / *n as f64);
+    }
+    Ok(())
+}
+
+// Streaming benchmark for an online transducer (e.g. the Nemotron streaming model). `o.model`
+// points at the extracted model DIRECTORY. The recognizer's own endpointing splits utterances,
+// so this path ignores the VAD knobs. Writes the joined final transcript and reports WER/RTF.
+#[cfg(all(feature = "whisper", feature = "sherpa"))]
+pub fn run_online(o: &Options) -> anyhow::Result<()> {
+    use std::time::Instant;
+
+    use anyhow::Context;
+    use sherpa_onnx::{OnlineRecognizer, OnlineRecognizerConfig};
+
+    let dir = &o.model;
+    let enc = dir.join("encoder.int8.onnx");
+    let dec = dir.join("decoder.int8.onnx");
+    let joiner = dir.join("joiner.int8.onnx");
+    let tokens = dir.join("tokens.txt");
+    for p in [&enc, &dec, &joiner, &tokens] {
+        anyhow::ensure!(
+            p.exists(),
+            "missing {} (point --model at the extracted model dir)",
+            p.display()
+        );
+    }
+    let mut cfg = OnlineRecognizerConfig {
+        decoding_method: Some("greedy_search".into()),
+        enable_endpoint: true,
+        rule1_min_trailing_silence: 2.4,
+        rule2_min_trailing_silence: 1.2,
+        rule3_min_utterance_length: 20.0,
+        ..Default::default()
+    };
+    cfg.model_config.transducer.encoder = Some(enc.to_string_lossy().into_owned());
+    cfg.model_config.transducer.decoder = Some(dec.to_string_lossy().into_owned());
+    cfg.model_config.transducer.joiner = Some(joiner.to_string_lossy().into_owned());
+    cfg.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
+    cfg.model_config.num_threads = o.threads;
+    cfg.model_config.provider = Some("cpu".into());
+
+    let load = Instant::now();
+    let rec = OnlineRecognizer::create(&cfg).context("create online recognizer")?;
+    let tag = dir.file_name().and_then(|s| s.to_str()).unwrap_or("online").to_owned();
+    println!("online model {} loaded in {:.1} s", dir.display(), load.elapsed().as_secs_f32());
+
+    let mut wavs: Vec<_> = std::fs::read_dir(&o.dir)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+        .collect();
+    wavs.sort();
+    anyhow::ensure!(!wavs.is_empty(), "no .wav files in {}", o.dir.display());
+    let rate = crate::audio::SAMPLE_RATE as f32;
+    println!("{:<10} {:>6} {:>6} {:>7} {:>6}  lang", "file", "WER", "CER", "audio", "RTF");
+    for wav in wavs {
+        let name = wav.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
+        let reference = match std::fs::read_to_string(o.texts.join(format!("{name}.txt"))) {
+            Ok(t) => t,
+            Err(_) => {
+                println!("{name:<10} skipped: no {name}.txt in {}", o.texts.display());
+                continue;
+            }
+        };
+        let audio = read_wav(&std::fs::read(&wav)?).with_context(|| wav.display().to_string())?;
+        let stream = rec.create_stream();
+        if o.language != "auto" {
+            stream.set_option("language", &o.language);
+        }
+        let mut heard: Vec<String> = Vec::new();
+        let mut collect = |s: &sherpa_onnx::OnlineStream| {
+            if let Some(r) = rec.get_result(s)
+                && !r.text.trim().is_empty()
+            {
+                heard.push(r.text.trim().to_owned());
+            }
+        };
+        let began = Instant::now();
+        let chunk = ((rate * 0.1) as usize).max(1);
+        for part in audio.chunks(chunk) {
+            stream.accept_waveform(crate::audio::SAMPLE_RATE as i32, part);
+            while rec.is_ready(&stream) {
+                rec.decode(&stream);
+            }
+            if rec.is_endpoint(&stream) {
+                collect(&stream);
+                rec.reset(&stream);
+            }
+        }
+        stream.input_finished();
+        while rec.is_ready(&stream) {
+            rec.decode(&stream);
+        }
+        collect(&stream);
+        let took = began.elapsed();
+        let text = heard.join(" ");
+        std::fs::write(o.dir.join(format!("{name}.{tag}.txt")), &text)?;
+        let secs = audio.len() as f32 / rate;
+        println!(
+            "{name:<10} {:>5.1}% {:>5.1}% {:>6.1}s {:>6.2}  {}",
+            crate::wer::wer(&reference, &text) * 100.0,
+            crate::wer::cer(&reference, &text) * 100.0,
+            secs,
+            took.as_secs_f32() / secs.max(0.001),
+            o.language,
+        );
+    }
+    Ok(())
+}
+
 #[cfg(feature = "whisper")]
 fn models_dir() -> std::path::PathBuf {
     crate::config::Config::data_dir().join("models")
 }
 
 #[cfg(feature = "whisper")]
-fn utterances() -> whisper_rs::WhisperVadParams {
+fn utterances(tune: &crate::audio::VadTune) -> whisper_rs::WhisperVadParams {
     let mut p = whisper_rs::WhisperVadParams::new();
-    p.set_threshold(0.5);
-    p.set_min_speech_duration(250);
-    p.set_min_silence_duration(500);
-    p.set_max_speech_duration(15.0);
-    p.set_speech_pad(100);
+    p.set_threshold(tune.threshold);
+    p.set_min_speech_duration((tune.min_speech * 1000.0) as i32);
+    p.set_min_silence_duration((tune.min_silence * 1000.0) as i32);
+    p.set_max_speech_duration(tune.max_speech);
+    p.set_speech_pad((tune.pad_secs * 1000.0) as i32);
     p
 }
 

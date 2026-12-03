@@ -1,17 +1,17 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
+use super::VadTune;
 use super::utter::Utterance;
 
 const RATE: usize = crate::audio::SAMPLE_RATE as usize;
-
-const PAD: usize = RATE / 5;
 
 const HISTORY: usize = RATE * 40;
 
 pub struct Silero {
     vad: sherpa_onnx::VoiceActivityDetector,
 
+    pad: usize,
     history: VecDeque<f32>,
     base: u64,
 
@@ -20,14 +20,18 @@ pub struct Silero {
 
 impl Silero {
     pub fn new(model: &Path) -> anyhow::Result<Self> {
+        Self::tuned(model, VadTune::default())
+    }
+
+    pub fn tuned(model: &Path, tune: VadTune) -> anyhow::Result<Self> {
         let config = sherpa_onnx::VadModelConfig {
             silero_vad: sherpa_onnx::SileroVadModelConfig {
                 model: Some(model.to_string_lossy().into_owned()),
-                threshold: 0.5,
-                min_silence_duration: 0.5,
-                min_speech_duration: 0.25,
+                threshold: tune.threshold,
+                min_silence_duration: tune.min_silence,
+                min_speech_duration: tune.min_speech,
                 window_size: 512,
-                max_speech_duration: 15.0,
+                max_speech_duration: tune.max_speech,
             },
             sample_rate: RATE as i32,
             num_threads: 1,
@@ -36,7 +40,8 @@ impl Silero {
         let vad = sherpa_onnx::VoiceActivityDetector::create(&config, 60.0).ok_or_else(|| {
             anyhow::anyhow!("cannot load the Silero VAD model {}", model.display())
         })?;
-        Ok(Self { vad, history: VecDeque::with_capacity(HISTORY), base: 0, emitted_to: 0 })
+        let pad = (tune.pad_secs.max(0.0) * RATE as f32) as usize;
+        Ok(Self { vad, pad, history: VecDeque::with_capacity(HISTORY), base: 0, emitted_to: 0 })
     }
 
     pub fn push(&mut self, samples: &[f32]) -> Vec<Utterance> {
@@ -68,8 +73,9 @@ impl Silero {
 
     fn cut(&self, start: u64, end: u64, speech: &[f32]) -> Utterance {
         let fed = self.base + self.history.len() as u64;
-        let from = start.saturating_sub(PAD as u64).max(self.base).max(self.emitted_to.min(start));
-        let to = (end + PAD as u64).min(fed);
+        let pad = self.pad as u64;
+        let from = start.saturating_sub(pad).max(self.base).max(self.emitted_to.min(start));
+        let to = (end + pad).min(fed);
         if from > start || to < end {
             return Utterance { start, audio: speech.to_vec() };
         }

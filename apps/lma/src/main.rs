@@ -180,6 +180,15 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
         }
         #[cfg(feature = "whisper")]
         "bench-stt" => bench_stt(rest),
+        "score-stt" => {
+            let clips = rest.first().map(PathBuf::from).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "usage: lma score-stt <clips-dir> [refs-dir] (refs default to clips-dir)"
+                )
+            })?;
+            let texts = rest.get(1).map(PathBuf::from).unwrap_or_else(|| clips.clone());
+            bench::score(&clips, &texts)
+        }
         #[cfg(feature = "whisper")]
         "stt-worker" => stt::worker::serve(),
 
@@ -235,6 +244,7 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
         engine: "whisper".into(),
         cut: "offline".into(),
         threads: 4,
+        vad_tune: lma_core::audio::VadTune::default(),
     };
     let mut it = args.iter();
     let mut dir = None;
@@ -256,12 +266,20 @@ fn bench_stt(args: &[String]) -> anyhow::Result<()> {
             "--engine" => o.engine = value()?,
             "--threads" => o.threads = value()?.parse()?,
             "--cut" => o.cut = value()?,
+            "--vad-threshold" => o.vad_tune.threshold = value()?.parse()?,
+            "--vad-min-silence" => o.vad_tune.min_silence = value()?.parse()?,
+            "--vad-min-speech" => o.vad_tune.min_speech = value()?.parse()?,
+            "--vad-max-speech" => o.vad_tune.max_speech = value()?.parse()?,
+            "--vad-pad" => o.vad_tune.pad_secs = value()?.parse()?,
             _ if a.starts_with("--") => anyhow::bail!("unknown flag {a}"),
             _ => dir = Some(PathBuf::from(a)),
         }
     }
     o.dir = dir.ok_or_else(|| anyhow::anyhow!("which directory of .wav files?"))?;
-    bench::run(&o)
+    match o.engine.as_str() {
+        "online" | "nemotron" => bench::run_online(&o),
+        _ => bench::run(&o),
+    }
 }
 
 fn setup() -> anyhow::Result<()> {
