@@ -134,6 +134,9 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .thinking{display:flex;gap:4px;padding:5px 0 3px}
 .thinking i{width:5px;height:5px;border-radius:50%;background:var(--faint);animation:bob 1.3s ease-in-out infinite}
 .thinking i:nth-child(2){animation-delay:.18s}.thinking i:nth-child(3){animation-delay:.36s}
+.readrow{display:flex;align-items:center;gap:8px;padding:2px 0 8px;color:var(--faint);font-size:14px}
+.readrow .thinking{padding:0}
+.readrow[hidden]{display:none}
 
 .md p{margin:0 0 9px}.md p:last-child{margin:0}
 .md h1,.md h2,.md h3{font-size:13.5px;font-weight:600;color:var(--fg);margin:12px 0 6px}
@@ -214,6 +217,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
       </div>
     </div>
     <div id="subs"></div>
+    <div class="readrow" id="readrow" hidden><span class="thinking"><i></i><i></i><i></i></span><span class="readlab">Читаю экран</span></div>
     <div class="answers" id="answers"></div>
   </div><div class="wgrip" title="Ширина панели (в фокусе)"></div></div>
 
@@ -294,7 +298,8 @@ html.lma-warmup #splash{display:flex;opacity:0}
     "Удалить эту реплику": "Delete this line", "Подсказка по этой реплике": "Hint on this line",
     "Решить по этой реплике": "Solve on this line", "Я": "Me", "С": "They",
     "Проверка окружения": "Checking the environment", "Загрузка распознавания речи": "Loading speech recognition",
-    "Подготовка модели ответов": "Preparing the answer model", "Проверка облачных моделей": "Checking cloud models", "Готово": "Done"
+    "Подготовка модели ответов": "Preparing the answer model", "Проверка облачных моделей": "Checking cloud models", "Готово": "Done",
+    "Читаю экран": "Reading screen"
   };
   function tr(s) { return (L && s != null && DICT[s] != null) ? DICT[s] : s; }
   function localize() {
@@ -998,7 +1003,14 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (!s) return;
     document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
     applyHotkeys(s.hotkeys);
-    renderSubs(); renderAnswers(); updateEmpty(); tick();
+    renderSubs(); renderAnswers(); updateEmpty(); tick(); renderReading();
+  }
+  // the "reading screen" pill shows while a screenshot grab is in flight. the backend sets
+  // status "reading" only then and clears it at ask_begin, so the pill drops the moment the
+  // answer card starts. a finished answer from a previous ask may still sit below it.
+  function renderReading() {
+    var r = $("readrow"); if (!r) return;
+    r.hidden = !(s && s.status === "reading" && !s.answering);
   }
 
   function emptyState(st) {
@@ -1060,12 +1072,12 @@ html.lma-warmup #splash{display:flex;opacity:0}
       case "answer_start":
         if (!s) return;
         s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; s.first_token_ms = null;
-        renderAnswerBody(); updateEmpty();
+        s.status = ""; renderAnswerBody(); renderReading(); updateEmpty();
         return;
       case "answer_delta": if (s) { s.answer += u.text; streamDelta(u.text); } return;
-      case "answer_end": if (s) { s.answering = false; renderAnswerBody(); } return;
-      case "status": if (s) s.status = u.text; return;
-      case "error": if (s) { s.error = u.text; s.answering = false; renderAnswerBody(); } return;
+      case "answer_end": if (s) { s.answering = false; renderAnswerBody(); renderReading(); } return;
+      case "status": if (s) { s.status = u.text; renderReading(); } return;
+      case "error": if (s) { s.error = u.text; s.answering = false; renderAnswerBody(); renderReading(); } return;
       case "boot": applyBoot(u.boot); return;
     }
   }

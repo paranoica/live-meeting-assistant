@@ -139,6 +139,7 @@ fn reset_conversation(s: &mut ViewState) {
     s.question = None;
     s.show_question = false;
     s.first_token_ms = None;
+    s.status.clear();
 }
 
 impl Hub {
@@ -291,6 +292,7 @@ impl Hub {
             s.error = None;
             s.answering = true;
             s.provider = None;
+            s.status.clear();
             s.kind = Some(kind);
             s.question = question.map(str::to_owned);
             s.show_question = question.is_some() || kind == AskKind::Solve;
@@ -413,6 +415,23 @@ mod tests {
 
     fn lines(hub: &Hub) -> Vec<(u64, String, bool)> {
         hub.snapshot().subtitles.into_iter().map(|s| (s.id, s.text, s.draft)).collect()
+    }
+
+    #[test]
+    fn ask_begin_clears_a_pending_reading_status() {
+        let hub = Hub::new(3);
+        hub.status("reading");
+        assert_eq!(hub.snapshot().status, "reading");
+        hub.ask_begin(AskKind::Solve, None, true);
+        assert_eq!(hub.snapshot().status, "", "the reading pill must drop when the card takes over");
+    }
+
+    #[test]
+    fn clearing_the_conversation_drops_a_pending_reading_status() {
+        let hub = Hub::new(3);
+        hub.status("reading");
+        hub.new_conversation();
+        assert_eq!(hub.snapshot().status, "", "a clear during a grab must not leave the pill up");
     }
 
     #[test]

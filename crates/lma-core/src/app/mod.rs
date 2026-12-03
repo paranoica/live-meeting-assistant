@@ -920,8 +920,12 @@ impl Core {
                 }
             }
             let upto = last_id.load(Ordering::SeqCst);
+            let will_shoot = may_shoot && llm.screenshot && router.wants_image();
+            if will_shoot {
+                hub.status("reading");
+            }
             let shot = async {
-                if !(may_shoot && llm.screenshot && router.wants_image()) {
+                if !will_shoot {
                     return None;
                 }
                 match portal.as_ref() {
@@ -938,7 +942,7 @@ impl Core {
             if !current() {
                 return;
             }
-            let image = may_shoot && llm.screenshot && router.wants_image();
+            let image = will_shoot;
             let job = AskJob {
                 kind,
                 find_question,
