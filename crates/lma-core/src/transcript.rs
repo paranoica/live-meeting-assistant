@@ -111,34 +111,51 @@ impl Transcript {
     }
 
     pub fn take_echo(&mut self, id: u64) -> Option<u64> {
-        const SLACK: Duration = Duration::from_millis(700);
-        let seg = &self.segments[self.find(id)?];
-
+        let i = self.find(id)?;
+        let seg = &self.segments[i];
         if seg.text.starts_with("[speech ") {
             return None;
         }
-
-        let inside = |me: &Segment, them: &Segment| {
-            let from = me.at.max(them.at.saturating_sub(Duration::from_millis(200)));
-            let to = me.end.min(them.end + SLACK);
-            let long = me.end.saturating_sub(me.at).max(Duration::from_millis(100));
-            to.saturating_sub(from) * 5 >= long * 3
-        };
-        let echo_of = |me: &Segment, them: &Segment| {
-            me.who == Some(Speaker::Me)
-                && them.who == Some(Speaker::Them)
-                && inside(me, them)
-                && repeats(&me.text, &them.text)
-        };
         let echo = match seg.who {
-            Some(Speaker::Me) => self.segments.iter().any(|t| echo_of(seg, t)).then_some(seg.id),
-            Some(Speaker::Them) => self.segments.iter().find(|m| echo_of(m, seg)).map(|m| m.id),
+            Some(Speaker::Me) => self.echoes_call(seg).then_some(id),
+            // A freshly arrived system piece can complete the overlap for a mic copy that did
+            // not yet have enough of the turn against it to read as echo. Only copies this piece
+            // overlaps in time can have their union changed by it; the rest were judged on
+            // arrival.
+            Some(Speaker::Them) => {
+                let mine: Vec<Segment> = self
+                    .segments
+                    .iter()
+                    .filter(|m| m.who == Some(Speaker::Me) && overlaps(m, seg))
+                    .cloned()
+                    .collect();
+                mine.iter().find(|m| self.echoes_call(m)).map(|m| m.id)
+            }
             None => None,
         }?;
         self.segments.retain(|s| s.id != echo);
         self.echoes.retain(|e| e + KEPT_MAX as u64 > echo);
         self.echoes.insert(echo);
         Some(echo)
+    }
+
+    // Does this mic segment just repeat the other side heard at the same moment? The other
+    // side's turn is often cut into several system-channel pieces while the mic hears it as one,
+    // so match the mic text against the union of every system segment that overlaps it in time,
+    // not against any single piece.
+    fn echoes_call(&self, me: &Segment) -> bool {
+        if me.who != Some(Speaker::Me) {
+            return false;
+        }
+        let them: Vec<&Segment> = self
+            .segments
+            .iter()
+            .filter(|s| s.who == Some(Speaker::Them) && overlaps(me, s))
+            .collect();
+        // The mic may echo one system piece, or span several that the channels cut apart. Match
+        // it against each piece on its own (so a copy of one sentence is not diluted by the rest
+        // of the turn) and against their union (so a copy of the whole turn is caught at all).
+        them.iter().any(|t| echo_match(me, std::slice::from_ref(t))) || echo_match(me, &them)
     }
 
     pub fn drafts(&self, upto: u64) -> Vec<(u64, String)> {
@@ -223,6 +240,36 @@ impl Transcript {
         out.push_str(&lines.join("\n"));
         out
     }
+}
+
+// The system piece leads the mic echo a little and can run on a little longer, so give its start
+// some lead and its end some slack when testing whether a mic segment sits over it in time.
+const ECHO_LEAD: Duration = Duration::from_millis(200);
+const ECHO_SLACK: Duration = Duration::from_millis(700);
+
+fn overlaps(me: &Segment, them: &Segment) -> bool {
+    let from = me.at.max(them.at.saturating_sub(ECHO_LEAD));
+    let to = me.end.min(them.end + ECHO_SLACK);
+    to > from
+}
+
+// Does the mic segment sit over these system pieces in time and repeat their words? The pieces
+// are treated as one span of speech, so pass one piece to test a single sentence or several to
+// test a whole turn.
+fn echo_match(me: &Segment, them: &[&Segment]) -> bool {
+    let (Some(span_at), Some(span_end)) =
+        (them.iter().map(|t| t.at).min(), them.iter().map(|t| t.end).max())
+    else {
+        return false;
+    };
+    let from = me.at.max(span_at.saturating_sub(ECHO_LEAD));
+    let to = me.end.min(span_end + ECHO_SLACK);
+    let long = me.end.saturating_sub(me.at).max(Duration::from_millis(100));
+    if to.saturating_sub(from) * 5 < long * 3 {
+        return false;
+    }
+    let union = them.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+    repeats(&me.text, &union)
 }
 
 fn repeats(mine: &str, theirs: &str) -> bool {
@@ -522,6 +569,58 @@ mod tests {
         assert_eq!(tr.len(), 5);
         heard(&mut tr, 6, Speaker::Me, 30, 31, "Да");
         assert_eq!(tr.take_echo(6), Some(6), "a short phrase repeated whole");
+    }
+
+    #[test]
+    fn a_long_mic_echo_spanning_two_call_segments_is_dropped() {
+        // the other side's turn is one piece on the mic but two on the system channel; no single
+        // system piece covers enough of the mic text, their union does.
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Them, 10, 13, "Я знаю сколько я туда принёс");
+        heard(&mut tr, 2, Speaker::Them, 13, 17, "вот туда я занёс пятьсот тысяч");
+        heard(
+            &mut tr,
+            3,
+            Speaker::Me,
+            10,
+            17,
+            "я знаю сколько я туда принёс вот туда я занёс полторы тысячи",
+        );
+        assert_eq!(tr.take_echo(3), Some(3), "the mic copy spanning both system pieces is echo");
+        assert_eq!(tr.len(), 2, "both real system pieces stay");
+
+        // the second system piece arrives after the mic copy and completes the union.
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Them, 10, 13, "Я знаю сколько я туда принёс");
+        heard(
+            &mut tr,
+            2,
+            Speaker::Me,
+            10,
+            17,
+            "я знаю сколько я туда принёс вот туда я занёс полторы тысячи",
+        );
+        assert_eq!(tr.take_echo(2), None, "not yet: only the first piece is in");
+        heard(&mut tr, 3, Speaker::Them, 13, 17, "вот туда я занёс пятьсот тысяч");
+        assert_eq!(tr.take_echo(3), Some(2), "the second piece completes the union, the copy goes");
+    }
+
+    #[test]
+    fn a_mic_echo_of_only_the_first_call_piece_is_still_dropped() {
+        // the system turn is two sentences; the mic echoes only the first and lags a touch into
+        // the second. The union of both is too long to match, but the first piece alone does.
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Them, 10, 13, "как бы вы спроектировали сокращатель ссылок");
+        heard(
+            &mut tr,
+            2,
+            Speaker::Them,
+            13,
+            17,
+            "расскажите про кеширование базу данных индексы шардинг",
+        );
+        heard(&mut tr, 3, Speaker::Me, 10, 14, "как бы вы спроектировали сокращатель ссылок");
+        assert_eq!(tr.take_echo(3), Some(3), "the mic copy of the first piece is echo");
     }
 
     #[test]
