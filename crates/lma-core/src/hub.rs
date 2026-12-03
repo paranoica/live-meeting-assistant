@@ -423,7 +423,11 @@ mod tests {
         hub.status("reading");
         assert_eq!(hub.snapshot().status, "reading");
         hub.ask_begin(AskKind::Solve, None, true);
-        assert_eq!(hub.snapshot().status, "", "the reading pill must drop when the card takes over");
+        assert_eq!(
+            hub.snapshot().status,
+            "",
+            "the reading pill must drop when the card takes over"
+        );
     }
 
     #[test]
