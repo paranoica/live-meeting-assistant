@@ -275,9 +275,14 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
     let hub = Hub::new(8);
     let voices: VoiceLoad =
         (Box::new(|| Some(Box::new(ByLength) as Box<dyn crate::voices::Print>)), prints());
-    let (lanes, heard_rx, _t) =
-        start_lanes(fake("final", 100), Some(fake("draft", 0)), Some(voices), &hub, Vec::new())
-            .unwrap();
+    let (lanes, heard_rx, _t) = start_lanes(
+        fake("final", 100),
+        Some(fake("draft", 0)),
+        Some(Voicing::Titanet(voices)),
+        &hub,
+        Vec::new(),
+    )
+    .unwrap();
     let r = rig(fake("x", 0), None);
     let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
     tokio::spawn(take_heard(heard_rx, feed.listener()));
@@ -309,7 +314,8 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
         let voices: VoiceLoad =
             (Box::new(|| Some(Box::new(ByLength) as Box<dyn crate::voices::Print>)), prints());
         let (lanes, heard_rx, _t) =
-            start_lanes(fake("final", 50), draft, Some(voices), &hub, Vec::new()).unwrap();
+            start_lanes(fake("final", 50), draft, Some(Voicing::Titanet(voices)), &hub, Vec::new())
+                .unwrap();
         let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
         tokio::spawn(take_heard(heard_rx, feed.listener()));
         hand_over(&feed, Some(Speaker::Them), Duration::from_secs(40), vec![0.1; 3200]);

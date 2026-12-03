@@ -130,9 +130,15 @@ pub(super) fn start_recognisers(
     } else {
         load(fin)
     };
-    let voices = crate::voices::model_path(cfg).map(|model| -> VoiceLoad {
+    let titanet = crate::voices::model_path(cfg).map(|model| -> VoiceLoad {
         (Box::new(move || crate::voices::load(&model)), prints.clone())
     });
+    let voices = match crate::diar::paths(cfg) {
+        Some((bin, sortformer, titanet_model)) => {
+            Some(Voicing::Diar { bin, sortformer, titanet: titanet_model, prints: prints.clone() })
+        }
+        None => titanet.map(Voicing::Titanet),
+    };
     start_lanes(fin, draft.map(load), voices, hub, after)
 }
 
@@ -160,12 +166,25 @@ pub(super) type VoiceLoad = (
     Arc<Mutex<crate::voices::Prints>>,
 );
 
+// How the other side's voices get numbered: the in-process titanet voice prints, or the
+// out-of-process Sortformer sidecar (which still uses the titanet model to keep speaker identity
+// across windows), with the plain titanet prints kept as a fallback if the child cannot start.
+pub(super) enum Voicing {
+    Titanet(VoiceLoad),
+    Diar {
+        bin: std::path::PathBuf,
+        sortformer: std::path::PathBuf,
+        titanet: std::path::PathBuf,
+        prints: Arc<Mutex<crate::voices::Prints>>,
+    },
+}
+
 pub(super) type Engine = (String, Box<dyn FnOnce() -> anyhow::Result<Box<dyn Hear>> + Send>);
 
 pub(super) fn start_lanes(
     fin: Engine,
     draft: Option<Engine>,
-    voices: Option<VoiceLoad>,
+    voices: Option<Voicing>,
     hub: &Hub,
     after: Vec<std::thread::JoinHandle<()>>,
 ) -> anyhow::Result<Started> {
@@ -215,22 +234,78 @@ pub(super) fn start_lanes(
 }
 
 pub(super) fn spawn_voices(
-    (load, prints): VoiceLoad,
+    voicing: Voicing,
     jobs: std::sync::mpsc::Receiver<Job>,
     heard: mpsc::Sender<Msg>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
-    Ok(std::thread::Builder::new().name("lma-voices".into()).spawn(move || {
-        let Some(model) = load() else { return };
-        while let Ok(job) = jobs.recv() {
-            let print = model.print(&job.audio);
-            let voice = prints.lock().expect("voices lock").place(print.as_deref());
-            if let Some(voice) = voice
-                && heard.blocking_send(Msg::Voice { id: job.id, voice }).is_err()
-            {
-                return;
+    Ok(std::thread::Builder::new().name("lma-voices".into()).spawn(move || match voicing {
+        Voicing::Titanet((load, prints)) => {
+            if let Some(model) = load() {
+                run_titanet(model.as_ref(), &prints, &jobs, &heard);
+            }
+        }
+        Voicing::Diar { bin, sortformer, titanet, prints } => {
+            let embedder = crate::voices::load(&titanet);
+            match crate::diar::Sidecar::spawn(&bin, &sortformer) {
+                Ok(mut side) => match embedder {
+                    Some(e) => {
+                        tracing::info!(sidecar = %bin.display(), "live speaker diarization is on");
+                        run_diar(&mut side, e.as_ref(), &jobs, &heard);
+                    }
+                    None => tracing::warn!(
+                        "diarization needs the voice model; the call's voices are not told apart"
+                    ),
+                },
+                Err(e) => {
+                    tracing::warn!("diarization sidecar: {e:#}; voice prints instead");
+                    if let Some(model) = embedder {
+                        run_titanet(model.as_ref(), &prints, &jobs, &heard);
+                    }
+                }
             }
         }
     })?)
+}
+
+fn run_titanet(
+    model: &dyn crate::voices::Print,
+    prints: &Mutex<crate::voices::Prints>,
+    jobs: &std::sync::mpsc::Receiver<Job>,
+    heard: &mpsc::Sender<Msg>,
+) {
+    while let Ok(job) = jobs.recv() {
+        let print = model.print(&job.audio);
+        let voice = prints.lock().expect("voices lock").place(print.as_deref());
+        if let Some(voice) = voice
+            && heard.blocking_send(Msg::Voice { id: job.id, voice }).is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn run_diar(
+    side: &mut crate::diar::Sidecar,
+    embedder: &dyn crate::voices::Print,
+    jobs: &std::sync::mpsc::Receiver<Job>,
+    heard: &mpsc::Sender<Msg>,
+) {
+    let mut state = crate::diar::DiarState::default();
+    while let Ok(job) = jobs.recv() {
+        let at = (job.at.as_secs_f64() * f64::from(SAMPLE_RATE)) as u64;
+        match crate::diar::tag(&mut state, side, embedder, at, &job.audio) {
+            Ok(Some(voice)) => {
+                if heard.blocking_send(Msg::Voice { id: job.id, voice }).is_err() {
+                    return;
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!("diarization stopped: {e:#}; the call's voices are not told apart");
+                return;
+            }
+        }
+    }
 }
 
 fn gain_for_stt(audio: &[f32]) -> std::borrow::Cow<'_, [f32]> {

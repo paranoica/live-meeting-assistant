@@ -66,6 +66,12 @@ pub struct SttConfig {
 
     pub voices: bool,
 
+    pub diar: bool,
+
+    pub diar_bin: Option<PathBuf>,
+
+    pub diar_model: Option<PathBuf>,
+
     pub vad: String,
 
     pub gpu: bool,
@@ -98,6 +104,9 @@ impl Default for SttConfig {
             show_drafts: true,
             vad: if cfg!(feature = "sherpa") { "silero" } else { "loudness" }.into(),
             voices: true,
+            diar: false,
+            diar_bin: None,
+            diar_model: None,
             gpu: true,
             threads: 2,
             silence_dbfs: -45.0,
