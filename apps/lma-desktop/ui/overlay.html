@@ -627,7 +627,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (x.who) {
       w.style.display = "";
       if (x.who === "me") { w.className = "who me"; b._wl.textContent = tr("Я"); }
-      else { var n = x.voice || 0; w.className = "who " + (n ? "v" + Math.min(n, 2) : "v1"); b._wl.textContent = (n && s.voices > 1) ? String(n) : tr("С"); }
+      // the other side is shown by voice number; before diarization answers it reads as 1, so a
+      // single speaker stays "1" with no label-to-number flicker.
+      else { var n = x.voice || 1; w.className = "who v" + Math.min(n, 2); b._wl.textContent = String(n); }
     } else w.style.display = "none";
   }
   function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
