@@ -467,6 +467,10 @@ pub(super) struct Listener {
     pub(super) show_drafts: Arc<AtomicBool>,
     pub(super) left: Left,
     pub(super) journal: Arc<Mutex<Option<crate::session::Journal>>>,
+
+    // The drafts lane carries growing live partials (not whole-utterance hybrid drafts), so their
+    // text is stabilised before it is shown.
+    pub(super) live: bool,
 }
 
 impl Feed {
@@ -479,13 +483,35 @@ impl Feed {
             show_drafts: self.show_drafts.clone(),
             left: self.lanes.left.clone(),
             journal: self.journal.clone(),
+            live: self.lanes.live,
         }
     }
+}
+
+// LocalAgreement for live text: `state` is (previous decode's words, words already shown). Keep
+// only the leading words the last two decodes agree on, and never shrink what was shown, so the
+// line grows steadily instead of flickering as the recogniser re-decodes the growing buffer. The
+// final line replaces it in full.
+pub(super) fn stabilise(state: &mut (Vec<String>, Vec<String>), raw: &str) -> String {
+    let (prev, shown) = state;
+    let hyp: Vec<String> = raw.split_whitespace().map(str::to_owned).collect();
+    let agreed = prev.iter().zip(&hyp).take_while(|(a, b)| a == b).count();
+    // Extend the shown prefix only when the new agreement keeps every word already shown, so a
+    // committed word is frozen (the final line corrects it later) rather than flickering.
+    if agreed > shown.len() && hyp[..shown.len()] == shown[..] {
+        *shown = hyp[..agreed].to_vec();
+    }
+    *prev = hyp;
+    shown.join(" ")
 }
 
 pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
     const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
     let mut last_auto: Option<Instant> = None;
+    // Per live id: the previous decode's words and the words already shown, for stabilising the
+    // growing live text (see `stabilise`). Empty unless the drafts lane carries live partials.
+    let mut live_words: std::collections::HashMap<u64, (Vec<String>, Vec<String>)> =
+        std::collections::HashMap::new();
     while let Some(msg) = heard.recv().await {
         // Settle the utterance in the transcript. It returns the lines to show (one, or several
         // when a Them line splits by speaker), the echoed lines to drop, and whether this came
@@ -507,12 +533,19 @@ pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
                 let (segs, echoes) = {
                     let mut tr = feed.transcript.lock().expect("transcript lock");
                     let made = if h.pass == Pass::Draft && !h.promote {
-                        tr.draft(h.id, h.at, h.who, h.text.as_deref().unwrap_or_default()).is_some()
+                        let raw = h.text.as_deref().unwrap_or_default();
+                        let text = if feed.live {
+                            stabilise(live_words.entry(h.id).or_default(), raw)
+                        } else {
+                            raw.to_owned()
+                        };
+                        tr.draft(h.id, h.at, h.who, &text).is_some()
                     } else {
                         let made = tr.confirm(h.id, h.at, h.who, h.text.as_deref()).is_some();
                         if h.pass == Pass::Final {
                             tr.set_words(h.id, h.words);
                         }
+                        live_words.remove(&h.id);
                         made
                     };
                     tr.ended(h.id, h.end);

@@ -1292,12 +1292,13 @@ async fn live_text_shows_a_draft_while_speaking_then_the_final_replaces_it() {
     let (flush, flush_rx) = mpsc::channel(1);
     tokio::spawn(pipeline(rx, flush_rx, true, (mic, system), feed));
 
-    // stream ~5s of real speech in 0.1s blocks, pacing the sends so the pipeline task runs
-    // between them; after the recording's lead-in the VAD hears speech and the live cadence sends
-    // a partial before the phrase is cut (the first phrase runs well past 5s)
-    for chunk in audio[..SAMPLE_RATE as usize * 5].chunks(1600) {
+    // stream speech from inside the first question (skip the recording's silent lead-in) in 0.1s
+    // blocks at real time, so the VAD hears speech at once and the live cadence (wall-clock, every
+    // ~0.7s) fires several partials; two agreeing decodes then surface the stabilised draft
+    let rate = SAMPLE_RATE as usize;
+    for chunk in audio[rate * 4..rate * 9].chunks(1600) {
         tx.send((Channel::System, chunk.to_vec())).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     r.until("a live draft appears while speaking", |r| {
         r.lines().iter().any(|(_, t, draft)| *draft && t == "черновик")
@@ -1337,6 +1338,7 @@ async fn a_live_partial_that_looks_like_an_echo_does_not_drop_the_real_final() {
         show_drafts: Arc::new(AtomicBool::new(true)),
         left,
         journal: Arc::default(),
+        live: false,
     };
     let (tx, rx) = mpsc::channel::<Msg>(16);
     tokio::spawn(take_heard(rx, listener));
@@ -1377,6 +1379,32 @@ async fn a_live_partial_that_looks_like_an_echo_does_not_drop_the_real_final() {
         Some(answer),
         "an early echo-looking partial must not suppress the real answer: {:?}",
         tr.render(10_000)
+    );
+}
+
+#[test]
+fn live_text_grows_only_on_agreement_and_never_shrinks() {
+    let mut st = (Vec::new(), Vec::new());
+    assert_eq!(stabilise(&mut st, "я"), "", "one decode is not yet trusted");
+    assert_eq!(stabilise(&mut st, "я не"), "я", "'я' agreed across two decodes");
+    assert_eq!(stabilise(&mut st, "я не знаю"), "я не");
+    // the recogniser revises the last word; the shown prefix must neither shrink nor flip
+    assert_eq!(stabilise(&mut st, "я не знал"), "я не");
+    // once the next decode confirms it, the word is added
+    assert_eq!(stabilise(&mut st, "я не знал об"), "я не знал");
+}
+
+#[test]
+fn live_text_never_flips_an_already_shown_word() {
+    let mut st = (Vec::new(), Vec::new());
+    assert_eq!(stabilise(&mut st, "один два"), "");
+    assert_eq!(stabilise(&mut st, "один два"), "один два", "committed after two agreeing decodes");
+    // the recogniser revises word 2 and then holds the revision for two decodes
+    assert_eq!(stabilise(&mut st, "один три четыре"), "один два", "a revision is not shown");
+    assert_eq!(
+        stabilise(&mut st, "один три четыре"),
+        "один два",
+        "a shown word is frozen, never flipped to the revision"
     );
 }
 
@@ -1424,6 +1452,7 @@ async fn a_replaced_recogniser_and_its_listener_end() {
         show_drafts: Arc::new(AtomicBool::new(true)),
         left: lanes.left.clone(),
         journal: Arc::default(),
+        live: false,
     };
     let listening = tokio::spawn(take_heard(heard_rx, listener));
     drop(lanes);
