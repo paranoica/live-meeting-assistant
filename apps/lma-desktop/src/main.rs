@@ -20,7 +20,7 @@ const APP_ID_DEV: &str = "io.github.dev.LmaDev";
 type Rect = (i32, i32, i32, i32);
 type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
 
-const OVERLAY_HTML: &str = include_str!("../ui/overlay.html");
+const OVERLAY_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/overlay.html"));
 const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
 const I18N_RU: &str = include_str!("../ui/i18n/ru.json");
 const I18N_EN: &str = include_str!("../ui/i18n/en.json");

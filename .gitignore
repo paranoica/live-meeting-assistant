@@ -1,6 +1,8 @@
 __pycache__/
 .ruff_cache/
 
+/apps/lma-desktop/ui/node_modules/
+
 /apps/lma/target/
 /apps/mutter-patch/build/
 /apps/mutter-patch/src/
