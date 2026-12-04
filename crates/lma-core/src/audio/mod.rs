@@ -168,7 +168,9 @@ fn format_pod() -> anyhow::Result<Vec<u8>> {
 }
 
 // Silero VAD knobs, exposed so the STT benchmark can sweep endpointing (stutter/pause tuning).
-// Defaults equal the shipped values, so `Cutter::new` behaves exactly as before.
+// `max_speech` caps how long a run of speech grows before it is cut even without a pause; a long
+// cap turns a monologue into one slab that arrives late, so it stays short enough that a line
+// shows up promptly. The benchmark passes its own tune, so sweeps are unaffected.
 #[derive(Clone, Copy, Debug)]
 pub struct VadTune {
     pub threshold: f32,
@@ -180,7 +182,7 @@ pub struct VadTune {
 
 impl Default for VadTune {
     fn default() -> Self {
-        Self { threshold: 0.5, min_silence: 0.5, min_speech: 0.25, max_speech: 15.0, pad_secs: 0.2 }
+        Self { threshold: 0.5, min_silence: 0.35, min_speech: 0.25, max_speech: 7.0, pad_secs: 0.2 }
     }
 }
 
