@@ -629,7 +629,18 @@ pub(super) async fn pipeline(
     loop {
         tokio::select! {
             block = rx.recv() => {
-                let Some((channel, samples)) = block else { break };
+                let Some((channel, samples)) = block else {
+                    // Capture stopped (paused or shut down): cut the speech in progress into finals
+                    // so a live draft does not stay grey forever with no final to replace it.
+                    for (cut, who, run) in
+                        [(&mut mic, me, &mut mic_run), (&mut system, them, &mut sys_run)]
+                    {
+                        for u in cut.flush() {
+                            finalise(&feed, run, who, u);
+                        }
+                    }
+                    break;
+                };
                 if let Some(j) = feed.journal.lock().expect("journal lock").as_mut() {
                     j.sound(channel, &samples);
                 }

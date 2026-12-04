@@ -1320,6 +1320,52 @@ async fn live_text_shows_a_draft_while_speaking_then_the_final_replaces_it() {
 }
 
 #[tokio::test]
+async fn stopping_capture_mid_draft_finalises_the_grey_draft() {
+    let (Some(sv), Some(audio)) = (silero_model(), interview_ru()) else {
+        return eprintln!("no silero model or recording, skipped");
+    };
+    let r = rig(fake("x", 0), None);
+    let hub = r.hub.clone();
+    let (lanes, heard_rx, _t) =
+        start_lanes(fake("ФИНАЛ", 0), Some(fake("черновик", 0)), None, &hub, Vec::new(), true)
+            .unwrap();
+    let feed = Feed { lanes, ..r.feed.clone() };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    let left = feed.lanes.left.clone();
+    let last_id = feed.last_id.clone();
+    let mic = Cutter::new(-45.0, Some(&sv));
+    let system = Cutter::new(-45.0, Some(&sv));
+    let (tx, rx) = mpsc::channel::<Block>(64);
+    let (_flush, flush_rx) = mpsc::channel(1);
+    tokio::spawn(pipeline(rx, flush_rx, true, (mic, system), feed));
+
+    let rate = SAMPLE_RATE as usize;
+    for chunk in audio[rate * 4..rate * 9].chunks(1600) {
+        tx.send((Channel::System, chunk.to_vec())).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    r.until("a live draft appears while speaking", |r| {
+        r.lines().iter().any(|(_, t, draft)| *draft && t == "черновик")
+    })
+    .await;
+    let draft_id = r.lines().iter().find(|(_, t, d)| *d && t == "черновик").unwrap().0;
+
+    // pause: dropping the sender closes the capture channel, exactly as pausing the recording does
+    drop(tx);
+    let upto = last_id.load(Ordering::SeqCst);
+    settle(&left, upto, WaitFor::Final, Instant::now() + Duration::from_secs(2)).await;
+    r.until("the stopped draft is finalised, not left grey", |r| {
+        r.lines().iter().any(|(id, t, d)| *id == draft_id && !*d && t == "ФИНАЛ")
+    })
+    .await;
+    assert!(
+        !r.lines().iter().any(|(_, _, d)| *d),
+        "no grey draft is left hanging after capture stops: {:?}",
+        r.lines()
+    );
+}
+
+#[tokio::test]
 async fn a_live_partial_that_looks_like_an_echo_does_not_drop_the_real_final() {
     let hub = Hub::new(8);
     let transcript = Arc::new(Mutex::new(Transcript::default()));
