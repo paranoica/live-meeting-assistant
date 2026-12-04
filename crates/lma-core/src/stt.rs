@@ -956,6 +956,58 @@ pub mod sherpa {
             let words = words_of(&tokens, &[0.0, 0.5, 1.0]);
             assert_eq!(words, vec![(0.0, "a".to_owned()), (1.0, "b".to_owned())]);
         }
+
+        // Live-text (step 2) cost probe: how long parakeet takes to decode a growing buffer, and
+        // what re-decoding it every STEP seconds over one utterance adds up to. Not an assertion;
+        // it prints a table. `cargo test -p lma-core --lib -- --ignored --nocapture
+        // parakeet_decode_latency_by_buffer_length --test-threads=1`.
+        #[test]
+        #[ignore = "needs the parakeet model and ~/lma-bench recordings; prints timings"]
+        fn parakeet_decode_latency_by_buffer_length() {
+            let rate = crate::audio::SAMPLE_RATE as usize;
+            let dir = crate::config::Config::data_dir()
+                .join("models")
+                .join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8");
+            let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+            if !dir.exists() {
+                return eprintln!("no parakeet model at {}, skipped", dir.display());
+            }
+            const STEP: f32 = 0.7;
+            const MAX: f32 = 7.0;
+            let mut sherpa = Sherpa::new(&dir, 2).expect("parakeet loads");
+            let _ = sherpa.hear(&vec![0.0; rate / 2]); // warm
+
+            for clip in ["interview_en", "interview_ru"] {
+                let path = home.join(format!("lma-bench/{clip}.wav"));
+                let Ok(bytes) = std::fs::read(&path) else {
+                    eprintln!("no {}, skipped", path.display());
+                    continue;
+                };
+                let audio = crate::bench::read_wav(&bytes).unwrap();
+                // a mid-clip speech region, so the buffer is real speech, not leading silence
+                let from = (2.0 * rate as f32) as usize;
+                let window = &audio[from..(from + (MAX * rate as f32) as usize).min(audio.len())];
+                eprintln!("\n== {clip}: parakeet decode vs buffer length (2 threads, CPU) ==");
+                let mut cumulative = 0u128;
+                let mut secs = STEP;
+                while secs <= MAX + 1e-3 {
+                    let n = ((secs * rate as f32) as usize).min(window.len());
+                    let t = std::time::Instant::now();
+                    let _ = sherpa.hear(&window[..n]).unwrap();
+                    let ms = t.elapsed().as_millis();
+                    cumulative += ms;
+                    eprintln!(
+                        "  buffer {secs:>4.1}s -> decode {ms:>5} ms  (RTF {:.2})",
+                        ms as f32 / (secs * 1000.0)
+                    );
+                    secs += STEP;
+                }
+                eprintln!(
+                    "  re-decoding every {STEP}s over a {MAX}s utterance: {cumulative} ms of CPU \
+                     total; one final {MAX}s decode alone is the last row above"
+                );
+            }
+        }
     }
 }
 
