@@ -64,13 +64,14 @@ pub(super) struct Heard {
     pub(super) at: Duration,
     pub(super) end: Duration,
     pub(super) text: Option<String>,
+    pub(super) words: Vec<(f32, String)>,
     pub(super) promote: bool,
 }
 
 pub(super) enum Msg {
     Heard(Heard),
 
-    Voice { id: u64, voice: u8 },
+    Voice { id: u64, tag: crate::transcript::VoiceTag },
 }
 
 #[derive(Default)]
@@ -277,7 +278,12 @@ fn run_titanet(
         let print = model.print(&job.audio);
         let voice = prints.lock().expect("voices lock").place(print.as_deref());
         if let Some(voice) = voice
-            && heard.blocking_send(Msg::Voice { id: job.id, voice }).is_err()
+            && heard
+                .blocking_send(Msg::Voice {
+                    id: job.id,
+                    tag: crate::transcript::VoiceTag::Whole(voice),
+                })
+                .is_err()
         {
             return;
         }
@@ -294,8 +300,8 @@ fn run_diar(
     while let Ok(job) = jobs.recv() {
         let at = (job.at.as_secs_f64() * f64::from(SAMPLE_RATE)) as u64;
         match crate::diar::tag(&mut state, side, embedder, at, &job.audio) {
-            Ok(Some(voice)) => {
-                if heard.blocking_send(Msg::Voice { id: job.id, voice }).is_err() {
+            Ok(Some(tag)) => {
+                if heard.blocking_send(Msg::Voice { id: job.id, tag }).is_err() {
                     return;
                 }
             }
@@ -386,12 +392,14 @@ pub(super) fn spawn_recogniser(
         while let Some(job) = first.take().or_else(|| jobs.recv().ok()) {
             let t = Instant::now();
             let audio = gain_for_stt(&job.audio);
-            let text = engine.as_mut().and_then(|e| match e.hear(&audio) {
-                Ok(h) => {
+            let mut words: Vec<(f32, String)> = Vec::new();
+            let text = match engine.as_mut().map(|e| e.hear(&audio)) {
+                Some(Ok(h)) => {
                     tracing::info!(?pass, ms = t.elapsed().as_millis(), chars = h.text.chars().count(), "heard");
+                    words = h.words;
                     Some(h.text).filter(|t| !t.trim().is_empty())
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     tracing::warn!(?pass, "recognition failed: {e:#}");
                     #[cfg(feature = "whisper")]
                     if !told && e.downcast_ref::<crate::stt::worker::Stopped>().is_some() {
@@ -405,7 +413,8 @@ pub(super) fn spawn_recogniser(
                     }
                     None
                 }
-            });
+                None => None,
+            };
 
             let keeps_draft = pass == Pass::Final && left.draft_up.load(Ordering::SeqCst);
             if text.is_none() && !keeps_draft {
@@ -428,6 +437,7 @@ pub(super) fn spawn_recogniser(
                 at: job.at,
                 end,
                 text,
+                words,
                 promote: job.promote,
             };
             if heard.blocking_send(Msg::Heard(h)).is_err() {
@@ -466,55 +476,73 @@ pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
     const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
     let mut last_auto: Option<Instant> = None;
     while let Some(msg) = heard.recv().await {
-        let h = match msg {
-            Msg::Heard(h) => h,
-            Msg::Voice { id, voice } => {
-                let seg = feed.transcript.lock().expect("transcript lock").voice(id, voice);
-                if let Some(seg) =
-                    seg.filter(|s| !s.draft || feed.show_drafts.load(Ordering::Relaxed))
-                {
-                    feed.hub.subtitle(subtitle(&seg));
+        // Settle the utterance in the transcript. It returns the lines to show (one, or several
+        // when a Them line splits by speaker), the echoed lines to drop, and whether this came
+        // from the recogniser: a recogniser line that is final gets journaled and may trigger an
+        // auto-ask, while a late voice tag only refreshes the live view, it does not re-journal
+        // or re-ask.
+        let (segs, echoes, from_heard) = match msg {
+            Msg::Voice { id, tag } => {
+                let mut tr = feed.transcript.lock().expect("transcript lock");
+                tr.voices(id, tag);
+                let segs = tr.resolve(id);
+                let echoes: Vec<u64> = segs.iter().filter_map(|s| tr.take_echo(s.id)).collect();
+                (segs, echoes, false)
+            }
+            Msg::Heard(h) => {
+                let (segs, echoes) = {
+                    let mut tr = feed.transcript.lock().expect("transcript lock");
+                    let made = if h.pass == Pass::Draft && !h.promote {
+                        tr.draft(h.id, h.at, h.who, h.text.as_deref().unwrap_or_default()).is_some()
+                    } else {
+                        let made = tr.confirm(h.id, h.at, h.who, h.text.as_deref()).is_some();
+                        if h.pass == Pass::Final {
+                            tr.set_words(h.id, h.words);
+                        }
+                        made
+                    };
+                    tr.ended(h.id, h.end);
+                    if made {
+                        let segs = tr.resolve(h.id);
+                        let echoes = segs.iter().filter_map(|s| tr.take_echo(s.id)).collect();
+                        (segs, echoes)
+                    } else {
+                        (Vec::new(), Vec::new())
+                    }
+                };
+                if h.pass == Pass::Final {
+                    feed.left.finals.done(h.id);
                 }
-                continue;
+                feed.left.drafts.done(h.id);
+                (segs, echoes, true)
             }
         };
-        let (seg, echo) = {
-            let mut tr = feed.transcript.lock().expect("transcript lock");
-            let seg = if h.pass == Pass::Draft && !h.promote {
-                tr.draft(h.id, h.at, h.who, h.text.as_deref().unwrap_or_default())
-            } else {
-                tr.confirm(h.id, h.at, h.who, h.text.as_deref())
-            };
-            tr.ended(h.id, h.end);
-            let echo = seg.as_ref().and_then(|s| tr.take_echo(s.id));
-            (seg, echo)
-        };
 
-        if h.pass == Pass::Final {
-            feed.left.finals.done(h.id);
+        for echo in &echoes {
+            feed.hub.drop_subtitle(*echo);
         }
-        feed.left.drafts.done(h.id);
-        if let Some(echo) = echo {
-            feed.hub.drop_subtitle(echo);
-        }
-        let Some(seg) = seg.filter(|s| echo != Some(s.id)) else { continue };
-        if seg.draft && !feed.show_drafts.load(Ordering::Relaxed) {
-            continue;
-        }
-        feed.hub.subtitle(subtitle(&seg));
-        if !seg.draft
-            && let Some(j) = feed.journal.lock().expect("journal lock").as_mut()
-        {
-            j.line(seg.id, seg.at, seg.who, seg.voice, &seg.text);
-        }
-        if !seg.draft
-            && seg.who != Some(Speaker::Me)
-            && feed.auto.load(Ordering::Relaxed)
-            && looks_like_question(&seg.text)
-            && last_auto.is_none_or(|t| t.elapsed() >= AUTO_COOLDOWN)
-        {
-            last_auto = Some(Instant::now());
-            let _ = feed.commands.try_send(Command::Ask);
+        let mut asked = false;
+        for seg in segs.into_iter().filter(|s| !echoes.contains(&s.id)) {
+            if seg.draft && !feed.show_drafts.load(Ordering::Relaxed) {
+                continue;
+            }
+            feed.hub.subtitle(subtitle(&seg));
+            if seg.draft || !from_heard {
+                continue;
+            }
+            if let Some(j) = feed.journal.lock().expect("journal lock").as_mut() {
+                j.line(seg.id, seg.at, seg.who, seg.voice, &seg.text);
+            }
+            if !asked
+                && seg.who != Some(Speaker::Me)
+                && feed.auto.load(Ordering::Relaxed)
+                && looks_like_question(&seg.text)
+                && last_auto.is_none_or(|t| t.elapsed() >= AUTO_COOLDOWN)
+            {
+                last_auto = Some(Instant::now());
+                asked = true;
+                let _ = feed.commands.try_send(Command::Ask);
+            }
         }
     }
 }
@@ -575,7 +603,9 @@ pub(super) async fn pipeline(
 }
 
 pub(super) fn hand_over(feed: &Feed, who: Option<Speaker>, at: Duration, audio: Vec<f32>) {
-    let id = feed.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    // Leave the reserved low bits clear so this utterance can later split into per-speaker child
+    // lines whose ids still sort before the next utterance's base.
+    let id = (feed.next_id.fetch_add(1, Ordering::SeqCst) + 1) << crate::transcript::SUB_BITS;
     give(&feed.lanes, id, who, at, audio.into());
 
     feed.last_id.fetch_max(id, Ordering::SeqCst);

@@ -71,7 +71,7 @@ struct Fake {
 impl Hear for Fake {
     fn hear(&mut self, _: &[f32]) -> anyhow::Result<crate::stt::Heard> {
         std::thread::sleep(self.delay);
-        Ok(crate::stt::Heard { text: self.text.into(), lang: None })
+        Ok(crate::stt::Heard { text: self.text.into(), lang: None, words: Vec::new() })
     }
 }
 
@@ -180,8 +180,8 @@ impl Rig {
 async fn the_draft_shows_first_and_the_final_text_takes_its_place() {
     let r = rig(fake("Redis упал", 150), Some(fake("Рейдис упал", 0)));
     r.say(Some(Speaker::Them));
-    r.until("draft", |r| r.lines() == [(1, "Рейдис упал".into(), true)]).await;
-    r.until("final", |r| r.lines() == [(1, "Redis упал".into(), false)]).await;
+    r.until("draft", |r| r.lines() == [(64, "Рейдис упал".into(), true)]).await;
+    r.until("final", |r| r.lines() == [(64, "Redis упал".into(), false)]).await;
     r.until("settled", Rig::settled).await;
     let text = r.transcript.lock().unwrap().render(1000);
     assert_eq!(text, "[00:00:01] Them: Redis упал");
@@ -192,7 +192,7 @@ async fn when_the_accurate_pass_hears_nothing_or_is_missing_the_draft_stays() {
     for fin in [fake("  ", 0), broken()] {
         let r = rig(fin, Some(fake("Да.", 30)));
         r.say(None);
-        r.until("draft kept as final", |r| r.lines() == [(1, "Да.".into(), false)]).await;
+        r.until("draft kept as final", |r| r.lines() == [(64, "Да.".into(), false)]).await;
         r.until("settled", Rig::settled).await;
     }
     let r = rig(broken(), Some(fake("Да.", 0)));
@@ -206,7 +206,7 @@ async fn without_drafts_the_accurate_text_comes_alone() {
     let r = rig(fake("Argo CD", 0), Some(broken()));
     r.until("draft pass down", |r| !r.feed.lanes.left.draft_up.load(Ordering::SeqCst)).await;
     r.say(None);
-    r.until("final", |r| r.lines() == [(1, "Argo CD".into(), false)]).await;
+    r.until("final", |r| r.lines() == [(64, "Argo CD".into(), false)]).await;
     r.until("settled", Rig::settled).await;
     assert!(r.hub.snapshot().notice.unwrap().starts_with("quick drafts are off"));
     let r = rig(fake("   ", 0), Some(broken()));
@@ -226,10 +226,10 @@ async fn a_busy_accurate_pass_leaves_the_draft_as_the_text() {
 
     let n = JOB_QUEUE as u64 + 3;
     r.until("the last one final from its draft", |r| {
-        r.lines().last() == Some(&(n, "quick".into(), false))
+        r.lines().last() == Some(&(n << 6, "quick".into(), false))
     })
     .await;
-    assert!(r.feed.lanes.left.finals.pending.lock().unwrap().iter().all(|id| *id < n));
+    assert!(r.feed.lanes.left.finals.pending.lock().unwrap().iter().all(|id| *id < n << 6));
 }
 
 #[tokio::test]
@@ -294,7 +294,7 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
     speak(Speaker::Them, 1, 1);
     speak(Speaker::Them, 10, 2);
     speak(Speaker::Me, 20, 3);
-    settle(&left, 3, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+    settle(&left, 3 << 6, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
     let got: Vec<_> = hub.snapshot().subtitles.iter().map(|s| (s.who, s.voice, s.draft)).collect();
     assert_eq!(
         got,
@@ -338,7 +338,7 @@ async fn hidden_drafts_show_only_the_accurate_text() {
     r.say(None);
     r.until("draft in the transcript", |r| r.transcript.lock().unwrap().len() == 1).await;
     assert!(r.lines().is_empty());
-    r.until("final", |r| r.lines() == [(1, "final".into(), false)]).await;
+    r.until("final", |r| r.lines() == [(64, "final".into(), false)]).await;
 }
 
 #[tokio::test]
@@ -347,19 +347,19 @@ async fn an_ask_waits_for_the_text_it_was_set_to() {
     r.say(None);
     let left = r.feed.lanes.left.clone();
     let t = Instant::now();
-    settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+    settle(&left, 64, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
     assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
     assert_eq!(r.transcript.lock().unwrap().render(100), "[00:00:01] draft");
-    settle(&left, 1, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+    settle(&left, 64, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
     assert_eq!(r.transcript.lock().unwrap().render(100), "[00:00:01] final");
     r.say(None);
     let t = Instant::now();
-    settle(&left, 1, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
+    settle(&left, 64, WaitFor::Final, Instant::now() + SETTLE_LIMIT).await;
     assert!(t.elapsed() < Duration::from_millis(50), "words after the ask do not count");
     let alone = rig(fake("only", 100), None);
     alone.say(None);
     let left = alone.feed.lanes.left.clone();
-    settle(&left, 1, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
+    settle(&left, 64, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
     assert_eq!(alone.transcript.lock().unwrap().render(100), "[00:00:01] only");
 }
 
@@ -370,7 +370,7 @@ async fn an_ask_on_drafts_still_gets_words_the_draft_missed() {
         r.say(Some(Speaker::Them));
         let left = r.feed.lanes.left.clone();
         let upto = r.feed.last_id.load(Ordering::SeqCst);
-        assert_eq!(upto, 1);
+        assert_eq!(upto, 64);
         settle(&left, upto, WaitFor::Draft, Instant::now() + SETTLE_LIMIT).await;
         let text = r.transcript.lock().unwrap().render(100);
         assert_eq!(text, "[00:00:01] Them: Kubernetes или Nomad?");

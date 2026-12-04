@@ -8,6 +8,34 @@ pub enum Speaker {
     Them,
 }
 
+// A stretch of one utterance held by a single call-wide voice, timed in seconds from the
+// utterance's own start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceSpan {
+    pub start: f32,
+    pub end: f32,
+    pub voice: u8,
+}
+
+// How the other side's voices fall across one utterance: one voice throughout, or a sequence of
+// turns the line is split on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoiceTag {
+    Whole(u8),
+    Turns(Vec<VoiceSpan>),
+}
+
+impl VoiceTag {
+    // The single number to show while the line is not (yet) split: the only voice, or the one
+    // holding the most time.
+    fn dominant(&self) -> u8 {
+        match self {
+            VoiceTag::Whole(v) => *v,
+            VoiceTag::Turns(spans) => dominant_voice(spans),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     pub id: u64,
@@ -31,10 +59,25 @@ pub struct Transcript {
 
     echoes: HashSet<u64>,
 
-    early_voices: std::collections::HashMap<u64, u8>,
+    // voice tags that arrived before their text; applied on insert and kept so a later final with
+    // word timings can still split the line.
+    early: std::collections::HashMap<u64, VoiceTag>,
+
+    // word timings of a confirmed line, kept until its voice tag lands so the split can run
+    // whichever half arrives second.
+    words: std::collections::HashMap<u64, Vec<(f32, String)>>,
 }
 
 const KEPT_MAX: usize = 64;
+
+// Low bits reserved in every utterance id for the per-speaker child lines it may split into, so a
+// 6-bit reservation allows 63 speaker turns in one utterance and keeps child ids below the next
+// utterance's base. Minted in the lanes handover; the transcript only reads it to size eviction.
+pub(crate) const SUB_BITS: u32 = 6;
+
+// How far back an out-of-order voice tag or word map is kept before it is evicted, in id units
+// (KEPT_MAX utterances, each spanning its reserved child-id block).
+const KEPT_SPAN: u64 = (KEPT_MAX as u64) << SUB_BITS;
 
 impl Transcript {
     pub fn draft(
@@ -92,16 +135,51 @@ impl Transcript {
         }
     }
 
-    pub fn voice(&mut self, id: u64, voice: u8) -> Option<Segment> {
-        let Some(i) = self.find(id) else {
-            if self.early_voices.len() >= KEPT_MAX {
-                self.early_voices.retain(|k, _| *k + KEPT_MAX as u64 > id);
+    // Record a line's word timings so a voice tag that arrives later can split it. No-op once the
+    // line is gone.
+    pub fn set_words(&mut self, id: u64, words: Vec<(f32, String)>) {
+        if words.is_empty() {
+            return;
+        }
+        if self.words.len() >= KEPT_MAX {
+            self.words.retain(|k, _| *k + KEPT_SPAN > id);
+        }
+        self.words.insert(id, words);
+    }
+
+    // Attach the call-wide voice(s) to a line. Stores the tag either way; the dominant number
+    // shows at once, and `resolve` carves the line into one segment per speaker when the final
+    // text and its word timings are both in.
+    pub fn voices(&mut self, id: u64, tag: VoiceTag) {
+        if self.early.len() >= KEPT_MAX {
+            self.early.retain(|k, _| *k + KEPT_SPAN > id);
+        }
+        if let Some(i) = self.find(id) {
+            self.segments[i].voice = Some(tag.dominant());
+        }
+        self.early.insert(id, tag);
+    }
+
+    // Settle a line now that one of its halves (final text, or voice tag) has landed. Returns the
+    // segments to show for it: the whole line, or, when it is a final with word timings and a
+    // multi-voice tag, one segment per speaker (the first keeps the line's id, the rest take the
+    // reserved low ids after it). A draft, a single voice, or missing timings stay one segment.
+    pub fn resolve(&mut self, id: u64) -> Vec<Segment> {
+        let Some(i) = self.find(id) else { return Vec::new() };
+        let seg = self.segments[i].clone();
+        if !seg.draft
+            && let Some(VoiceTag::Turns(spans)) = self.early.get(&id)
+            && let Some(words) = self.words.get(&id)
+        {
+            let kids = carve(&seg, words, spans);
+            if kids.len() > 1 {
+                self.early.remove(&id);
+                self.words.remove(&id);
+                self.segments.remove(i);
+                return kids.into_iter().map(|k| self.insert(k)).collect();
             }
-            self.early_voices.insert(id, voice);
-            return None;
-        };
-        self.segments[i].voice = Some(voice);
-        Some(self.segments[i].clone())
+        }
+        vec![seg]
     }
 
     pub fn ended(&mut self, id: u64, end: Duration) {
@@ -134,7 +212,7 @@ impl Transcript {
             None => None,
         }?;
         self.segments.retain(|s| s.id != echo);
-        self.echoes.retain(|e| e + KEPT_MAX as u64 > echo);
+        self.echoes.retain(|e| e + KEPT_SPAN > echo);
         self.echoes.insert(echo);
         Some(echo)
     }
@@ -171,7 +249,7 @@ impl Transcript {
     }
 
     fn insert(&mut self, mut seg: Segment) -> Segment {
-        seg.voice = seg.voice.or_else(|| self.early_voices.remove(&seg.id));
+        seg.voice = seg.voice.or_else(|| self.early.get(&seg.id).map(VoiceTag::dominant));
         let at = self.segments.iter().rposition(|s| s.id < seg.id).map_or(0, |i| i + 1);
         self.segments.insert(at, seg.clone());
         seg
@@ -240,6 +318,89 @@ impl Transcript {
         out.push_str(&lines.join("\n"));
         out
     }
+}
+
+// Shortest run of words that earns its own speaker line; shorter runs fold into a neighbour so a
+// single misattributed word does not spawn a line.
+const MIN_RUN: usize = 2;
+
+// Split one confirmed Them line into a segment per speaker, using the word timings and the voice
+// turns. Falls back to the whole line (with the dominant voice) when the timings do not line up
+// with the words, when there are no turns, or when the split collapses to one voice.
+fn carve(seg: &Segment, words: &[(f32, String)], spans: &[VoiceSpan]) -> Vec<Segment> {
+    let text: Vec<&str> = seg.text.split_whitespace().collect();
+    let whole = || vec![Segment { voice: Some(dominant_voice(spans)), ..seg.clone() }];
+    if spans.is_empty() || words.is_empty() || words.len() != text.len() {
+        return whole();
+    }
+    let mut voices: Vec<u8> = words.iter().map(|(t, _)| nearest_voice(spans, *t)).collect();
+    smooth(&mut voices);
+    let runs = runs_of(&voices);
+    // one voice, or more turns than the reserved child ids can hold without colliding with the
+    // next utterance's base: keep the line whole rather than mint an id that is not ours.
+    if runs.iter().map(|&(v, _, _)| v).collect::<HashSet<_>>().len() < 2
+        || runs.len() > (1 << SUB_BITS)
+    {
+        return whole();
+    }
+    runs.iter()
+        .enumerate()
+        .map(|(k, &(voice, s, e))| Segment {
+            id: seg.id + k as u64,
+            at: seg.at,
+            who: seg.who,
+            text: text[s..e].join(" "),
+            draft: false,
+            end: seg.end,
+            voice: Some(voice),
+        })
+        .collect()
+}
+
+// The voice holding the most of the utterance; 1 when there are no spans.
+fn dominant_voice(spans: &[VoiceSpan]) -> u8 {
+    let mut held: std::collections::BTreeMap<u8, f32> = std::collections::BTreeMap::new();
+    for s in spans {
+        *held.entry(s.voice).or_default() += s.end - s.start;
+    }
+    held.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(1, |(v, _)| v)
+}
+
+// The voice owning time `t`: the span that contains it, else the span whose edge is closest.
+fn nearest_voice(spans: &[VoiceSpan], t: f32) -> u8 {
+    if let Some(s) = spans.iter().find(|s| t >= s.start && t < s.end) {
+        return s.voice;
+    }
+    let gap = |s: &VoiceSpan| if t < s.start { s.start - t } else { t - s.end };
+    spans.iter().min_by(|a, b| gap(a).total_cmp(&gap(b))).map_or(1, |s| s.voice)
+}
+
+// Fold every run shorter than MIN_RUN into the neighbour it borders (the one before it, or the
+// one after when it is first), until no short run is left.
+fn smooth(voices: &mut [u8]) {
+    loop {
+        let runs = runs_of(voices);
+        if runs.len() < 2 {
+            return;
+        }
+        let Some(&(_, s, e)) = runs.iter().find(|&&(_, s, e)| e - s < MIN_RUN) else {
+            return;
+        };
+        let into = if s > 0 { voices[s - 1] } else { voices[e] };
+        voices[s..e].fill(into);
+    }
+}
+
+// Consecutive equal voices as (voice, start word, end word exclusive).
+fn runs_of(voices: &[u8]) -> Vec<(u8, usize, usize)> {
+    let mut runs: Vec<(u8, usize, usize)> = Vec::new();
+    for (i, &voice) in voices.iter().enumerate() {
+        match runs.last_mut() {
+            Some((v, _, end)) if *v == voice => *end = i + 1,
+            _ => runs.push((voice, i, i + 1)),
+        }
+    }
+    runs
 }
 
 // The system piece leads the mic echo a little and can run on a little longer, so give its start
@@ -644,17 +805,27 @@ mod tests {
     #[test]
     fn old_echo_marks_go_but_recent_ones_stay() {
         let mut tr = Transcript::default();
-        for id in (0..200u64).step_by(2) {
-            let at = id * 10;
-            heard(&mut tr, id + 1, Speaker::Them, at, at + 2, "Есть ли у вас вопросы");
-            heard(&mut tr, id + 2, Speaker::Me, at, at + 2, "есть ли у вас вопросы");
-            assert_eq!(tr.take_echo(id + 2), Some(id + 2));
-            if id > 0 {
-                assert!(tr.echoes.contains(&id), "the echo before {} is still known", id + 2);
+        // Ids are minted as n<<SUB_BITS, so consecutive utterances sit a whole child-id block
+        // apart. The echo eviction window scales with that spacing: dropping a new echo must not
+        // forget the one right before it, yet very old marks still age out.
+        for n in 1..=200u64 {
+            let them = (2 * n - 1) << SUB_BITS;
+            let mine = (2 * n) << SUB_BITS;
+            let at = n * 10;
+            heard(&mut tr, them, Speaker::Them, at, at + 2, "Есть ли у вас вопросы");
+            heard(&mut tr, mine, Speaker::Me, at, at + 2, "есть ли у вас вопросы");
+            assert_eq!(tr.take_echo(mine), Some(mine));
+            if n > 1 {
+                let prev = (2 * (n - 1)) << SUB_BITS;
+                assert!(tr.echoes.contains(&prev), "the echo just before {mine} is still known");
             }
         }
-        assert!(tr.echoes.len() <= KEPT_MAX);
-        assert!(tr.echoes.contains(&200) && tr.echoes.contains(&198), "the newest stay");
+        assert!(tr.echoes.len() <= KEPT_MAX, "the set stays bounded");
+        assert!(
+            tr.echoes.contains(&(400 << SUB_BITS)) && tr.echoes.contains(&(398 << SUB_BITS)),
+            "the newest stay"
+        );
+        assert!(!tr.echoes.contains(&(2 << SUB_BITS)), "a very old mark has aged out");
     }
 
     #[test]
@@ -733,7 +904,7 @@ mod tests {
     #[test]
     fn a_voice_told_before_the_text_waits_for_it() {
         let mut tr = Transcript::default();
-        assert_eq!(tr.voice(1, 2), None);
+        tr.voices(1, VoiceTag::Whole(2));
         assert_eq!(tr.draft(1, t(1), Some(Speaker::Them), "привет").unwrap().voice, Some(2));
         assert_eq!(
             tr.confirm(1, t(1), Some(Speaker::Them), Some("Привет")).unwrap().voice,
@@ -746,18 +917,149 @@ mod tests {
     fn several_voices_on_the_call_are_numbered_for_the_model() {
         let mut tr = Transcript::default();
         tr.confirm(1, t(1), Some(Speaker::Them), Some("first"));
-        tr.voice(1, 1);
+        tr.voices(1, VoiceTag::Whole(1));
         tr.confirm(2, t(2), Some(Speaker::Me), Some("mine"));
         assert_eq!(tr.render(1000), "[00:00:01] Them: first\n[00:00:02] Me: mine", "one voice");
         tr.confirm(3, t(3), Some(Speaker::Them), Some("second"));
-        tr.voice(3, 2);
+        tr.voices(3, VoiceTag::Whole(2));
         tr.confirm(4, t(4), Some(Speaker::Them), Some("unknown"));
         assert_eq!(
             tr.render(1000),
             "[00:00:01] Them 1: first\n[00:00:02] Me: mine\n[00:00:03] Them 2: second\n\
              [00:00:04] Them: unknown"
         );
-        assert_eq!(tr.voice(9, 1), None);
+        tr.voices(9, VoiceTag::Whole(1));
+    }
+
+    fn them(id: u64, text: &str) -> Segment {
+        Segment {
+            id,
+            at: t(1),
+            who: Some(Speaker::Them),
+            text: text.to_owned(),
+            draft: false,
+            end: t(5),
+            voice: None,
+        }
+    }
+
+    fn timed(words: &[(f32, &str)]) -> Vec<(f32, String)> {
+        words.iter().map(|&(t, w)| (t, w.to_owned())).collect()
+    }
+
+    #[test]
+    fn a_line_with_two_voices_splits_into_a_segment_per_speaker() {
+        let seg = them(64, "hello there how are you");
+        let words =
+            timed(&[(0.0, "hello"), (0.5, "there"), (1.0, "how"), (1.5, "are"), (2.0, "you")]);
+        let spans = [
+            VoiceSpan { start: 0.0, end: 1.0, voice: 1 },
+            VoiceSpan { start: 1.0, end: 3.0, voice: 2 },
+        ];
+        let out = carve(&seg, &words, &spans);
+        assert_eq!(out.len(), 2, "two voices, two lines");
+        assert_eq!((out[0].id, out[0].text.as_str(), out[0].voice), (64, "hello there", Some(1)));
+        assert_eq!((out[1].id, out[1].text.as_str(), out[1].voice), (65, "how are you", Some(2)));
+        assert!(out.iter().all(|s| s.who == Some(Speaker::Them) && !s.draft && s.end == t(5)));
+    }
+
+    #[test]
+    fn a_single_voice_stays_one_line() {
+        let seg = them(64, "all mine to say");
+        let words = timed(&[(0.0, "all"), (0.5, "mine"), (1.0, "to"), (1.5, "say")]);
+        let spans = [VoiceSpan { start: 0.0, end: 3.0, voice: 3 }];
+        let out = carve(&seg, &words, &spans);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            (out[0].id, out[0].text.as_str(), out[0].voice),
+            (64, "all mine to say", Some(3))
+        );
+    }
+
+    #[test]
+    fn a_word_count_that_does_not_match_the_timings_keeps_the_line_whole() {
+        // three words, two timings: the split cannot be trusted, so the line stays whole with the
+        // voice that holds most of the span (voice 2, 2 s vs voice 1's 1 s).
+        let seg = them(64, "a b c");
+        let words = timed(&[(0.0, "a"), (1.5, "b")]);
+        let spans = [
+            VoiceSpan { start: 0.0, end: 1.0, voice: 1 },
+            VoiceSpan { start: 1.0, end: 3.0, voice: 2 },
+        ];
+        let out = carve(&seg, &words, &spans);
+        assert_eq!(out.len(), 1, "mismatch falls back to whole");
+        assert_eq!((out[0].text.as_str(), out[0].voice), ("a b c", Some(2)));
+    }
+
+    #[test]
+    fn a_lone_misattributed_word_folds_into_its_neighbour() {
+        // only "three" lands on voice 2, a one-word run; it folds back into voice 1 rather than
+        // becoming its own line, leaving a single voice and no split.
+        let seg = them(64, "one two three four");
+        let words = timed(&[(0.0, "one"), (0.5, "two"), (1.0, "three"), (1.5, "four")]);
+        let spans = [
+            VoiceSpan { start: 0.0, end: 0.9, voice: 1 },
+            VoiceSpan { start: 0.9, end: 1.1, voice: 2 },
+            VoiceSpan { start: 1.1, end: 2.0, voice: 1 },
+        ];
+        let out = carve(&seg, &words, &spans);
+        assert_eq!(out.len(), 1, "a lone word does not earn its own line");
+        assert_eq!((out[0].text.as_str(), out[0].voice), ("one two three four", Some(1)));
+    }
+
+    #[test]
+    fn a_final_with_timings_and_a_turns_tag_splits_when_resolved() {
+        let mut tr = Transcript::default();
+        tr.confirm(64, t(1), Some(Speaker::Them), Some("hello there how are you"));
+        tr.set_words(
+            64,
+            timed(&[(0.0, "hello"), (0.5, "there"), (1.0, "how"), (1.5, "are"), (2.0, "you")]),
+        );
+        let tag = VoiceTag::Turns(vec![
+            VoiceSpan { start: 0.0, end: 1.0, voice: 1 },
+            VoiceSpan { start: 1.0, end: 3.0, voice: 2 },
+        ]);
+        tr.voices(64, tag);
+        let out = tr.resolve(64);
+        assert_eq!(out.len(), 2, "two speakers, two lines");
+        assert_eq!((out[0].id, out[0].text.as_str(), out[0].voice), (64, "hello there", Some(1)));
+        assert_eq!((out[1].id, out[1].text.as_str(), out[1].voice), (65, "how are you", Some(2)));
+        assert_eq!(
+            tr.render(1000),
+            "[00:00:01] Them 1: hello there\n[00:00:01] Them 2: how are you",
+            "both lines are in the transcript"
+        );
+    }
+
+    #[test]
+    fn a_turns_tag_before_the_text_still_splits_once_the_final_lands() {
+        let mut tr = Transcript::default();
+        let tag = VoiceTag::Turns(vec![
+            VoiceSpan { start: 0.0, end: 1.0, voice: 1 },
+            VoiceSpan { start: 1.0, end: 3.0, voice: 2 },
+        ]);
+        tr.voices(64, tag);
+        assert!(tr.resolve(64).is_empty(), "nothing to show before the text");
+        tr.confirm(64, t(1), Some(Speaker::Them), Some("hello there how are you"));
+        tr.set_words(
+            64,
+            timed(&[(0.0, "hello"), (0.5, "there"), (1.0, "how"), (1.5, "are"), (2.0, "you")]),
+        );
+        let out = tr.resolve(64);
+        assert_eq!(out.len(), 2, "the late text splits against the waiting tag");
+        assert_eq!(out[1].text, "how are you");
+    }
+
+    #[test]
+    fn a_word_in_a_gap_takes_the_nearest_voice() {
+        let spans = [
+            VoiceSpan { start: 0.0, end: 1.0, voice: 1 },
+            VoiceSpan { start: 2.0, end: 3.0, voice: 2 },
+        ];
+        assert_eq!(nearest_voice(&spans, 0.5), 1, "inside the first span");
+        assert_eq!(nearest_voice(&spans, 1.4), 1, "in the gap, closer to the first");
+        assert_eq!(nearest_voice(&spans, 1.7), 2, "in the gap, closer to the second");
+        assert_eq!(nearest_voice(&spans, 5.0), 2, "past the last span, clamps to it");
     }
 
     #[test]

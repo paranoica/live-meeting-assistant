@@ -14,6 +14,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use anyhow::Context;
 
 use crate::audio::SAMPLE_RATE;
+use crate::transcript::{VoiceSpan, VoiceTag};
 use crate::voices::Print;
 
 const RATE: u64 = SAMPLE_RATE as u64;
@@ -32,10 +33,6 @@ const SAME_VOICE: f32 = 0.45;
 
 // A diarized stretch in window-sample coordinates with the local speaker that holds it.
 type Seg = (u64, u64, usize);
-
-fn overlap((s, e): (u64, u64), (a, b): (u64, u64)) -> u64 {
-    e.min(b).saturating_sub(s.max(a))
-}
 
 fn unit(v: &[f32]) -> Vec<f32> {
     let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -73,18 +70,6 @@ impl Timeline {
         let span = (span_start.saturating_sub(self.base), span_end.saturating_sub(self.base));
         (self.buf.iter().copied().collect(), span)
     }
-}
-
-// The local speaker that covers most of the utterance's span.
-fn dominant(segs: &[Seg], span: (u64, u64)) -> Option<usize> {
-    let mut tally: std::collections::BTreeMap<usize, u64> = std::collections::BTreeMap::new();
-    for &(s, e, spk) in segs {
-        let ov = overlap((s, e), span);
-        if ov > 0 {
-            *tally.entry(spk).or_default() += ov;
-        }
-    }
-    tally.into_iter().max_by_key(|&(_, v)| v).map(|(spk, _)| spk)
 }
 
 // Every sample the given local speaker holds in the window, concatenated, so the embedding sees
@@ -204,23 +189,76 @@ impl Drop for Sidecar {
     }
 }
 
-// One utterance in, its call-wide voice number out.
+// One utterance in; the call-wide voice (or voices) that hold it. `Whole` for a single speaker,
+// `Turns` when Sortformer heard the floor change hands inside the one utterance, so the caller
+// can split it into a line per speaker. Falls back to the last speaker, whole, when the window
+// yields nothing to go on.
 pub fn tag(
     state: &mut DiarState,
     sidecar: &mut Sidecar,
     embedder: &dyn Print,
     at_sample: u64,
     audio: &[f32],
-) -> anyhow::Result<Option<u8>> {
+) -> anyhow::Result<Option<VoiceTag>> {
     let (window, span) = state.timeline.place(at_sample, audio);
     let segs = sidecar.diarize(&window)?;
-    let Some(local) = dominant(&segs, span) else { return Ok(state.last) };
-    let Some(print) = embedder.print(&speaker_audio(&window, &segs, local)) else {
-        return Ok(state.last);
-    };
-    let voice = u8::try_from(state.ident.place(&print) + 1).ok();
-    state.last = voice.or(state.last);
-    Ok(voice)
+
+    // local speaker stretches that fall inside this utterance, in time order
+    let mut turns: Vec<Seg> = segs
+        .iter()
+        .filter_map(|&(s, e, spk)| {
+            let s = s.max(span.0);
+            let e = e.min(span.1);
+            (s < e).then_some((s, e, spk))
+        })
+        .collect();
+    turns.sort_by_key(|&(s, _, _)| s);
+    if turns.is_empty() {
+        return Ok(state.last.map(VoiceTag::Whole));
+    }
+
+    // resolve each distinct local speaker to its call-wide number from its whole-window voice
+    let mut global: std::collections::BTreeMap<usize, u8> = std::collections::BTreeMap::new();
+    for &(_, _, spk) in &turns {
+        if global.contains_key(&spk) {
+            continue;
+        }
+        if let Some(print) = embedder.print(&speaker_audio(&window, &segs, spk))
+            && let Ok(v) = u8::try_from(state.ident.place(&print) + 1)
+        {
+            global.insert(spk, v);
+        }
+    }
+    if global.is_empty() {
+        return Ok(state.last.map(VoiceTag::Whole));
+    }
+
+    // utterance-relative seconds, adjacent same-voice stretches merged
+    let rate = RATE as f32;
+    let mut spans: Vec<VoiceSpan> = Vec::new();
+    for (s, e, spk) in turns {
+        let Some(&voice) = global.get(&spk) else { continue };
+        let start = (s - span.0) as f32 / rate;
+        let end = (e - span.0) as f32 / rate;
+        match spans.last_mut() {
+            Some(last) if last.voice == voice => last.end = end,
+            _ => spans.push(VoiceSpan { start, end, voice }),
+        }
+    }
+
+    // the voice holding the most of the utterance is the fallback for the next one
+    let mut held: std::collections::BTreeMap<u8, f32> = std::collections::BTreeMap::new();
+    for s in &spans {
+        *held.entry(s.voice).or_default() += s.end - s.start;
+    }
+    state.last = held.iter().max_by(|a, b| a.1.total_cmp(b.1)).map(|(&v, _)| v).or(state.last);
+
+    Ok(Some(match spans.as_slice() {
+        [] => return Ok(state.last.map(VoiceTag::Whole)),
+        [one] => VoiceTag::Whole(one.voice),
+        _ if held.len() == 1 => VoiceTag::Whole(spans[0].voice),
+        _ => VoiceTag::Turns(spans),
+    }))
 }
 
 pub const MODEL: &str = "nemotron3_diar_v3.onnx";
@@ -267,15 +305,6 @@ mod tests {
         assert_eq!(w.len(), WINDOW, "trimmed to the window");
         // the utterance started 100 samples before the trimmed front, clamped to 0
         assert_eq!(span, (0, WINDOW as u64));
-    }
-
-    #[test]
-    fn the_dominant_speaker_is_the_one_holding_most_of_the_span() {
-        let segs = vec![(0u64, 100u64, 0usize), (100, 400, 1), (400, 420, 0)];
-        assert_eq!(dominant(&segs, (90, 410)), Some(1), "spk1 holds 300 of the span, spk0 only 30");
-        assert_eq!(dominant(&segs, (0, 100)), Some(0));
-        assert_eq!(dominant(&[], (0, 100)), None, "no segments, no speaker");
-        assert_eq!(dominant(&segs, (500, 600)), None, "a span past every segment has none");
     }
 
     #[test]
@@ -349,10 +378,20 @@ mod tests {
         let mut side = Sidecar::spawn(&bin, &model).unwrap();
         let mut state = DiarState::default();
         let mut seq = Vec::new();
+        let mut distinct: std::collections::BTreeSet<u8> = std::collections::BTreeSet::new();
         for u in &utts {
-            seq.push(tag(&mut state, &mut side, embedder.as_ref(), u.start, &u.audio).unwrap());
+            let tag = tag(&mut state, &mut side, embedder.as_ref(), u.start, &u.audio).unwrap();
+            match &tag {
+                Some(VoiceTag::Whole(v)) => {
+                    distinct.insert(*v);
+                }
+                Some(VoiceTag::Turns(spans)) => {
+                    distinct.extend(spans.iter().map(|s| s.voice));
+                }
+                None => {}
+            }
+            seq.push(tag);
         }
-        let distinct: std::collections::BTreeSet<_> = seq.iter().flatten().copied().collect();
         eprintln!("voice sequence {seq:?}");
         assert!(
             distinct.len() <= 2,

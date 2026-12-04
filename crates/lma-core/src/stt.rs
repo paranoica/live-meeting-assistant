@@ -11,6 +11,11 @@ pub struct Heard {
     pub text: String,
 
     pub lang: Option<&'static str>,
+
+    // (start seconds from the utterance's start, word) per spoken word, when the engine gives
+    // timings. Only the sherpa/parakeet final fills this; it drives per-speaker line splitting.
+    // Empty means "no timing", and the caller keeps the utterance whole.
+    pub words: Vec<(f32, String)>,
 }
 
 #[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(dead_code))]
@@ -224,7 +229,7 @@ impl Hear for Placeholder {
             let secs = audio.len() as f32 / self.sample_rate as f32;
             format!("[speech {secs:.1}s, {level:.0} dBFS]")
         };
-        Ok(Heard { text, lang: None })
+        Ok(Heard { text, lang: None, words: Vec::new() })
     }
 }
 
@@ -426,7 +431,7 @@ pub mod whisper {
                 text.push_str(&seg.to_str_lossy().context("segment text")?);
             }
             let lang = whisper_rs::get_lang_str(self.state.full_lang_id_from_state());
-            Ok(Heard { text: text.trim().to_owned(), lang })
+            Ok(Heard { text: text.trim().to_owned(), lang, words: Vec::new() })
         }
 
         fn hear_either(&mut self, audio: &[f32]) -> anyhow::Result<Heard> {
@@ -708,7 +713,7 @@ pub mod worker {
                     let lang = lang
                         .and_then(|l| whisper_rs::get_lang_id(&l))
                         .and_then(whisper_rs::get_lang_str);
-                    Ok(Heard { text, lang })
+                    Ok(Heard { text, lang, words: Vec::new() })
                 }
                 Ok(Reply::Failed { error }) => Err(anyhow::anyhow!(error)),
 
@@ -883,14 +888,74 @@ pub mod sherpa {
             let stream = self.recognizer.create_stream();
             stream.accept_waveform(crate::audio::SAMPLE_RATE as i32, audio);
             self.recognizer.decode(&stream);
-            let text = stream.get_result().map(|r| r.text).unwrap_or_default();
-            Ok(Heard { text: strip_unk(&text), lang: None })
+            let Some(r) = stream.get_result() else {
+                return Ok(Heard { text: String::new(), lang: None, words: Vec::new() });
+            };
+            let words =
+                r.timestamps.as_deref().map(|ts| words_of(&r.tokens, ts)).unwrap_or_default();
+            Ok(Heard { text: strip_unk(&r.text), lang: None, words })
         }
     }
 
     // parakeet emits a literal <unk> token for audio it cannot place; drop it.
     pub(crate) fn strip_unk(text: &str) -> String {
         text.replace("<unk>", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    // Group sentencepiece tokens into whole words, each stamped with the time of its first token.
+    // A token that opens with a space or the ▁ marker starts a new word; <unk> is dropped like in
+    // `strip_unk`. The joined words match `strip_unk(text)` word for word, which the splitter
+    // checks before trusting them.
+    pub(crate) fn words_of(tokens: &[String], timestamps: &[f32]) -> Vec<(f32, String)> {
+        let mut words: Vec<(f32, String)> = Vec::new();
+        for (tok, &t) in tokens.iter().zip(timestamps) {
+            let piece = tok.trim_start_matches(['\u{2581}', ' ']);
+            if piece == "<unk>" || piece.is_empty() {
+                continue;
+            }
+            let opens = tok.starts_with('\u{2581}') || tok.starts_with(' ');
+            if opens || words.is_empty() {
+                words.push((t, piece.to_owned()));
+            } else {
+                words.last_mut().expect("a word is open").1.push_str(piece);
+            }
+        }
+        words
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn tokens_group_into_timed_words() {
+            // the exact tokeniser output parakeet gave for "Расскажите немного о себе."
+            let tokens: Vec<String> =
+                [" Ра", "с", "ска", "жи", "те", " не", "м", "ного", " о", " себе", "."]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect();
+            let ts = [2.16, 2.4, 2.56, 2.72, 2.88, 3.04, 3.12, 3.28, 3.44, 3.6, 3.76];
+            let words = words_of(&tokens, &ts);
+            assert_eq!(
+                words,
+                vec![
+                    (2.16, "Расскажите".to_owned()),
+                    (3.04, "немного".to_owned()),
+                    (3.44, "о".to_owned()),
+                    (3.6, "себе.".to_owned()),
+                ]
+            );
+            let joined: Vec<&str> = words.iter().map(|(_, w)| w.as_str()).collect();
+            assert_eq!(joined.join(" "), strip_unk("Расскажите немного о себе."));
+        }
+
+        #[test]
+        fn unk_tokens_are_dropped_from_words() {
+            let tokens: Vec<String> = [" a", "<unk>", " b"].iter().map(|s| s.to_string()).collect();
+            let words = words_of(&tokens, &[0.0, 0.5, 1.0]);
+            assert_eq!(words, vec![(0.0, "a".to_owned()), (1.0, "b".to_owned())]);
+        }
     }
 }
 
