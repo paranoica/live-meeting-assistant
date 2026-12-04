@@ -127,7 +127,11 @@ pub(super) fn start_recognisers(
     // spin up a second parakeet in the drafts lane and feed it in-progress speech from the
     // pipeline. hybrid already has a quick draft pass, so it is left alone.
     let live = cfg.live && draft.is_none() && fin.engine == "parakeet";
-    let draft = draft.or_else(|| live.then(|| fin.clone()));
+    // The live draft re-decodes the growing buffer of each channel; when two people speak at once
+    // one recogniser must serve both, so give it more threads than a final needs to keep up.
+    let draft = draft.or_else(|| {
+        live.then(|| SttConfig { threads: (cfg.threads * 2).clamp(1, 6), ..cfg.clone() })
+    });
 
     let fin: Engine = if draft.is_none() && fin.engine == "whisper" {
         let hub = hub.clone();
@@ -220,7 +224,11 @@ pub(super) fn start_lanes(
     )?];
     let drafts = match draft {
         Some(c) => {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(JOB_QUEUE);
+            // Live partials go stale fast: keep the draft queue shallow so the recogniser always
+            // works on near-latest speech and the one slot alternates fairly between both channels,
+            // instead of grinding through a deep backlog of superseded partials.
+            let depth = if live { 2 } else { JOB_QUEUE };
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(depth);
             threads.push(spawn_recogniser(
                 c,
                 Pass::Draft,
