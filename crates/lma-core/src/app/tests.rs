@@ -602,10 +602,10 @@ fn a_detailed_answer_gets_more_room_than_a_brief_one_on_a_local_model() {
 #[test]
 fn a_plain_hint_grabs_the_screen_only_when_asked() {
     let mut llm = crate::config::LlmConfig::default();
-    assert!(hotkey_may_shoot(AskKind::Solve, &llm), "solve always needs the screen");
-    assert!(!hotkey_may_shoot(AskKind::Hint, &llm), "a conversational hint does not, by default");
+    assert!(kind_may_shoot(AskKind::Solve, &llm), "solve always needs the screen");
+    assert!(!kind_may_shoot(AskKind::Hint, &llm), "a conversational hint does not, by default");
     llm.screenshot_on_hint = true;
-    assert!(hotkey_may_shoot(AskKind::Hint, &llm), "opt-in brings the screen back to hints");
+    assert!(kind_may_shoot(AskKind::Hint, &llm), "opt-in brings the screen back to hints");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1145,6 +1145,46 @@ async fn suppress_input_toggles_the_pause_flag() {
     assert!(c.paused);
     c.handle(Command::SuppressInput(false));
     assert!(!c.paused);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_typed_hint_question_respects_the_screenshot_setting() {
+    let mut cfg = Config::default();
+    cfg.llm.screenshot = true;
+    cfg.llm.screenshot_on_hint = false;
+    cfg.llm.providers = vec![crate::llm::ProviderConfig {
+        name: "mock".into(),
+        kind: crate::llm::Kind::Openai,
+        model: "m".into(),
+        base_url: Some("http://127.0.0.1:1/x".into()),
+        api_key_env: None,
+        images: true,
+        max_tokens: None,
+        effort: None,
+        temperature: None,
+        seed: None,
+        fallbacks: true,
+        enabled: true,
+        extra_body: None,
+    }];
+    let mut c = core(cfg);
+    assert!(c.router.wants_image(), "precondition: an image-capable provider is configured");
+
+    let (_state, mut rx) = c.hub.subscribe();
+    c.handle(Command::Question("ping".into()));
+
+    let mut began = false;
+    let mut read_screen = false;
+    while let Ok(Ok(u)) = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await {
+        match u {
+            crate::hub::Update::Reading { on: true } => read_screen = true,
+            crate::hub::Update::Snapshot { .. } => began = true,
+            crate::hub::Update::AnswerEnd | crate::hub::Update::Error { .. } => break,
+            _ => {}
+        }
+    }
+    assert!(began, "the typed question should have started an ask");
+    assert!(!read_screen, "a typed hint with screenshot_on_hint off must not read the screen");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

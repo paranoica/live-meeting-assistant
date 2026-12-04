@@ -546,7 +546,11 @@ impl Core {
                 "ok solving".into()
             }
             Command::Question(text) => {
-                self.ask_typed(AskKind::Hint, Some(text), true);
+                self.ask_typed(
+                    AskKind::Hint,
+                    Some(text),
+                    kind_may_shoot(AskKind::Hint, &self.cfg.llm),
+                );
                 "ok asking".into()
             }
             Command::PageQuestion(text) => {
@@ -875,7 +879,7 @@ impl Core {
     }
 
     fn ask(&mut self, kind: AskKind) {
-        self.ask_typed(kind, None, hotkey_may_shoot(kind, &self.cfg.llm));
+        self.ask_typed(kind, None, kind_may_shoot(kind, &self.cfg.llm));
     }
 
     fn ask_typed(&mut self, kind: AskKind, typed: Option<String>, may_shoot: bool) {
@@ -919,9 +923,6 @@ impl Core {
             }
             let upto = last_id.load(Ordering::SeqCst);
             let will_shoot = may_shoot && llm.screenshot && router.wants_image();
-            if will_shoot {
-                hub.status("reading");
-            }
             let shot = async {
                 if !will_shoot {
                     return None;
@@ -935,11 +936,7 @@ impl Core {
                 }
             };
             let captured =
-                settle_and_shot(settle(&left, upto, llm.wait_for, began + SETTLE_LIMIT), shot)
-                    .await;
-            if !current() {
-                return;
-            }
+                settle_and_shot(settle(&left, upto, llm.wait_for, began + SETTLE_LIMIT), shot);
             let image = will_shoot;
             let job = AskJob {
                 kind,
@@ -956,9 +953,7 @@ impl Core {
                 whole: summary,
                 cut: cut_seen,
             };
-            let result =
-                answer(job, &hub, &router, &transcript, &left, async move { captured }, &current)
-                    .await;
+            let result = answer(job, &hub, &router, &transcript, &left, captured, &current).await;
 
             let record = journal.lock().expect("journal lock");
             if !current() {

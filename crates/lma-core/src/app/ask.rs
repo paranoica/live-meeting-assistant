@@ -210,10 +210,23 @@ pub(super) async fn answer(
     current: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), crate::llm::LlmError> {
     let llm = job.llm;
-    let asked = job.question(transcript);
-    hub.ask_begin(job.kind, asked.as_deref(), llm.remember);
+    let preview = job.question(transcript);
+    hub.ask_begin(job.kind, preview.as_deref(), llm.remember);
+    if job.image {
+        hub.reading(true);
+    }
     let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
     let image = shot.await;
+    if job.image {
+        hub.reading(false);
+    }
+    if !current() {
+        return Ok(());
+    }
+    let asked = job.question(transcript);
+    if asked != preview && asked.is_some() {
+        hub.answer_again(asked.as_deref());
+    }
     let prefer_image =
         matches!(job.kind, AskKind::Solve) && llm.solve_prefers_cloud && image.is_some();
     let (first, said) = job.prompt(transcript, asked.as_deref(), &history, image.clone());
@@ -520,7 +533,7 @@ fn answer_budget(kind: AskKind, format: crate::config::AnswerFormat, local: bool
     }
 }
 
-pub(super) fn hotkey_may_shoot(kind: AskKind, llm: &crate::config::LlmConfig) -> bool {
+pub(super) fn kind_may_shoot(kind: AskKind, llm: &crate::config::LlmConfig) -> bool {
     matches!(kind, AskKind::Solve) || (matches!(kind, AskKind::Hint) && llm.screenshot_on_hint)
 }
 

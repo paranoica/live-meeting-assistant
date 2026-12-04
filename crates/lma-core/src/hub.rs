@@ -67,6 +67,7 @@ pub struct ViewState {
     pub answering: bool,
     pub provider: Option<String>,
     pub status: String,
+    pub reading: bool,
     pub error: Option<String>,
     pub kind: Option<AskKind>,
 
@@ -109,6 +110,7 @@ pub enum Update {
     AnswerDelta { text: String },
     AnswerEnd,
     Status { text: String },
+    Reading { on: bool },
     Error { text: String },
     Boot { boot: Option<Boot> },
 }
@@ -140,6 +142,7 @@ fn reset_conversation(s: &mut ViewState) {
     s.show_question = false;
     s.first_token_ms = None;
     s.status.clear();
+    s.reading = false;
 }
 
 impl Hub {
@@ -293,6 +296,7 @@ impl Hub {
             s.answering = true;
             s.provider = None;
             s.status.clear();
+            s.reading = false;
             s.kind = Some(kind);
             s.question = question.map(str::to_owned);
             s.show_question = question.is_some() || kind == AskKind::Solve;
@@ -353,6 +357,10 @@ impl Hub {
 
     pub fn status(&self, text: &str) {
         self.apply(Update::Status { text: text.to_owned() }, |s| s.status = text.to_owned());
+    }
+
+    pub fn reading(&self, on: bool) {
+        self.apply(Update::Reading { on }, |s| s.reading = on);
     }
 
     pub fn boot(&self, stage: &str, pct: u8) {
@@ -418,24 +426,29 @@ mod tests {
     }
 
     #[test]
-    fn ask_begin_clears_a_pending_reading_status() {
+    fn the_reading_flag_toggles_on_and_off() {
         let hub = Hub::new(3);
-        hub.status("reading");
-        assert_eq!(hub.snapshot().status, "reading");
-        hub.ask_begin(AskKind::Solve, None, true);
-        assert_eq!(
-            hub.snapshot().status,
-            "",
-            "the reading pill must drop when the card takes over"
-        );
+        assert!(!hub.snapshot().reading);
+        hub.reading(true);
+        assert!(hub.snapshot().reading);
+        hub.reading(false);
+        assert!(!hub.snapshot().reading);
     }
 
     #[test]
-    fn clearing_the_conversation_drops_a_pending_reading_status() {
+    fn ask_begin_resets_a_stale_reading_flag() {
         let hub = Hub::new(3);
-        hub.status("reading");
+        hub.reading(true);
+        hub.ask_begin(AskKind::Solve, None, true);
+        assert!(!hub.snapshot().reading, "a new card must start without the reading mark");
+    }
+
+    #[test]
+    fn clearing_the_conversation_drops_the_reading_flag() {
+        let hub = Hub::new(3);
+        hub.reading(true);
         hub.new_conversation();
-        assert_eq!(hub.snapshot().status, "", "a clear during a grab must not leave the pill up");
+        assert!(!hub.snapshot().reading, "a clear during a grab must not leave the mark up");
     }
 
     #[test]

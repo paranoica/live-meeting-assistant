@@ -205,6 +205,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "source": cfg.audio.source,
         "context_secs": cfg.llm.context_secs,
         "screenshot": cfg.llm.screenshot,
+        "screenshot_on_hint": cfg.llm.screenshot_on_hint,
         "remember": cfg.llm.remember,
         "save_sessions": cfg.session.save,
         "record_sound": cfg.session.sound,
@@ -283,6 +284,9 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     }
     if let Some(b) = v.get("screenshot").and_then(Value::as_bool) {
         s.screenshot = (b != base.llm.screenshot).then_some(b);
+    }
+    if let Some(b) = v.get("screenshot_on_hint").and_then(Value::as_bool) {
+        s.screenshot_on_hint = (b != base.llm.screenshot_on_hint).then_some(b);
     }
     if let Some(b) = v.get("remember").and_then(Value::as_bool) {
         s.remember = (b != base.llm.remember).then_some(b);
@@ -628,6 +632,7 @@ mod tests {
             "source": serde_json::to_value(flip_src).unwrap(),
             "context_secs": base.llm.context_secs + 15,
             "screenshot": !base.llm.screenshot,
+            "screenshot_on_hint": !base.llm.screenshot_on_hint,
             "remember": !base.llm.remember,
             "save_sessions": !base.session.save,
             "record_sound": !base.session.sound,
@@ -639,6 +644,7 @@ mod tests {
         assert_eq!(s.source, Some(flip_src));
         assert_eq!(s.context_secs, Some(base.llm.context_secs + 15));
         assert_eq!(s.screenshot, Some(!base.llm.screenshot));
+        assert_eq!(s.screenshot_on_hint, Some(!base.llm.screenshot_on_hint));
         assert_eq!(s.remember, Some(!base.llm.remember));
         assert_eq!(s.save_sessions, Some(!base.session.save));
         assert_eq!(s.record_sound, Some(!base.session.sound));
@@ -649,6 +655,7 @@ mod tests {
             "source": serde_json::to_value(base.audio.source).unwrap(),
             "context_secs": base.llm.context_secs,
             "screenshot": base.llm.screenshot,
+            "screenshot_on_hint": base.llm.screenshot_on_hint,
             "remember": base.llm.remember,
             "save_sessions": base.session.save,
             "record_sound": base.session.sound,
@@ -659,30 +666,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    fn ui_bound_keys(html: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        for attr in ["data-set=\"", "data-range=\"", "data-sel=\""] {
+            let mut rest = html;
+            while let Some(i) = rest.find(attr) {
+                rest = &rest[i + attr.len()..];
+                if let Some(end) = rest.find('"') {
+                    keys.push(rest[..end].to_owned());
+                    rest = &rest[end + 1..];
+                }
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
     #[test]
     fn current_general_json_carries_every_key_the_ui_reads() {
         let mut base = Config::default();
         base.llm.providers = vec![prov("claude", "opus")];
         let v: Value =
             serde_json::from_str(&current_general_json(&base, &tmp("contract"))).unwrap();
+
+        let html = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/settings.html"));
+        let bound = ui_bound_keys(html);
+        assert!(
+            bound.len() >= 15,
+            "settings.html parsed to only {} bound keys; the path or the parser is wrong",
+            bound.len()
+        );
+        for key in &bound {
+            assert!(
+                v.get(key).is_some(),
+                "a settings control binds `{key}`, but current_general_json never emits it, so the \
+                 UI shows a default and saves nothing (the bug screenshot_on_hint once had)"
+            );
+        }
         for key in [
             "language",
-            "subtitle_lines",
-            "source",
-            "context_secs",
-            "screenshot",
-            "remember",
-            "save_sessions",
-            "record_sound",
-            "engine",
-            "speech_language",
-            "show_drafts",
-            "wait_for",
-            "dictionaries",
-            "words",
-            "preset",
-            "answer_language",
-            "answer_format",
             "about",
             "system_prompt",
             "order",
