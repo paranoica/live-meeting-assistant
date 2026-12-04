@@ -24,6 +24,8 @@ type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
 
 const OVERLAY_HTML: &str = include_str!("../ui/overlay.html");
 const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
+const I18N_RU: &str = include_str!("../ui/i18n/ru.json");
+const I18N_EN: &str = include_str!("../ui/i18n/en.json");
 
 enum UserEvent {
     Ready,
@@ -524,7 +526,8 @@ fn main() -> anyhow::Result<()> {
     let init_js = {
         let warm = app::warmup_enabled();
         format!(
-            "window.__lmaLang={ui_lang:?};window.__warmup={warm};window.__streamFast={stream_fast};{cls}",
+            "window.__lmaLang={ui_lang:?};window.__lmaI18n={{\"ru\":{I18N_RU},\"en\":{I18N_EN}}};\
+             window.__warmup={warm};window.__streamFast={stream_fast};{cls}",
             cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
         )
     };
@@ -642,6 +645,10 @@ fn main() -> anyhow::Result<()> {
                     Ok(s) => {
                         let n = s.subtitle_lines.unwrap_or(base_ui.overlay.subtitle_lines);
                         let _ = webview.evaluate_script(&format!("window.__lma.subs({n})"));
+                        // a language change from the settings pane retranslates the panel live.
+                        let lang = s.language.as_deref().unwrap_or(&base_ui.overlay.language);
+                        let code = if lang == "ru" { "ru" } else { "en" };
+                        let _ = webview.evaluate_script(&format!("window.__lma.lang({code:?})"));
                         // geometry set from the settings pane must reach the overlay live.
                         let gx = s.overlay_x.unwrap_or(base_ui.overlay.pos_x);
                         let gy = s.overlay_y.unwrap_or(base_ui.overlay.pos_y);

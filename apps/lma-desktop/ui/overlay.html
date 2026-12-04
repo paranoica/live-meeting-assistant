@@ -217,26 +217,26 @@ html.lma-warmup #splash{display:flex;opacity:0}
     <div class="chat-top">
       <span class="mark">LMA</span>
       <div class="clears">
-        <button class="clear" data-cmd="clear" title="Очистить ответы (Ctrl+Alt+C) — эфир остаётся"><span class="ic" data-i="x"></span>Очистить</button>
-        <button class="clear" data-cmd="clear-all" title="Полный сброс: эфир, ответы и контекст"><span class="ic" data-i="reset"></span>Сброс</button>
+        <button class="clear" data-cmd="clear" title="Очистить ответы (Ctrl+Alt+C) — эфир остаётся" data-i18n-title="Очистить ответы (Ctrl+Alt+C) — эфир остаётся"><span class="ic" data-i="x"></span><span data-i18n="Очистить">Очистить</span></button>
+        <button class="clear" data-cmd="clear-all" title="Полный сброс: эфир, ответы и контекст" data-i18n-title="Полный сброс: эфир, ответы и контекст"><span class="ic" data-i="reset"></span><span data-i18n="Сброс">Сброс</span></button>
       </div>
     </div>
     <div id="subs"></div>
-    <div class="readrow" id="readrow" hidden><span class="thinking"><i></i><i></i><i></i></span><span class="readlab">Читаю экран</span></div>
+    <div class="readrow" id="readrow" hidden><span class="thinking"><i></i><i></i><i></i></span><span class="readlab" data-i18n="Читаю экран">Читаю экран</span></div>
     <div class="answers" id="answers"></div>
-  </div><div class="wgrip" title="Ширина панели (в фокусе)"></div></div>
+  </div><div class="wgrip" title="Ширина панели (в фокусе)" data-i18n-title="Ширина панели (в фокусе)"></div></div>
 
   <div class="qwin" id="qwin">
     <div class="qseg" id="qseg">
       <span class="qthumb"></span>
-      <button data-qmode="hint" aria-pressed="true">Подсказка</button>
-      <button data-qmode="solve" aria-pressed="false">Решить</button>
-      <button data-qmode="free" aria-pressed="false">Свой вопрос</button>
+      <button data-qmode="hint" aria-pressed="true" data-i18n="Подсказка">Подсказка</button>
+      <button data-qmode="solve" aria-pressed="false" data-i18n="Решить">Решить</button>
+      <button data-qmode="free" aria-pressed="false" data-i18n="Свой вопрос">Свой вопрос</button>
     </div>
-    <textarea id="qinput" rows="1" placeholder="Спросить модель…"></textarea>
+    <textarea id="qinput" rows="1" placeholder="Спросить модель…" data-i18n-ph="Спросить модель…"></textarea>
     <div class="qunder">
       <button class="qsend" id="qsend" disabled>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg>Отправить
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg><span data-i18n="Отправить">Отправить</span>
       </button>
     </div>
   </div>
@@ -250,7 +250,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
       <div><div class="bname">Live Meeting Assistant</div><div class="bsub">LMA</div></div>
     </div>
     <div class="bfoot">
-      <div class="bstatusrow"><div class="bstatus">Запуск</div><div class="bpct">0%</div></div>
+      <div class="bstatusrow"><div class="bstatus" data-i18n="Запуск">Запуск</div><div class="bpct">0%</div></div>
       <div class="btrack"><i></i></div>
     </div>
   </div>
@@ -258,11 +258,11 @@ html.lma-warmup #splash{display:flex;opacity:0}
 
 <template id="tb">
   <div class="seg rec" data-cmd="record"><span class="recind"><span class="dot"></span><span class="bars"><i></i><i></i><i></i></span></span><span class="lab"><span class="t">00:00</span><span class="k">Ctrl+Alt+R</span></span></div>
-  <div class="seg hint" data-cmd="ask"><span class="ic" data-i="light"></span><span class="lab"><span class="t">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
-  <div class="seg solve" data-cmd="solve"><span class="ic" data-i="code"></span><span class="lab"><span class="t">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
-  <div class="seg" data-cmd="focus"><span class="ic" data-i="focus"></span><span class="lab"><span class="t">Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
-  <div class="seg" data-cmd="settings"><span class="ic" data-i="gear"></span><span class="lab"><span class="t">Настройки</span><span class="k">Ctrl+Alt+,</span></span></div>
-  <div class="seg close" data-cmd="quit" title="Закрыть"><span class="ic" data-i="x"></span></div>
+  <div class="seg hint" data-cmd="ask"><span class="ic" data-i="light"></span><span class="lab"><span class="t" data-i18n="Подсказка">Подсказка</span><span class="k">Ctrl+Alt+Space</span></span></div>
+  <div class="seg solve" data-cmd="solve"><span class="ic" data-i="code"></span><span class="lab"><span class="t" data-i18n="Решить">Решить</span><span class="k">Ctrl+Alt+S</span></span></div>
+  <div class="seg" data-cmd="focus"><span class="ic" data-i="focus"></span><span class="lab"><span class="t" data-i18n="Фокус">Фокус</span><span class="k">Ctrl+Alt+F</span></span></div>
+  <div class="seg" data-cmd="settings"><span class="ic" data-i="gear"></span><span class="lab"><span class="t" data-i18n="Настройки">Настройки</span><span class="k">Ctrl+Alt+,</span></span></div>
+  <div class="seg close" data-cmd="quit" title="Закрыть" data-i18n-title="Закрыть"><span class="ic" data-i="x"></span></div>
 </template>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -292,35 +292,27 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function $(id) { return document.getElementById(id); }
   function send(cmd) { if (window.ipc) window.ipc.postMessage(cmd); }
 
-  var L = window.__lmaLang === "en";
-  var DICT = {
-    "Очистить": "Clear", "Сброс": "Reset", "Подсказка": "Hint", "Решить": "Solve", "Свой вопрос": "Own question",
-    "Отправить": "Send", "Фокус": "Focus", "Настройки": "Settings", "Запуск": "Starting", "Закрыть": "Close",
-    "Спросить модель…": "Ask the model…",
-    "Очистить ответы (Ctrl+Alt+C) — эфир остаётся": "Clear answers (Ctrl+Alt+C) — the stream stays",
-    "Полный сброс: эфир, ответы и контекст": "Full reset: stream, answers and context",
-    "Задача на экране": "Task on screen", "Подсказка по разговору": "Hint on the conversation",
-    "Удалить эту реплику": "Delete this line", "Подсказка по этой реплике": "Hint on this line",
-    "Решить по этой реплике": "Solve on this line", "Я": "Me", "С": "They",
-    "Проверка окружения": "Checking the environment", "Загрузка распознавания речи": "Loading speech recognition",
-    "Подготовка модели ответов": "Preparing the answer model", "Проверка облачных моделей": "Checking cloud models", "Готово": "Done",
-    "Читаю экран": "Reading screen"
-  };
-  function tr(s) { return (L && s != null && DICT[s] != null) ? DICT[s] : s; }
-  function localize() {
-    document.documentElement.lang = L ? "en" : "ru";
-    if (!L) return;
-    var tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), node, hits = [];
-    while ((node = tw.nextNode())) { if (DICT[node.nodeValue.trim()] != null) hits.push(node); }
-    hits.forEach(function (n) { var k = n.nodeValue.trim(); n.nodeValue = n.nodeValue.replace(k, DICT[k]); });
-    document.querySelectorAll("[title],[placeholder]").forEach(function (e) {
-      ["title", "placeholder"].forEach(function (a) { var v = e.getAttribute(a); if (v != null && DICT[v] != null) e.setAttribute(a, DICT[v]); });
-    });
+  // Interface text is keyed by its Russian source string; the locale tables come from the
+  // i18n/*.json files, injected as window.__lmaI18n. Every translatable node carries data-i18n
+  // (text), data-i18n-title or data-i18n-ph, so a language switch is one re-apply over the DOM.
+  var lang = window.__lmaLang === "en" ? "en" : "ru";
+  function t(k) {
+    if (k == null) return k;
+    var d = (window.__lmaI18n || {})[lang] || {};
+    return d[k] != null ? d[k] : k;
   }
+  function tr(s) { return t(s); }
+  function applyI18n() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-i18n]").forEach(function (e) { e.textContent = t(e.getAttribute("data-i18n")); });
+    document.querySelectorAll("[data-i18n-title]").forEach(function (e) { e.setAttribute("title", t(e.getAttribute("data-i18n-title"))); });
+    document.querySelectorAll("[data-i18n-ph]").forEach(function (e) { e.setAttribute("placeholder", t(e.getAttribute("data-i18n-ph"))); });
+  }
+  function setLang(code) { lang = code === "en" ? "en" : "ru"; applyI18n(); }
 
   $("toolbar").appendChild($("tb").content.cloneNode(true));
   document.querySelectorAll("[data-i]").forEach(function (e) { if (!e.querySelector("svg")) e.appendChild(mksvg(e.getAttribute("data-i"))); });
-  localize();
+  applyI18n();
   document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 
   // manual hover. the window is a fullscreen transparent surface whose input region
@@ -582,13 +574,14 @@ html.lma-warmup #splash{display:flex;opacity:0}
 
   function qOf(kind, q) { return q || tr(kind === "solve" ? "Задача на экране" : "Подсказка по разговору"); }
   function metaOf(provider, firstMs) {
-    var lat = firstMs != null ? " · " + (firstMs / 1000).toFixed(1) + (L ? " s" : " с") : "";
+    var lat = firstMs != null ? " · " + (firstMs / 1000).toFixed(1) + (lang === "en" ? " s" : " с") : "";
     return (provider || "") + lat;
   }
 
   function actBtn(kind) {
     var b = el("button", "act " + kind);
-    b.title = kind === "del" ? tr("Удалить эту реплику") : tr(kind === "hint" ? "Подсказка по этой реплике" : "Решить по этой реплике");
+    var tk = kind === "del" ? "Удалить эту реплику" : kind === "hint" ? "Подсказка по этой реплике" : "Решить по этой реплике";
+    b.title = t(tk); b.setAttribute("data-i18n-title", tk);
     var ic = el("span", "ic"); ic.append(mksvg(kind === "del" ? "x" : kind === "hint" ? "light" : "code"));
     b.append(ic);
     return b;
@@ -631,13 +624,13 @@ html.lma-warmup #splash{display:flex;opacity:0}
     var w = b._who;
     if (x.who) {
       w.style.display = "";
-      if (x.who === "me") { w.className = "who me"; b._wl.textContent = tr("Я"); }
+      if (x.who === "me") { w.className = "who me"; b._wl.textContent = t("Я"); b._wl.setAttribute("data-i18n", "Я"); }
       // the other side is shown by voice number. a live draft has no number yet (diarization lands
       // with the final), so it shows a neutral "speaking" badge instead of a guessed "1"; the
       // number appears when the line settles.
-      else if (x.voice) { var n = x.voice; w.className = "who v" + Math.min(n, 2); b._wl.textContent = String(n); }
-      else if (x.draft) { w.className = "who pending"; b._wl.innerHTML = "<i></i><i></i><i></i>"; }
-      else { w.className = "who v1"; b._wl.textContent = "1"; }
+      else if (x.voice) { var n = x.voice; w.className = "who v" + Math.min(n, 2); b._wl.textContent = String(n); b._wl.removeAttribute("data-i18n"); }
+      else if (x.draft) { w.className = "who pending"; b._wl.innerHTML = "<i></i><i></i><i></i>"; b._wl.removeAttribute("data-i18n"); }
+      else { w.className = "who v1"; b._wl.textContent = "1"; b._wl.removeAttribute("data-i18n"); }
     } else w.style.display = "none";
   }
   function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
@@ -1278,7 +1271,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
     }
     keep = nn; renderSubs(); updateEmpty();
   }
-  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ };
+  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang };
 
   var warmup = !!window.__warmup, booting = false, bootCur = 0, bootTarget = 0, bootRaf = null;
   function bootTick() {
@@ -1294,9 +1287,10 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (boot) {
       if (!booting) showSplash();
       var st = $("splash").querySelector(".bstatus");
-      if (st && boot.stage && st.textContent !== tr(boot.stage)) {
+      if (st && boot.stage && st.textContent !== t(boot.stage)) {
         st.style.opacity = 0;
-        setTimeout(function () { st.textContent = tr(boot.stage); st.style.opacity = 1; }, 120);
+        st.setAttribute("data-i18n", boot.stage);
+        setTimeout(function () { st.textContent = t(boot.stage); st.style.opacity = 1; }, 120);
       }
       setBootPct(boot.pct || 0);
     } else {
