@@ -161,10 +161,12 @@ pub struct LlmConfig {
     pub profile: String,
 }
 
+// The screenshot is announced per request (only when one is actually attached, see build_prompt),
+// never here, so a hint with no screenshot does not prompt the model to ask for the screen.
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
-participant. You get the meeting transcript so far and, when available, a screenshot of their \
-screen. Transcript lines marked Me are the participant, lines marked Them are the other \
-people in the call. The transcript comes from speech recognition and may contain errors.";
+participant. You get the meeting transcript so far. Transcript lines marked Me are the \
+participant, lines marked Them are the other people in the call. The transcript comes from \
+speech recognition and may contain errors.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -748,6 +750,13 @@ mod tests {
         assert!(!task.contains("list open action items"), "{task}");
         assert!(task.contains("only from the CV") && task.contains("say so honestly"), "{task}");
         assert!(task.contains("first person") && task.contains("no \"Me:\" label"), "{task}");
+    }
+
+    #[test]
+    fn the_system_prompt_does_not_promise_a_screenshot() {
+        let sys = DEFAULT_SYSTEM_PROMPT.to_lowercase();
+        assert!(!sys.contains("screenshot"), "always-sent prompt must not promise a screen: {sys}");
+        assert!(!sys.contains("screen"), "{sys}");
     }
 
     #[test]
