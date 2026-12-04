@@ -219,9 +219,6 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
     Ok(())
 }
 
-// Score every `<clip>.<tag>.txt` transcript in `clips` against its `<clip>.txt` reference in
-// `texts`, using the same WER/CER as the live harness. Lets transcripts produced by external
-// engines (gigastt, parakeet-rs) be compared on one metric. The `<tag>` may contain dots.
 pub fn score(clips: &std::path::Path, texts: &std::path::Path) -> anyhow::Result<()> {
     use std::collections::BTreeMap;
 
@@ -277,9 +274,6 @@ pub fn score(clips: &std::path::Path, texts: &std::path::Path) -> anyhow::Result
     Ok(())
 }
 
-// Streaming benchmark for an online transducer (e.g. the Nemotron streaming model). `o.model`
-// points at the extracted model DIRECTORY. The recognizer's own endpointing splits utterances,
-// so this path ignores the VAD knobs. Writes the joined final transcript and reports WER/RTF.
 #[cfg(all(feature = "whisper", feature = "sherpa"))]
 pub fn run_online(o: &Options) -> anyhow::Result<()> {
     use std::time::Instant;

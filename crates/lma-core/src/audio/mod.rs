@@ -167,12 +167,6 @@ fn format_pod() -> anyhow::Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
-// Silero VAD knobs, exposed so the STT benchmark can sweep endpointing (stutter/pause tuning).
-// `min_silence` is how long a pause must last to end a line; it carries the weight of keeping one
-// thought together, so it is loose enough not to chop on a short pause. `max_speech` is only the
-// ceiling for non-stop speech: it stays moderate because the live draft re-decodes the growing
-// buffer on the CPU every tick, and a large ceiling makes that decode lag behind the speaker. The
-// benchmark passes its own tune, so sweeps are unaffected.
 #[derive(Clone, Copy, Debug)]
 pub struct VadTune {
     pub threshold: f32,
@@ -232,8 +226,6 @@ impl Cutter {
         !matches!(self, Self::Loud(_))
     }
 
-    // The speech being spoken right now but not yet cut, for a live draft. Only the Silero cutter
-    // tracks this; the loudness fallback has no in-progress view and returns None.
     pub fn in_progress(&self) -> Option<utter::Utterance> {
         match self {
             Self::Loud(_) => None,

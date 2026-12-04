@@ -64,9 +64,6 @@ pub struct SttConfig {
 
     pub show_drafts: bool,
 
-    // Show provisional text while a phrase is still being spoken, by re-running the recogniser on
-    // the growing speech buffer. Only the parakeet engine does this (its decode is cheap enough);
-    // it loads a second recogniser instance. Off leaves text appearing only when a phrase ends.
     pub live: bool,
 
     pub voices: bool,
@@ -161,8 +158,6 @@ pub struct LlmConfig {
     pub profile: String,
 }
 
-// The screenshot is announced per request (only when one is actually attached, see build_prompt),
-// never here, so a hint with no screenshot does not prompt the model to ask for the screen.
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a live meeting assistant shown privately to one \
 participant. You get the meeting transcript so far. Transcript lines marked Me are the \
 participant, lines marked Them are the other people in the call. The transcript comes from \
@@ -353,13 +348,9 @@ pub struct OverlayConfig {
     pub height: u32,
     pub top_margin: u32,
 
-    // panel position within the monitor work area, in CSS px. pos_x < 0 means
-    // "centered horizontally" (the default), otherwise it is the left edge.
     pub pos_x: i32,
     pub pos_y: i32,
 
-    // logical monitor the overlay lives on; 0 is primary. the mutter patch reads it
-    // from the window title and seats/moves the overlay there.
     pub monitor: u32,
 
     pub opacity: f32,
@@ -511,8 +502,6 @@ impl Default for HotkeyConfig {
             opacity_up: "<Control><Alt>bracketright".into(),
             opacity_down: "<Control><Alt>bracketleft".into(),
             settings: "<Control><Alt>comma".into(),
-            // opt-in: empty by default so they are not registered with the portal and do not
-            // change the approved shortcut set. bind one in settings to enable it.
             move_left: String::new(),
             move_right: String::new(),
             move_up: String::new(),

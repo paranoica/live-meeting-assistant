@@ -413,11 +413,9 @@ mod tests {
     fn save_monitor_stores_delta_and_drops_default() {
         let base = Config::default();
         let path = tmp("monitor");
-        // base monitor is 0, so a non-zero choice is stored and round-trips through merge.
         let s = save_monitor(&base, &path, 1).unwrap();
         assert_eq!(s.overlay_monitor, Some(1));
         assert_eq!(s.merged(&base).unwrap().overlay.monitor, 1);
-        // choosing the base monitor drops the override.
         let s2 = save_monitor(&base, &path, base.overlay.monitor).unwrap();
         assert_eq!(s2.overlay_monitor, None);
     }
@@ -427,16 +425,13 @@ mod tests {
         let base = Config::default();
         let path = tmp("geom");
 
-        // a non-default position and an over-max width: stored, width clamped to the card max.
         let s = save_geom(&base, &path, 120, 40, 9000).unwrap();
         assert_eq!(s.overlay_x, Some(120));
         assert_eq!(s.overlay_y, Some(40));
         assert_eq!(s.overlay_width, Some(CARD_MAX));
-        // and it must round-trip onto the config through merge.
         let cfg = s.merged(&base).unwrap();
         assert_eq!((cfg.overlay.pos_x, cfg.overlay.pos_y, cfg.overlay.width), (120, 40, CARD_MAX));
 
-        // values equal to the base config drop their overrides, keeping settings.toml minimal.
         let s2 =
             save_geom(&base, &path, base.overlay.pos_x, base.overlay.pos_y, base.overlay.width)
                 .unwrap();
@@ -444,7 +439,6 @@ mod tests {
         assert_eq!(s2.overlay_y, None);
         assert_eq!(s2.overlay_width, None);
 
-        // a below-min width is clamped up, not rejected.
         let s3 = save_geom(&base, &path, -1, 14, 10).unwrap();
         assert_eq!(s3.overlay_width, Some(CARD_MIN.0));
     }

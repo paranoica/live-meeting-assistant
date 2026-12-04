@@ -19,19 +19,13 @@ use crate::voices::Print;
 
 const RATE: u64 = SAMPLE_RATE as u64;
 
-// Seconds of the other side's timeline the sidecar sees at once. Long enough that both sides of
-// a two-person call fall inside one window; a 30 s window diarizes in well under a second.
 pub const WINDOW_SECS: u64 = 30;
 const WINDOW: usize = (WINDOW_SECS * RATE) as usize;
 
 const MAX_VOICES: usize = crate::voices::MAX_VOICES;
 
-// Cosine bar for calling two voice embeddings the same speaker. titanet puts same-speaker pairs
-// around 0.64 and different speakers below 0.40 (see voices::bench_voices), so 0.45 separates
-// them with room for a same-speaker dip.
 const SAME_VOICE: f32 = 0.45;
 
-// A diarized stretch in window-sample coordinates with the local speaker that holds it.
 type Seg = (u64, u64, usize);
 
 fn unit(v: &[f32]) -> Vec<f32> {
@@ -43,8 +37,6 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-// The rolling reconstruction of the other side's audio: utterances dropped at their real time,
-// gaps filled with silence, trimmed to the last WINDOW samples.
 #[derive(Default)]
 pub struct Timeline {
     buf: VecDeque<f32>,
@@ -53,8 +45,6 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    // Drop an utterance that starts at `at_sample` on the timeline. Returns the window to
-    // diarize and the utterance's span inside that window, in window-sample coordinates.
     fn place(&mut self, at_sample: u64, audio: &[f32]) -> (Vec<f32>, (u64, u64)) {
         let gap = at_sample.saturating_sub(self.end).min(WINDOW as u64);
         self.buf.extend(std::iter::repeat_n(0.0, gap as usize));
@@ -72,8 +62,6 @@ impl Timeline {
     }
 }
 
-// Every sample the given local speaker holds in the window, concatenated, so the embedding sees
-// that speaker only and as much of them as the window has.
 fn speaker_audio(window: &[f32], segs: &[Seg], local: usize) -> Vec<f32> {
     let mut out = Vec::new();
     for &(s, e, spk) in segs {
@@ -88,15 +76,12 @@ fn speaker_audio(window: &[f32], segs: &[Seg], local: usize) -> Vec<f32> {
     out
 }
 
-// Call-wide speaker identities as running mean voice embeddings; the index is the speaker number.
 #[derive(Default)]
 pub struct Ident {
     known: Vec<(Vec<f32>, usize)>,
 }
 
 impl Ident {
-    // The speaker this embedding belongs to: the closest known voice above the bar, else a new
-    // one (capped, like the titanet path, so a noisy call cannot invent endless speakers).
     fn place(&mut self, print: &[f32]) -> usize {
         let print = unit(print);
         let best = self
@@ -124,9 +109,6 @@ impl Ident {
     }
 }
 
-// Timeline plus the identity table: the per-call state the lane keeps for the length of a run.
-// `last` is the number of whoever spoke most recently, so an utterance too short to embed keeps
-// that speaker instead of coming out unlabelled, as the titanet path does.
 #[derive(Default)]
 pub struct DiarState {
     timeline: Timeline,
@@ -134,7 +116,6 @@ pub struct DiarState {
     last: Option<u8>,
 }
 
-// The child process and its pipes.
 pub struct Sidecar {
     child: Child,
     stdin: ChildStdin,
@@ -189,10 +170,6 @@ impl Drop for Sidecar {
     }
 }
 
-// One utterance in; the call-wide voice (or voices) that hold it. `Whole` for a single speaker,
-// `Turns` when Sortformer heard the floor change hands inside the one utterance, so the caller
-// can split it into a line per speaker. Falls back to the last speaker, whole, when the window
-// yields nothing to go on.
 pub fn tag(
     state: &mut DiarState,
     sidecar: &mut Sidecar,
@@ -203,7 +180,6 @@ pub fn tag(
     let (window, span) = state.timeline.place(at_sample, audio);
     let segs = sidecar.diarize(&window)?;
 
-    // local speaker stretches that fall inside this utterance, in time order
     let mut turns: Vec<Seg> = segs
         .iter()
         .filter_map(|&(s, e, spk)| {
@@ -217,7 +193,6 @@ pub fn tag(
         return Ok(state.last.map(VoiceTag::Whole));
     }
 
-    // resolve each distinct local speaker to its call-wide number from its whole-window voice
     let mut global: std::collections::BTreeMap<usize, u8> = std::collections::BTreeMap::new();
     for &(_, _, spk) in &turns {
         if global.contains_key(&spk) {
@@ -233,7 +208,6 @@ pub fn tag(
         return Ok(state.last.map(VoiceTag::Whole));
     }
 
-    // utterance-relative seconds, adjacent same-voice stretches merged
     let rate = RATE as f32;
     let mut spans: Vec<VoiceSpan> = Vec::new();
     for (s, e, spk) in turns {
@@ -246,7 +220,6 @@ pub fn tag(
         }
     }
 
-    // the voice holding the most of the utterance is the fallback for the next one
     let mut held: std::collections::BTreeMap<u8, f32> = std::collections::BTreeMap::new();
     for s in &spans {
         *held.entry(s.voice).or_default() += s.end - s.start;
@@ -263,8 +236,6 @@ pub fn tag(
 
 pub const MODEL: &str = "nemotron3_diar_v3.onnx";
 
-// The sidecar binary, its Sortformer model, and the titanet voice model, when live diarization
-// is on and all three are present; None falls the caller back to the titanet voice prints.
 pub fn paths(
     cfg: &crate::config::SttConfig,
 ) -> Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
@@ -288,7 +259,6 @@ mod tests {
         let (_, span) = tl.place(0, &[0.1, 0.2, 0.3]);
         assert_eq!(span, (0, 3), "the first utterance sits at the start");
 
-        // a 1 s gap then a 2-sample utterance: silence fills the gap, the span follows it
         let (w, span) = tl.place(RATE + 3, &[0.4, 0.5]);
         assert_eq!(span, (RATE + 3, RATE + 5), "window coordinates, nothing trimmed yet");
         assert_eq!(w.len() as u64, RATE + 5);
@@ -303,7 +273,6 @@ mod tests {
         let big = vec![0.5f32; WINDOW + 100];
         let (w, span) = tl.place(0, &big);
         assert_eq!(w.len(), WINDOW, "trimmed to the window");
-        // the utterance started 100 samples before the trimmed front, clamped to 0
         assert_eq!(span, (0, WINDOW as u64));
     }
 
@@ -329,8 +298,6 @@ mod tests {
 
     #[test]
     fn a_returning_voice_is_not_counted_again_even_after_others_spoke() {
-        // the exact failure of the time-overlap approach: a speaker silent for a while still
-        // keeps its number because identity is by voice, not by overlapping the last window.
         let mut id = Ident::default();
         assert_eq!(id.place(&[1.0, 0.0, 0.0]), 0);
         for _ in 0..5 {
@@ -368,8 +335,6 @@ mod tests {
             &std::fs::read(home.join("lma-bench/clips/c2_michael.wav")).unwrap(),
         )
         .unwrap();
-        // the real live condition: VAD-cut utterances with the gaps between them, not one
-        // continuous block, so a speaker who falls quiet really does leave the recent window.
         let mut cut = crate::audio::Cutter::new(-45.0, Some(&silero));
         let mut utts: Vec<_> = audio.chunks(320).flat_map(|c| cut.push(c)).collect();
         utts.extend(cut.flush());

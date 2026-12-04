@@ -15,8 +15,6 @@ use lma_core::settings::Settings;
 mod settings_bridge;
 
 const APP_ID: &str = "io.github.paranoica.Lma";
-// dev app id without the "paranoica" marker the Mutter patch hides on, so `[overlay] stealth =
-// false` yields an ordinary window you can screen-record and inspect frame by frame.
 const APP_ID_DEV: &str = "io.github.dev.LmaDev";
 
 type Rect = (i32, i32, i32, i32);
@@ -109,8 +107,6 @@ fn synth_env(name: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
         .collect();
-    // names that differ only in punctuation or are non-ASCII collapse to the same tail,
-    // so a hash of the raw name keeps distinct providers on distinct keyring entries.
     let mut h = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut h);
     format!("LMA_CUSTOM_{tail}_{:016X}", h.finish())
@@ -140,8 +136,6 @@ fn open_settings(
         .with_decorations(false)
         .build(target)?;
 
-    // anchor to the toolbar's monitor, not the focused one: it is maximized so its current_monitor
-    // is reliable, whereas primary_monitor is None on Wayland. upper third, horizontally centred.
     if let Some(mon) = anchor.current_monitor().or_else(|| window.primary_monitor()) {
         let scale = mon.scale_factor();
         let (mp, ms) = (mon.position(), mon.size());
@@ -162,8 +156,6 @@ fn open_settings(
                 .style_context()
                 .add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
-        // wayland ignores set_outer_position above, so parent the window to the toolbar and centre
-        // on it: the compositor then opens it on the toolbar's monitor, not the focused one.
         window.gtk_window().set_transient_for(Some(anchor.gtk_window()));
         window.gtk_window().set_position(gtk::WindowPosition::CenterOnParent);
     }
@@ -278,8 +270,6 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
     use tao::platform::unix::WindowExtUnix;
     let gw = window.gtk_window();
     gw.input_shape_combine_region(Some(&window_region(rects)));
-    // gtk syncs the input shape to the wayland surface only on the next paint, and the transparent
-    // toplevel rarely paints on its own, so force one to apply the region (and fire the mutter hook).
     gw.queue_draw();
 }
 
@@ -485,7 +475,6 @@ fn main() -> anyhow::Result<()> {
     }
 
     let window = WindowBuilder::new()
-        // the mutter patch reads the target monitor from the title "mon=<N>".
         .with_title(monitor_title(init_monitor))
         .with_decorations(false)
         .with_transparent(true)
@@ -494,7 +483,6 @@ fn main() -> anyhow::Result<()> {
         .build(&event_loop)
         .unwrap();
     let monitor_count = window.available_monitors().count().max(1) as u32;
-    // an out-of-range saved monitor falls back to primary, matching the mutter patch.
     let mut cur_monitor = clamp_monitor(init_monitor, monitor_count);
 
     let ready_proxy = proxy.clone();
@@ -623,7 +611,6 @@ fn main() -> anyhow::Result<()> {
                 let _ = r;
             }
             Event::UserEvent(UserEvent::OverlayGeom(g)) => {
-                // the webview already applied the new geometry live; just persist it.
                 if let Some((x, y, w)) = parse_geom(&g)
                     && let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, x, y, w)
                 {
@@ -645,17 +632,13 @@ fn main() -> anyhow::Result<()> {
                     Ok(s) => {
                         let n = s.subtitle_lines.unwrap_or(base_ui.overlay.subtitle_lines);
                         let _ = webview.evaluate_script(&format!("window.__lma.subs({n})"));
-                        // a language change from the settings pane retranslates the panel live.
                         let lang = s.language.as_deref().unwrap_or(&base_ui.overlay.language);
                         let code = if lang == "ru" { "ru" } else { "en" };
                         let _ = webview.evaluate_script(&format!("window.__lma.lang({code:?})"));
-                        // geometry set from the settings pane must reach the overlay live.
                         let gx = s.overlay_x.unwrap_or(base_ui.overlay.pos_x);
                         let gy = s.overlay_y.unwrap_or(base_ui.overlay.pos_y);
                         let gw = s.overlay_width.unwrap_or(base_ui.overlay.width);
                         let _ = webview.evaluate_script(&geom_script(gx, gy, gw));
-                        // a monitor change from the settings pane moves the whole window:
-                        // retitle it so the mutter patch reseats the overlay.
                         let m = s.overlay_monitor.unwrap_or(base_ui.overlay.monitor);
                         if m != cur_monitor && m < monitor_count {
                             cur_monitor = m;
@@ -687,7 +670,6 @@ fn main() -> anyhow::Result<()> {
                 zoom = 1.0;
                 opacity = init_opacity;
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
-                // "reset size" also returns the panel to its default position and width.
                 let (dx, dy, dw) =
                     (base_ui.overlay.pos_x, base_ui.overlay.pos_y, base_ui.overlay.width);
                 if let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, dx, dy, dw) {
@@ -1058,8 +1040,6 @@ fn main() -> anyhow::Result<()> {
                     {
                         use gtk::prelude::GtkWindowExt;
                         use tao::platform::unix::WindowExtUnix;
-                        // a global-hotkey present is refused focus on wayland without a fresh
-                        // activation token; the portal hands us one per key press, pass it on.
                         if let Some(token) = lma_core::portal::take_activation_token() {
                             window.gtk_window().set_startup_id(&token);
                         }
@@ -1090,8 +1070,6 @@ fn main() -> anyhow::Result<()> {
                     let on = !clickable.get();
                     clickable.set(on);
                     let _ = webview.evaluate_script(&format!("window.__lma.focus({on})"));
-                    // becoming interactive: grab focus so hover and clicks land without a stray
-                    // click first. wayland grants focus only with the portal's activation token.
                     if on {
                         #[cfg(target_os = "linux")]
                         {
@@ -1195,7 +1173,6 @@ mod tests {
     #[test]
     fn parse_geom_reads_a_well_formed_triple() {
         assert_eq!(parse_geom("120 40 800"), Some((120, 40, 800)));
-        // a centered panel reports a negative x
         assert_eq!(parse_geom("-1 14 640"), Some((-1, 14, 640)));
     }
 
@@ -1205,34 +1182,27 @@ mod tests {
         assert_eq!(parse_geom("120 40"), None);
         assert_eq!(parse_geom("120 40 800 9"), None);
         assert_eq!(parse_geom("a b c"), None);
-        // a negative width does not fit u32
         assert_eq!(parse_geom("0 0 -5"), None);
-        // a non-numeric token must reject, not get skipped so the rest shifts into place
         assert_eq!(parse_geom("1 2 bad 999"), None);
         assert_eq!(parse_geom("1 bad 999"), None);
     }
 
     #[test]
     fn next_monitor_cycles_through_all_and_wraps() {
-        // three monitors: 0 -> 1 -> 2 -> 0
         assert_eq!(next_monitor(0, 3), 1);
         assert_eq!(next_monitor(1, 3), 2);
         assert_eq!(next_monitor(2, 3), 0);
-        // two monitors toggle
         assert_eq!(next_monitor(0, 2), 1);
         assert_eq!(next_monitor(1, 2), 0);
-        // one monitor or none never moves (and never divides by zero)
         assert_eq!(next_monitor(0, 1), 0);
         assert_eq!(next_monitor(0, 0), 0);
     }
 
     #[test]
     fn clamp_monitor_keeps_in_range_and_falls_back_to_primary() {
-        // in range is kept, including the last valid index
         assert_eq!(clamp_monitor(0, 2), 0);
         assert_eq!(clamp_monitor(1, 2), 1);
         assert_eq!(clamp_monitor(2, 3), 2);
-        // a saved index at or beyond the current monitor count -> primary
         assert_eq!(clamp_monitor(2, 2), 0);
         assert_eq!(clamp_monitor(3, 3), 0);
         assert_eq!(clamp_monitor(1, 1), 0);

@@ -12,9 +12,6 @@ pub struct Heard {
 
     pub lang: Option<&'static str>,
 
-    // (start seconds from the utterance's start, word) per spoken word, when the engine gives
-    // timings. Only the sherpa/parakeet final fills this; it drives per-speaker line splitting.
-    // Empty means "no timing", and the caller keeps the utterance whole.
     pub words: Vec<(f32, String)>,
 }
 
@@ -897,15 +894,10 @@ pub mod sherpa {
         }
     }
 
-    // parakeet emits a literal <unk> token for audio it cannot place; drop it.
     pub(crate) fn strip_unk(text: &str) -> String {
         text.replace("<unk>", " ").split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    // Group sentencepiece tokens into whole words, each stamped with the time of its first token.
-    // A token that opens with a space or the ▁ marker starts a new word; <unk> is dropped like in
-    // `strip_unk`. The joined words match `strip_unk(text)` word for word, which the splitter
-    // checks before trusting them.
     pub(crate) fn words_of(tokens: &[String], timestamps: &[f32]) -> Vec<(f32, String)> {
         let mut words: Vec<(f32, String)> = Vec::new();
         for (tok, &t) in tokens.iter().zip(timestamps) {
@@ -929,7 +921,6 @@ pub mod sherpa {
 
         #[test]
         fn tokens_group_into_timed_words() {
-            // the exact tokeniser output parakeet gave for "Расскажите немного о себе."
             let tokens: Vec<String> =
                 [" Ра", "с", "ска", "жи", "те", " не", "м", "ного", " о", " себе", "."]
                     .iter()
@@ -957,10 +948,6 @@ pub mod sherpa {
             assert_eq!(words, vec![(0.0, "a".to_owned()), (1.0, "b".to_owned())]);
         }
 
-        // Live-text (step 2) cost probe: how long parakeet takes to decode a growing buffer, and
-        // what re-decoding it every STEP seconds over one utterance adds up to. Not an assertion;
-        // it prints a table. `cargo test -p lma-core --lib -- --ignored --nocapture
-        // parakeet_decode_latency_by_buffer_length --test-threads=1`.
         #[test]
         #[ignore = "needs the parakeet model and ~/lma-bench recordings; prints timings"]
         fn parakeet_decode_latency_by_buffer_length() {
@@ -975,7 +962,7 @@ pub mod sherpa {
             const STEP: f32 = 0.7;
             const MAX: f32 = 7.0;
             let mut sherpa = Sherpa::new(&dir, 2).expect("parakeet loads");
-            let _ = sherpa.hear(&vec![0.0; rate / 2]); // warm
+            let _ = sherpa.hear(&vec![0.0; rate / 2]);
 
             for clip in ["interview_en", "interview_ru"] {
                 let path = home.join(format!("lma-bench/{clip}.wav"));
@@ -984,7 +971,6 @@ pub mod sherpa {
                     continue;
                 };
                 let audio = crate::bench::read_wav(&bytes).unwrap();
-                // a mid-clip speech region, so the buffer is real speech, not leading silence
                 let from = (2.0 * rate as f32) as usize;
                 let window = &audio[from..(from + (MAX * rate as f32) as usize).min(audio.len())];
                 eprintln!("\n== {clip}: parakeet decode vs buffer length (2 threads, CPU) ==");

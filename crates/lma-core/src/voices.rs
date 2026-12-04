@@ -9,8 +9,6 @@ pub trait Print: Send {
 
 pub const THRESHOLD: f32 = 0.3;
 
-// how far below the match threshold the last speaker may fall and still be kept, so one voice
-// drifting over a noisy utterance is not split into two. tune against the voices bench.
 pub const STICK: f32 = 0.08;
 
 pub fn model_path(cfg: &crate::config::SttConfig) -> Option<std::path::PathBuf> {

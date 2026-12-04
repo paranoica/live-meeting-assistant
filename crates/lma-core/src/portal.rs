@@ -14,8 +14,6 @@ use crate::control::Command;
 
 pub const APP_ID: &str = "io.github.paranoica.Lma";
 
-// the last activation token the GlobalShortcuts portal handed us. wayland grants focus only with a
-// fresh token tied to the key press, never a bare present, so the shell reads this before focusing.
 static LAST_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn set_activation_token(token: Option<String>) {

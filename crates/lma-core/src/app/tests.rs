@@ -16,7 +16,6 @@ fn soon(ms: u64) -> tokio::time::Instant {
 
 #[tokio::test]
 async fn the_screenshot_is_grabbed_while_the_audio_settles() {
-    // settle cannot finish until shot has started, so only concurrent execution returns.
     let gate = Arc::new(tokio::sync::Notify::new());
     let waiting = gate.clone();
     let settle = async move { waiting.notified().await };
@@ -1292,9 +1291,6 @@ async fn live_text_shows_a_draft_while_speaking_then_the_final_replaces_it() {
     let (flush, flush_rx) = mpsc::channel(1);
     tokio::spawn(pipeline(rx, flush_rx, true, (mic, system), feed));
 
-    // stream speech from inside the first question (skip the recording's silent lead-in) in 0.1s
-    // blocks at real time, so the VAD hears speech at once and the live cadence (wall-clock, every
-    // ~0.7s) fires several partials; two agreeing decodes then surface the stabilised draft
     let rate = SAMPLE_RATE as usize;
     for chunk in audio[rate * 4..rate * 9].chunks(1600) {
         tx.send((Channel::System, chunk.to_vec())).await.unwrap();
@@ -1350,7 +1346,6 @@ async fn stopping_capture_mid_draft_finalises_the_grey_draft() {
     .await;
     let draft_id = r.lines().iter().find(|(_, t, d)| *d && t == "черновик").unwrap().0;
 
-    // pause: dropping the sender closes the capture channel, exactly as pausing the recording does
     drop(tx);
     let upto = last_id.load(Ordering::SeqCst);
     settle(&left, upto, WaitFor::Final, Instant::now() + Duration::from_secs(2)).await;
@@ -1401,15 +1396,12 @@ async fn a_live_partial_that_looks_like_an_echo_does_not_drop_the_real_final() {
             promote: false,
         })
     };
-    // the other side asks a question (final)
     let them = Some(Speaker::Them);
     let me = Some(Speaker::Me);
     tx.send(heard(Pass::Final, 64, them, 10_000, 13_000, "расскажите о своём опыте работы"))
         .await
         .unwrap();
-    // the mic catches the tail of that question as an early live partial: an echo
     tx.send(heard(Pass::Draft, 128, me, 11_000, 12_500, "расскажите о своём опыте")).await.unwrap();
-    // then the user actually answers; the real final lands on the same id
     let answer = "мой стаж это бэкенд на расте три года";
     tx.send(heard(Pass::Final, 128, me, 11_000, 13_000, answer)).await.unwrap();
 
@@ -1434,9 +1426,7 @@ fn live_text_grows_only_on_agreement_and_never_shrinks() {
     assert_eq!(stabilise(&mut st, "я"), "", "one decode is not yet trusted");
     assert_eq!(stabilise(&mut st, "я не"), "я", "'я' agreed across two decodes");
     assert_eq!(stabilise(&mut st, "я не знаю"), "я не");
-    // the recogniser revises the last word; the shown prefix must neither shrink nor flip
     assert_eq!(stabilise(&mut st, "я не знал"), "я не");
-    // once the next decode confirms it, the word is added
     assert_eq!(stabilise(&mut st, "я не знал об"), "я не знал");
 }
 
@@ -1445,7 +1435,6 @@ fn live_text_never_flips_an_already_shown_word() {
     let mut st = (Vec::new(), Vec::new());
     assert_eq!(stabilise(&mut st, "один два"), "");
     assert_eq!(stabilise(&mut st, "один два"), "один два", "committed after two agreeing decodes");
-    // the recogniser revises word 2 and then holds the revision for two decodes
     assert_eq!(stabilise(&mut st, "один три четыре"), "один два", "a revision is not shown");
     assert_eq!(
         stabilise(&mut st, "один три четыре"),
@@ -1639,18 +1628,14 @@ fn every_configured_hotkey_is_a_shortcut() {
 
 #[test]
 fn unbound_actions_are_left_out_and_binding_one_adds_it() {
-    // move/resize ship unbound by default, so they must not be registered (that would change
-    // the portal's approved shortcut set and need re-approval).
     let def = shortcuts(&crate::config::HotkeyConfig::default());
     for id in
         ["move_left", "move_right", "move_up", "move_down", "wider", "narrower", "monitor_next"]
     {
         assert!(def.iter().all(|s| s.id != id), "{id} should be unbound by default");
     }
-    // clearing an existing shortcut also drops it from the set.
     let cleared = crate::config::HotkeyConfig { focus: String::new(), ..Default::default() };
     assert!(shortcuts(&cleared).iter().all(|s| s.id != "focus"));
-    // binding move_left makes it a real shortcut with the right command.
     let bound = crate::config::HotkeyConfig {
         move_left: "<Control><Alt><Shift>Left".into(),
         ..Default::default()

@@ -478,8 +478,6 @@ pub fn pointed(
     out
 }
 
-// solve has no question text, so without this the small local model drifts to a neighbouring
-// language (Ukrainian on a Russian screen). anchor it to the meeting language when auto.
 pub(super) fn solve_prompt(task: &str, recent: &str, auto_language: bool) -> String {
     let mut out = task.to_owned();
     if auto_language && let Some(lang) = language_of(recent) {

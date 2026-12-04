@@ -462,8 +462,6 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
         trigger: trigger.clone(),
         command,
     };
-    // an empty trigger means the action is unbound: leave it out so it is not registered
-    // with the portal and does not change the approved shortcut set.
     [
         s("ask", "Hint: answer the question just asked", &h.ask, Command::Ask),
         s("solve", "Solve the task on the screen", &h.solve, Command::Solve),

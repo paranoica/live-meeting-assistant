@@ -144,8 +144,6 @@ pub fn clear(cfg: &Config) -> anyhow::Result<usize> {
     Ok(entries.len())
 }
 
-// the shortcut id a `dconf watch` line reports, when the line is a changed key path under one of
-// our `lma-<id>/` entries. value lines and foreign keybindings return None.
 pub fn changed_keybinding_id(line: &str) -> Option<String> {
     let line = line.trim();
     if !line.starts_with('/') {
@@ -169,9 +167,6 @@ fn labels_from_gnome(
         .collect()
 }
 
-// watch GNOME's custom keybindings and push refreshed labels when one of ours changes, so a
-// rebind in GNOME's own shortcut dialog updates the toolbar. opt-in (`[hotkeys] watch_gnome`),
-// read-only, best effort: does nothing if `dconf` is missing.
 pub fn watch(
     h: crate::config::HotkeyConfig,
     on_change: impl Fn(std::collections::BTreeMap<String, String>) + Send + 'static,

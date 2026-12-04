@@ -1,12 +1,3 @@
-// Offline speaker diarization with parakeet-rs Nemotron-3 Sortformer (end-to-end).
-//
-// Two modes:
-//   parakeet-diar <model.onnx> <clip.wav>   one-shot: print segments and the speaker count
-//   parakeet-diar --serve <model.onnx>      daemon: diarize audio windows from stdin
-//
-// Serve protocol, so the live pipeline can reuse one loaded model: a request is a little-endian
-// u32 sample count followed by that many little-endian f32 samples (16 kHz mono); the reply is
-// one JSON line `[{"s":<start>,"e":<end>,"spk":<id>}, ...]` with sample offsets into the window.
 use std::collections::BTreeSet;
 use std::io::{self, BufReader, Read, Write};
 
@@ -39,7 +30,6 @@ fn read_wav(path: &str) -> anyhow::Result<(Vec<f32>, u32, u16)> {
     Ok((samples, spec.sample_rate, spec.channels))
 }
 
-// Reads one length-prefixed window. Ok(None) on a clean end of stream (no bytes left).
 fn read_frame<R: Read>(r: &mut R) -> io::Result<Option<Vec<f32>>> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len) {
@@ -141,7 +131,7 @@ mod tests {
     #[test]
     fn a_frame_cut_short_is_an_error_not_a_silent_end() {
         let mut bytes = (3u32).to_le_bytes().to_vec();
-        bytes.extend_from_slice(&1.0f32.to_le_bytes()); // one sample, two promised
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
         let mut cur = io::Cursor::new(bytes);
         assert!(read_frame(&mut cur).is_err(), "a truncated frame must not read as end of stream");
     }

@@ -1,14 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-// Runs the overlay panel geometry clamp regression (ui/geom_clamp.test.mjs),
-// which extracts and exercises the real clampGeom() from overlay.html.
-// Skips, not fails, where node is absent, so a node-less checkout still goes green.
 #[test]
 fn overlay_geometry_clamp_matches_spec() {
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ui")
-        .join("geom_clamp.test.mjs");
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui").join("geom_clamp.test.mjs");
     assert!(script.exists(), "missing {}", script.display());
 
     let out = match Command::new("node").arg(&script).output() {

@@ -178,9 +178,6 @@ impl Router {
         self.providers.iter().any(|p| p.images && resolve_key(p).is_ok())
     }
 
-    // the try order for one ask. normally config priority; when the ask carries an image and
-    // solve is set to prefer the cloud, image-capable cloud providers move ahead of local ollama
-    // (its vision tower is the slow path on this GPU), each group keeping its configured order.
     fn order(&self, prefer_image: bool) -> Vec<&ProviderConfig> {
         if !prefer_image {
             return self.providers.iter().collect();

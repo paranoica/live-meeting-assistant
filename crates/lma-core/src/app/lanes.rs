@@ -29,8 +29,6 @@ pub(super) struct Lanes {
     pub(super) voices: Option<std::sync::mpsc::SyncSender<Job>>,
     pub(super) left: Left,
 
-    // When set, the drafts lane is fed in-progress (partial) utterances for live text, not full
-    // utterances: `give` leaves the drafts lane to the pipeline's live path.
     pub(super) live: bool,
 }
 
@@ -123,12 +121,7 @@ pub(super) fn start_recognisers(
     let load =
         |c: SttConfig| -> Engine { (c.engine.clone(), Box::new(move || crate::stt::engine(&c))) };
 
-    // Live text: when the single pass is parakeet (cheap enough to re-run on a growing buffer),
-    // spin up a second parakeet in the drafts lane and feed it in-progress speech from the
-    // pipeline. hybrid already has a quick draft pass, so it is left alone.
     let live = cfg.live && draft.is_none() && fin.engine == "parakeet";
-    // The live draft re-decodes the growing buffer of each channel; when two people speak at once
-    // one recogniser must serve both, so give it more threads than a final needs to keep up.
     let draft = draft.or_else(|| {
         live.then(|| SttConfig { threads: (cfg.threads * 2).clamp(1, 6), ..cfg.clone() })
     });
@@ -181,9 +174,6 @@ pub(super) type VoiceLoad = (
     Arc<Mutex<crate::voices::Prints>>,
 );
 
-// How the other side's voices get numbered: the in-process titanet voice prints, or the
-// out-of-process Sortformer sidecar (which still uses the titanet model to keep speaker identity
-// across windows), with the plain titanet prints kept as a fallback if the child cannot start.
 pub(super) enum Voicing {
     Titanet(VoiceLoad),
     Diar {
@@ -224,9 +214,6 @@ pub(super) fn start_lanes(
     )?];
     let drafts = match draft {
         Some(c) => {
-            // Live partials go stale fast: keep the draft queue shallow so the recogniser always
-            // works on near-latest speech and the one slot alternates fairly between both channels,
-            // instead of grinding through a deep backlog of superseded partials.
             let depth = if live { 2 } else { JOB_QUEUE };
             let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(depth);
             threads.push(spawn_recogniser(
@@ -476,8 +463,6 @@ pub(super) struct Listener {
     pub(super) left: Left,
     pub(super) journal: Arc<Mutex<Option<crate::session::Journal>>>,
 
-    // The drafts lane carries growing live partials (not whole-utterance hybrid drafts), so their
-    // text is stabilised before it is shown.
     pub(super) live: bool,
 }
 
@@ -496,16 +481,10 @@ impl Feed {
     }
 }
 
-// LocalAgreement for live text: `state` is (previous decode's words, words already shown). Keep
-// only the leading words the last two decodes agree on, and never shrink what was shown, so the
-// line grows steadily instead of flickering as the recogniser re-decodes the growing buffer. The
-// final line replaces it in full.
 pub(super) fn stabilise(state: &mut (Vec<String>, Vec<String>), raw: &str) -> String {
     let (prev, shown) = state;
     let hyp: Vec<String> = raw.split_whitespace().map(str::to_owned).collect();
     let agreed = prev.iter().zip(&hyp).take_while(|(a, b)| a == b).count();
-    // Extend the shown prefix only when the new agreement keeps every word already shown, so a
-    // committed word is frozen (the final line corrects it later) rather than flickering.
     if agreed > shown.len() && hyp[..shown.len()] == shown[..] {
         *shown = hyp[..agreed].to_vec();
     }
@@ -516,23 +495,14 @@ pub(super) fn stabilise(state: &mut (Vec<String>, Vec<String>), raw: &str) -> St
 pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
     const AUTO_COOLDOWN: Duration = Duration::from_secs(20);
     let mut last_auto: Option<Instant> = None;
-    // Per live id: the previous decode's words and the words already shown, for stabilising the
-    // growing live text (see `stabilise`). Empty unless the drafts lane carries live partials.
     let mut live_words: std::collections::HashMap<u64, (Vec<String>, Vec<String>)> =
         std::collections::HashMap::new();
     while let Some(msg) = heard.recv().await {
-        // Settle the utterance in the transcript. It returns the lines to show (one, or several
-        // when a Them line splits by speaker), the echoed lines to drop, and whether this came
-        // from the recogniser: a recogniser line that is final gets journaled and may trigger an
-        // auto-ask, while a late voice tag only refreshes the live view, it does not re-journal
-        // or re-ask.
         let (segs, echoes, from_heard) = match msg {
             Msg::Voice { id, tag } => {
                 let mut tr = feed.transcript.lock().expect("transcript lock");
                 tr.voices(id, tag);
                 let segs = tr.resolve(id);
-                // Echo resolution runs on finals only: a growing live draft can briefly repeat the
-                // other side before the full phrase lands, and must not mark the line an echo.
                 let echoes: Vec<u64> =
                     segs.iter().filter(|s| !s.draft).filter_map(|s| tr.take_echo(s.id)).collect();
                 (segs, echoes, false)
@@ -626,8 +596,6 @@ pub(super) async fn pipeline(
     let began = feed.started.elapsed();
     let me = labelled.then_some(Speaker::Me);
     let them = labelled.then_some(Speaker::Them);
-    // A final reuses the id its live drafts were shown under, so the overlay replaces the grey
-    // draft in place; without live drafts the id is minted fresh per final, as before.
     let finalise = |feed: &Feed, run: &mut LiveRun, who, u: crate::audio::utter::Utterance| {
         let id = run.id.take().unwrap_or_else(|| mint(feed));
         give(&feed.lanes, id, who, at_of(began, u.start), u.audio.into());
@@ -638,8 +606,6 @@ pub(super) async fn pipeline(
         tokio::select! {
             block = rx.recv() => {
                 let Some((channel, samples)) = block else {
-                    // Capture stopped (paused or shut down): cut the speech in progress into finals
-                    // so a live draft does not stay grey forever with no final to replace it.
                     for (cut, who, run) in
                         [(&mut mic, me, &mut mic_run), (&mut system, them, &mut sys_run)]
                     {
@@ -677,7 +643,6 @@ pub(super) async fn pipeline(
     }
 }
 
-// The reserved id and last-partial time of the utterance a channel is speaking right now.
 #[derive(Default)]
 struct LiveRun {
     id: Option<u64>,
@@ -688,15 +653,12 @@ fn at_of(began: Duration, start: u64) -> Duration {
     began + Duration::from_secs_f64(start as f64 / f64::from(SAMPLE_RATE))
 }
 
-// Reserve an utterance id, leaving the low bits clear for per-speaker child lines (see carve).
 fn mint(feed: &Feed) -> u64 {
     let id = (feed.next_id.fetch_add(1, Ordering::SeqCst) + 1) << crate::transcript::SUB_BITS;
     feed.last_id.fetch_max(id, Ordering::SeqCst);
     id
 }
 
-// Send the speech in progress on this channel to the drafts lane as a live partial, at most every
-// STEP. Best-effort: if the lane is busy the partial is skipped, so a final is never delayed.
 fn live_tick(feed: &Feed, cut: &Cutter, who: Option<Speaker>, run: &mut LiveRun, began: Duration) {
     const STEP: Duration = Duration::from_millis(700);
     if run.last.is_some_and(|t| t.elapsed() < STEP) {
@@ -722,8 +684,6 @@ pub(super) fn give(lanes: &Lanes, id: u64, who: Option<Speaker>, at: Duration, a
     }
     let left = &lanes.left;
 
-    // In live mode the drafts lane carries in-progress partials from the pipeline, not full
-    // utterances, so a final goes only to the finals lane.
     let draft_lane = lanes.drafts.as_ref().filter(|_| !lanes.live);
 
     left.finals.add(id);

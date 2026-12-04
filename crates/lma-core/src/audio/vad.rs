@@ -8,7 +8,6 @@ const RATE: usize = crate::audio::SAMPLE_RATE as usize;
 
 const HISTORY: usize = RATE * 40;
 
-// Shortest in-progress speech worth decoding for a live draft; below this there is nothing to show.
 const LIVE_MIN: usize = RATE / 3;
 
 pub struct Silero {
@@ -20,8 +19,6 @@ pub struct Silero {
 
     emitted_to: u64,
 
-    // longest un-emitted tail a live decode will look at, so a run that has not been cut yet (or
-    // speech starting after a long quiet stretch) does not grow the buffer without bound
     cap: u64,
 }
 
@@ -59,10 +56,6 @@ impl Silero {
         })
     }
 
-    // The speech being spoken right now but not yet cut into a final utterance: the un-emitted
-    // tail of the history while the VAD still hears speech, capped so a long run or speech after a
-    // quiet stretch does not return a huge buffer. `None` when no speech is in progress or the
-    // tail is too short to bother decoding. Read-only; does not consume anything.
     pub fn in_progress(&self) -> Option<Utterance> {
         if !self.vad.detected() {
             return None;
@@ -191,8 +184,6 @@ mod tests {
         let mut s = Silero::new(&m).unwrap();
         assert!(s.in_progress().is_none(), "nothing fed yet");
 
-        // feed 5s of the first question without flushing; after the recording's lead-in the VAD
-        // hears speech and the phrase is still going (it is not cut before 4s, see below)
         let part = RATE * 5;
         let cut: Vec<Utterance> = audio[..part].chunks(320).flat_map(|c| s.push(c)).collect();
         assert!(cut.is_empty(), "the phrase is not cut yet");

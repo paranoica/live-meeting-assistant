@@ -11,9 +11,6 @@ use crate::settings::Settings;
 
 pub use lma_core::app::{Budget, Options, ShellEvent, local_model};
 
-// Overlay geometry events (move, resize, monitor placement) are handled by the
-// Tauri overlay in lma-desktop; the egui overlay seats and sizes itself and has
-// no shell-driven geometry, so those events carry nothing for it.
 fn ui_event(e: ShellEvent) -> Option<UiEvent> {
     Some(match e {
         ShellEvent::ShotHide => UiEvent::ShotHide,
