@@ -27,7 +27,6 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
 .toolbar{display:inline-flex;align-items:stretch;background:#12161e;background-clip:padding-box;border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden}
 .toolbar.focus{border-color:var(--accent)}
-/* off focus the overlay is click-through, so drop pointer-events too: this clears any latched :hover the compositor can't leave while there is no input region */
 #app:not(.focus) .toolbar,#app:not(.focus) .overlay{pointer-events:none}
 .seg.close{padding:9px 13px}
 .seg.close .ic{color:var(--faint)}
@@ -56,11 +55,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg .lab .k{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:1px}
 
 .overlay{width:100%;position:relative}
-/* smooth out discrete keyboard/hotkey nudges; mouse drag removes this class so it tracks 1:1 */
 #app.animating{transition:left .13s ease,top .13s ease,width .13s ease}
-/* in focus the toolbar doubles as a drag handle; buttons keep their own cursor */
 .toolbar.focus{cursor:move}
-/* invisible resize edge on the panel: just an ew-resize cursor, no visible chrome */
 .wgrip{position:absolute;top:6px;bottom:6px;right:0;width:7px;cursor:ew-resize}
 #app:not(.focus) .wgrip{display:none}
 .who{flex:none;width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;line-height:1;font-size:11px;font-weight:600;font-family:var(--mono)}
@@ -173,8 +169,6 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 
 @keyframes bob{0%,70%,100%{transform:translateY(0);opacity:.3}35%{transform:translateY(-3px);opacity:.85}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
-/* low-power path (set by the frame monitor on slow hardware): drop the paint-heavy effects
-   (background-position sweeps, the box-shadow glow, the filter hover), keep cheap transforms */
 :root[data-perf="low"] .baura,:root[data-perf="low"] .bmark,:root[data-perf="low"] .btrack>i::after{animation:none!important}
 :root[data-perf="low"] .qsend{transition:none!important}
 #splash{display:none;position:fixed;inset:0;z-index:50;align-items:center;justify-content:center;pointer-events:none}
@@ -292,9 +286,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function $(id) { return document.getElementById(id); }
   function send(cmd) { if (window.ipc) window.ipc.postMessage(cmd); }
 
-  // Interface text is keyed by its Russian source string; the locale tables come from the
-  // i18n/*.json files, injected as window.__lmaI18n. Every translatable node carries data-i18n
-  // (text), data-i18n-title or data-i18n-ph, so a language switch is one re-apply over the DOM.
   var lang = window.__lmaLang === "en" ? "en" : "ru";
   function t(k) {
     if (k == null) return k;
@@ -308,10 +299,23 @@ html.lma-warmup #splash{display:flex;opacity:0}
     document.querySelectorAll("[data-i18n-title]").forEach(function (e) { e.setAttribute("title", t(e.getAttribute("data-i18n-title"))); });
     document.querySelectorAll("[data-i18n-ph]").forEach(function (e) { e.setAttribute("placeholder", t(e.getAttribute("data-i18n-ph"))); });
   }
+  function retranslateCards() {
+    if (!s) return;
+    (s.turns || []).forEach(function (tn) {
+      var c = turnEls && turnEls.get(tn.id);
+      if (!c) return;
+      setText(c.querySelector(".qt"), qOf(tn.kind, tn.question));
+      setText(c.querySelector(".meta"), metaOf(tn.provider, tn.first_token_ms));
+    });
+    if (curCard && s.kind) {
+      setText(curCard.querySelector(".qt"), qOf(s.kind, s.question));
+      setText(curCard.querySelector(".meta"), metaOf(s.provider, s.first_token_ms));
+    }
+  }
   function setLang(code) {
     lang = code === "en" ? "en" : "ru";
     applyI18n();
-    // the ask-mode slider is sized from the active button, whose width just changed with the text
+    retranslateCards();
     if (typeof moveQThumb === "function") moveQThumb();
   }
 
@@ -320,12 +324,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
   applyI18n();
   document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 
-  // manual hover. the window is a fullscreen transparent surface whose input region
-  // is only live in focus mode, so webkit freezes its pointer position whenever the
-  // overlay is click-through and later re-asserts a stale :hover on the old element.
-  // drive hover from real pointer moves into our document instead: when the cursor is
-  // not over a live region no move arrives, so nothing can light up. a move with no
-  // change in coords is a synthetic re-assert and is ignored.
   var hovX = NaN, hovY = NaN;
   function clearHov() {
     var on = document.querySelectorAll(".hov");
@@ -347,7 +345,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
   document.querySelectorAll("[data-cmd]").forEach(function (b) {
     b.addEventListener("click", function () { send(b.getAttribute("data-cmd")); });
   });
-  // the toolbar background is the drag handle; clicks on its buttons still fire normally.
   var tbEl = document.querySelector(".toolbar");
   if (tbEl) tbEl.addEventListener("pointerdown", function (e) {
     if (e.button !== 0 || e.target.closest("[data-cmd]")) return;
@@ -406,8 +403,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && $("qwin").classList.contains("show")) { e.preventDefault(); closeQ(); }
   });
-  // Ctrl+Shift+arrows move the panel, Ctrl+Shift+ +/- change its width. active only in focus
-  // mode and not while typing in the ask-pill, so it never fights text editing.
   document.addEventListener("keydown", function (e) {
     if (!(e.ctrlKey && e.shiftKey) || e.altKey || e.metaKey) return;
     if (!$("app").classList.contains("focus")) return;
@@ -502,9 +497,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
     return frag;
   }
 
-  // one markdown block = a paragraph, list, fenced code, heading or rule, split on blank lines and
-  // block starts. splitBlocks + renderBlock are the single source of truth for both the full render
-  // (markdown) and the streaming diff (streamBlocks), so the two can never disagree.
   function splitBlocks(src) {
     var out = [], para = [], list = null, code = null;
     function flushPara() { if (para.length) { out.push({ type: "p", text: para.join(" ") }); para = []; } }
@@ -555,8 +547,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
     splitBlocks(src).forEach(function (b) { root.append(renderBlock(b)); });
     return root;
   }
-  // re-render only the blocks that changed since the last delta (settled blocks keep their key and
-  // their node), instead of re-parsing the whole answer on every newline.
   function streamBlocks(card, a) {
     var body = card.querySelector(".body");
     var blocks = splitBlocks(a), keys = blocks.map(blockKey), old = card._blockKeys || [], i = 0;
@@ -630,9 +620,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (x.who) {
       w.style.display = "";
       if (x.who === "me") { w.className = "who me"; b._wl.textContent = t("Я"); b._wl.setAttribute("data-i18n", "Я"); }
-      // the other side is shown by voice number. a live draft has no number yet (diarization lands
-      // with the final), so it shows a neutral "speaking" badge instead of a guessed "1"; the
-      // number appears when the line settles.
       else if (x.voice) { var n = x.voice; w.className = "who v" + Math.min(n, 2); b._wl.textContent = String(n); b._wl.removeAttribute("data-i18n"); }
       else if (x.draft) { w.className = "who pending"; b._wl.innerHTML = "<i></i><i></i><i></i>"; b._wl.removeAttribute("data-i18n"); }
       else { w.className = "who v1"; b._wl.textContent = "1"; b._wl.removeAttribute("data-i18n"); }
@@ -690,8 +677,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function classifyBubbles() {
     var list = [], boxed = [];
     subEls.forEach(function (b) { b.classList.remove("boxed"); list.push(b); });
-    // read every height first, then write every class: interleaving them forced a synchronous
-    // layout per bubble on each subtitle update
     list.forEach(function (b) {
       var cs = getComputedStyle(b._txt);
       var lh = parseFloat(cs.lineHeight) || 19.5;
@@ -1013,9 +998,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
     applyHotkeys(s.hotkeys);
     renderSubs(); renderAnswers(); updateEmpty(); tick(); renderReading();
   }
-  // the "reading screen" pill shows while a screenshot grab is in flight. the backend sets
-  // status "reading" only then and clears it at ask_begin, so the pill drops the moment the
-  // answer card starts. a finished answer from a previous ask may still sit below it.
   function renderReading() {
     var r = $("readrow"); if (!r) return;
     r.hidden = !(s && s.status === "reading" && !s.answering);
@@ -1110,8 +1092,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
   }
   var rectsPending = false;
   function scheduleRects() {
-    // during a mouse drag the region is resynced once on release; rebuilding it every frame
-    // forces a paint per frame and makes the drag stutter on the nvidia path.
     if (dragging || rectsPending) return;
     rectsPending = true;
     requestAnimationFrame(function () { rectsPending = false; sendRects(); });
@@ -1123,12 +1103,9 @@ html.lma-warmup #splash{display:flex;opacity:0}
     clearHov();
     sendRects();
   }
-  // panel geometry. gX < 0 means centered horizontally; otherwise gX is the left edge in px.
   var GW_MIN = 600, GW_MAX = 2000, gX = -1, gY = 14, gW = 700, dragging = false;
   function clampGeom() {
     var vw = window.innerWidth, vh = window.innerHeight;
-    // width prefers GW_MIN..GW_MAX, but never wider than the window itself (vw-8),
-    // so a window narrower than GW_MIN just fills it instead of overflowing.
     gW = Math.min(vw - 8, Math.max(GW_MIN, Math.min(gW, GW_MAX)));
     if (gX >= 0) gX = Math.max(0, Math.min(gX, vw - gW));
     gY = Math.max(0, Math.min(gY, vh - 40));
@@ -1156,12 +1133,8 @@ html.lma-warmup #splash{display:flex;opacity:0}
   function persistGeom() {
     send("geom " + Math.round(gX) + " " + Math.round(gY) + " " + Math.round(gW));
   }
-  // relative nudge from a key or hotkey; works regardless of focus and persists itself.
-  // eased so each discrete step glides instead of snapping.
   function nudge(dx, dy, dw) {
     var a = $("app");
-    // leaving centered switches left from 50% to a px value; do that jump untransitioned so
-    // only the delta animates.
     if ((dx || dy) && gX < 0) { a.classList.remove("animating"); anchorX(); applyGeom(); }
     a.classList.add("animating");
     if (dx || dy) { gX = Math.max(0, gX + dx); gY = Math.max(0, gY + dy); }
@@ -1175,7 +1148,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (geomSaveT) clearTimeout(geomSaveT);
     geomSaveT = setTimeout(persistGeom, 400);
   }
-  // a centered panel has no explicit left; pin it to its current left before a relative move.
   function anchorX() {
     if (gX < 0) gX = Math.round($("app").getBoundingClientRect().left);
   }
@@ -1183,16 +1155,11 @@ html.lma-warmup #splash{display:flex;opacity:0}
     if (!$("app").classList.contains("focus")) return;
     e.preventDefault();
     var a = $("app");
-    // no easing and no per-frame region rebuild while dragging.
     a.classList.remove("animating");
     dragging = true;
     var sx = e.clientX, sy = e.clientY, ow = gW, dx = 0, dy = 0, raf = 0;
     if (mode === "move") anchorX();
     var baseX = gX, baseY = gY;
-    // coalesce pointer events to one update per frame. moving only touches transform so the
-    // browser skips layout and paint; the real left/top is committed once on release.
-    // clamp inside the viewport; negative gX is the centered sentinel, so a move never goes
-    // below 0 or it would snap back to center.
     function destX() { return Math.max(0, Math.min(baseX + dx, window.innerWidth - gW)); }
     function destY() { return Math.max(0, Math.min(baseY + dy, window.innerHeight - 40)); }
     function frame() {
@@ -1371,9 +1338,6 @@ html.lma-warmup #splash{display:flex;opacity:0}
 
   setInterval(tick, 1000);
 
-  // auto-degrade the paint-heavy splash on slow hardware. sample a stretch of frames (the boot splash
-  // is animating then, a good load signal); if the median frame runs long, set data-perf="low" so the
-  // splash effects drop via CSS. the UI animations stay; only prefers-reduced-motion turns those off.
   (function perfWatch() {
     if (reduceMotion) { document.documentElement.dataset.perf = "low"; return; }
     var samples = [], last = 0, until = 0;
