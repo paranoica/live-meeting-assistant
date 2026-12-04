@@ -183,7 +183,12 @@ impl AskJob<'_> {
         } else {
             self.started.elapsed().saturating_sub(window)
         };
-        let text = tr.render_since(chars, recent.max(self.from));
+        let since = recent.max(self.from);
+        let text = if self.llm.wait_for == WaitFor::Final {
+            tr.render_finals_since(chars, since)
+        } else {
+            tr.render_since(chars, since)
+        };
         if text.starts_with(crate::transcript::OMITTED) {
             self.cut.store(true, Ordering::Relaxed);
         }

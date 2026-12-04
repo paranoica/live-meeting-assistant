@@ -295,12 +295,23 @@ impl Transcript {
     }
 
     pub fn render_since(&self, max_chars: usize, from: Duration) -> String {
+        self.render_window(max_chars, from, false)
+    }
+
+    // Same as render_since but drops still-provisional drafts, so an answer is never built from
+    // live text that has not settled into a final line.
+    pub fn render_finals_since(&self, max_chars: usize, from: Duration) -> String {
+        self.render_window(max_chars, from, true)
+    }
+
+    fn render_window(&self, max_chars: usize, from: Duration, finals_only: bool) -> String {
         let several = self.segments.iter().any(|s| s.voice.is_some_and(|v| v > 1));
         let mut lines: Vec<String> = Vec::new();
         let mut used = 0;
         let mut omitted = false;
 
-        for seg in self.segments.iter().rev().filter(|s| s.at >= from) {
+        for seg in self.segments.iter().rev().filter(|s| s.at >= from && !(finals_only && s.draft))
+        {
             let secs = seg.at.as_secs();
             let who = match (seg.who, seg.voice) {
                 (Some(Speaker::Me), _) => "Me: ".to_owned(),
@@ -871,6 +882,21 @@ mod tests {
         tr.confirm(64, t(1), them, Some("Как бы вы спроектировали?")).unwrap();
         assert_eq!(tr.draft(64, t(1), them, "как бы"), None, "a partial never rewrites the final");
         assert_eq!(texts(&tr), [(64, "Как бы вы спроектировали?", false)]);
+    }
+
+    #[test]
+    fn a_final_only_render_leaves_out_unsettled_drafts() {
+        let mut tr = Transcript::default();
+        tr.confirm(64, t(1), Some(Speaker::Them), Some("готовый вопрос")).unwrap();
+        tr.draft(128, t(2), Some(Speaker::Them), "ещё не договор");
+        let all = tr.render_since(10_000, Duration::ZERO);
+        assert!(all.contains("готовый вопрос") && all.contains("ещё не договор"), "{all}");
+        let finals = tr.render_finals_since(10_000, Duration::ZERO);
+        assert!(finals.contains("готовый вопрос"), "{finals}");
+        assert!(
+            !finals.contains("ещё не договор"),
+            "a live draft must not reach the answer: {finals}"
+        );
     }
 
     #[test]
