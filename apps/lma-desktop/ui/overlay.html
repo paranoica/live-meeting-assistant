@@ -308,7 +308,12 @@ html.lma-warmup #splash{display:flex;opacity:0}
     document.querySelectorAll("[data-i18n-title]").forEach(function (e) { e.setAttribute("title", t(e.getAttribute("data-i18n-title"))); });
     document.querySelectorAll("[data-i18n-ph]").forEach(function (e) { e.setAttribute("placeholder", t(e.getAttribute("data-i18n-ph"))); });
   }
-  function setLang(code) { lang = code === "en" ? "en" : "ru"; applyI18n(); }
+  function setLang(code) {
+    lang = code === "en" ? "en" : "ru";
+    applyI18n();
+    // the ask-mode slider is sized from the active button, whose width just changed with the text
+    if (typeof moveQThumb === "function") moveQThumb();
+  }
 
   $("toolbar").appendChild($("tb").content.cloneNode(true));
   document.querySelectorAll("[data-i]").forEach(function (e) { if (!e.querySelector("svg")) e.appendChild(mksvg(e.getAttribute("data-i"))); });
