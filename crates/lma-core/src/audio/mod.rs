@@ -168,9 +168,11 @@ fn format_pod() -> anyhow::Result<Vec<u8>> {
 }
 
 // Silero VAD knobs, exposed so the STT benchmark can sweep endpointing (stutter/pause tuning).
-// `max_speech` caps how long a run of speech grows before it is cut even without a pause; a long
-// cap turns a monologue into one slab that arrives late, so it stays short enough that a line
-// shows up promptly. The benchmark passes its own tune, so sweeps are unaffected.
+// `max_speech` caps how long a run of speech grows before it is cut even without a pause, and
+// `min_silence` is how long a pause must last to end a line. Live text shows the words as they are
+// spoken, so a final no longer has to arrive early: the cap and the pause are kept loose enough
+// that continuous speech stays one coherent line instead of being chopped mid-thought. The
+// benchmark passes its own tune, so sweeps are unaffected.
 #[derive(Clone, Copy, Debug)]
 pub struct VadTune {
     pub threshold: f32,
@@ -182,7 +184,13 @@ pub struct VadTune {
 
 impl Default for VadTune {
     fn default() -> Self {
-        Self { threshold: 0.5, min_silence: 0.35, min_speech: 0.25, max_speech: 7.0, pad_secs: 0.2 }
+        Self {
+            threshold: 0.5,
+            min_silence: 0.45,
+            min_speech: 0.25,
+            max_speech: 12.0,
+            pad_secs: 0.2,
+        }
     }
 }
 
