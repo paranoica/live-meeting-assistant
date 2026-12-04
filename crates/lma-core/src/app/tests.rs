@@ -131,7 +131,8 @@ fn rig(fin: Engine, draft: Option<Engine>) -> Rig {
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let (errors, _) = mpsc::channel(1);
     let (commands, asks) = mpsc::channel(4);
-    let (lanes, heard_rx, threads) = start_lanes(fin, draft, None, &hub, Vec::new()).unwrap();
+    let (lanes, heard_rx, threads) =
+        start_lanes(fin, draft, None, &hub, Vec::new(), false).unwrap();
     let feed = Feed {
         hub: hub.clone(),
         transcript: transcript.clone(),
@@ -281,6 +282,7 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
         Some(Voicing::Titanet(voices)),
         &hub,
         Vec::new(),
+        false,
     )
     .unwrap();
     let r = rig(fake("x", 0), None);
@@ -313,9 +315,15 @@ async fn the_call_s_voices_are_numbered_and_mine_is_not() {
         let hub = Hub::new(8);
         let voices: VoiceLoad =
             (Box::new(|| Some(Box::new(ByLength) as Box<dyn crate::voices::Print>)), prints());
-        let (lanes, heard_rx, _t) =
-            start_lanes(fake("final", 50), draft, Some(Voicing::Titanet(voices)), &hub, Vec::new())
-                .unwrap();
+        let (lanes, heard_rx, _t) = start_lanes(
+            fake("final", 50),
+            draft,
+            Some(Voicing::Titanet(voices)),
+            &hub,
+            Vec::new(),
+            false,
+        )
+        .unwrap();
         let feed = Feed { lanes, hub: hub.clone(), ..r.feed.clone() };
         tokio::spawn(take_heard(heard_rx, feed.listener()));
         hand_over(&feed, Some(Speaker::Them), Duration::from_secs(40), vec![0.1; 3200]);
@@ -394,7 +402,7 @@ async fn a_setting_replaced_before_it_loaded_never_loads() {
     };
     let hub = Hub::new(8);
     let (middle, _rx, middle_threads) =
-        start_lanes(probe(loads.clone()), None, None, &hub, threads).unwrap();
+        start_lanes(probe(loads.clone()), None, None, &hub, threads, false).unwrap();
     drop(middle);
     drop(feed);
     for t in middle_threads {
@@ -419,7 +427,7 @@ async fn new_recognisers_load_after_the_old_ones_end() {
         }),
     );
     let hub = Hub::new(8);
-    let (_lanes, _rx, _new) = start_lanes(probe, None, None, &hub, threads).unwrap();
+    let (_lanes, _rx, _new) = start_lanes(probe, None, None, &hub, threads, false).unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(loaded.lock().unwrap().is_none(), "the old queues are still held");
     let t = Instant::now();
@@ -1253,6 +1261,125 @@ fn loud() -> (Cutter, Cutter) {
     (Cutter::new(-45.0, None), Cutter::new(-45.0, None))
 }
 
+fn silero_model() -> Option<std::path::PathBuf> {
+    let p = crate::config::Config::data_dir().join("models/silero_vad.onnx");
+    p.exists().then_some(p)
+}
+
+fn interview_ru() -> Option<Vec<f32>> {
+    let home = std::env::var_os("HOME")?;
+    let wav = std::path::Path::new(&home).join("lma-bench/interview_ru.wav");
+    crate::bench::read_wav(&std::fs::read(wav).ok()?).ok()
+}
+
+#[tokio::test]
+async fn live_text_shows_a_draft_while_speaking_then_the_final_replaces_it() {
+    let (Some(sv), Some(audio)) = (silero_model(), interview_ru()) else {
+        return eprintln!("no silero model or recording, skipped");
+    };
+    let r = rig(fake("x", 0), None);
+    let hub = r.hub.clone();
+    let (lanes, heard_rx, _t) =
+        start_lanes(fake("ФИНАЛ", 0), Some(fake("черновик", 0)), None, &hub, Vec::new(), true)
+            .unwrap();
+    let feed = Feed { lanes, ..r.feed.clone() };
+    tokio::spawn(take_heard(heard_rx, feed.listener()));
+    let left = feed.lanes.left.clone();
+    let last_id = feed.last_id.clone();
+    let mic = Cutter::new(-45.0, Some(&sv));
+    let system = Cutter::new(-45.0, Some(&sv));
+    let (tx, rx) = mpsc::channel::<Block>(64);
+    let (flush, flush_rx) = mpsc::channel(1);
+    tokio::spawn(pipeline(rx, flush_rx, true, (mic, system), feed));
+
+    // stream ~5s of real speech in 0.1s blocks, pacing the sends so the pipeline task runs
+    // between them; after the recording's lead-in the VAD hears speech and the live cadence sends
+    // a partial before the phrase is cut (the first phrase runs well past 5s)
+    for chunk in audio[..SAMPLE_RATE as usize * 5].chunks(1600) {
+        tx.send((Channel::System, chunk.to_vec())).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    r.until("a live draft appears while speaking", |r| {
+        r.lines().iter().any(|(_, t, draft)| *draft && t == "черновик")
+    })
+    .await;
+    let draft_id = r.lines().iter().find(|(_, t, d)| *d && t == "черновик").unwrap().0;
+
+    let (ack, done) = oneshot::channel();
+    flush.send(ack).await.unwrap();
+    done.await.unwrap();
+    let upto = last_id.load(Ordering::SeqCst);
+    settle(&left, upto, WaitFor::Final, Instant::now() + Duration::from_secs(2)).await;
+    r.until("the final replaces the draft on the same id", |r| {
+        r.lines().iter().any(|(id, t, d)| *id == draft_id && !*d && t == "ФИНАЛ")
+    })
+    .await;
+    let n = r.lines().iter().filter(|(id, _, _)| *id == draft_id).count();
+    assert_eq!(n, 1, "the draft became the final, not a second line: {:?}", r.lines());
+}
+
+#[tokio::test]
+async fn a_live_partial_that_looks_like_an_echo_does_not_drop_the_real_final() {
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    let (commands, _asks) = mpsc::channel(4);
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(true)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    let listener = Listener {
+        hub: hub.clone(),
+        transcript: transcript.clone(),
+        commands,
+        auto: Arc::new(AtomicBool::new(false)),
+        show_drafts: Arc::new(AtomicBool::new(true)),
+        left,
+        journal: Arc::default(),
+    };
+    let (tx, rx) = mpsc::channel::<Msg>(16);
+    tokio::spawn(take_heard(rx, listener));
+
+    let heard = |pass, id, who, at: u64, end: u64, text: &str| {
+        Msg::Heard(Heard {
+            pass,
+            id,
+            who,
+            at: Duration::from_millis(at),
+            end: Duration::from_millis(end),
+            text: Some(text.into()),
+            words: Vec::new(),
+            promote: false,
+        })
+    };
+    // the other side asks a question (final)
+    let them = Some(Speaker::Them);
+    let me = Some(Speaker::Me);
+    tx.send(heard(Pass::Final, 64, them, 10_000, 13_000, "расскажите о своём опыте работы"))
+        .await
+        .unwrap();
+    // the mic catches the tail of that question as an early live partial: an echo
+    tx.send(heard(Pass::Draft, 128, me, 11_000, 12_500, "расскажите о своём опыте")).await.unwrap();
+    // then the user actually answers; the real final lands on the same id
+    let answer = "мой стаж это бэкенд на расте три года";
+    tx.send(heard(Pass::Final, 128, me, 11_000, 13_000, answer)).await.unwrap();
+
+    for _ in 0..300 {
+        if transcript.lock().unwrap().text_of(128) == Some(answer) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let tr = transcript.lock().unwrap();
+    assert_eq!(
+        tr.text_of(128),
+        Some(answer),
+        "an early echo-looking partial must not suppress the real answer: {:?}",
+        tr.render(10_000)
+    );
+}
+
 fn placeholder() -> SttConfig {
     SttConfig { engine: "placeholder".into(), ..SttConfig::default() }
 }
@@ -1287,7 +1414,7 @@ async fn a_flush_brings_the_phrase_in_progress_into_the_transcript() {
 async fn a_replaced_recogniser_and_its_listener_end() {
     let hub = Hub::new(8);
     let (lanes, heard_rx, threads) =
-        start_lanes(fake("a", 0), Some(fake("b", 0)), None, &hub, Vec::new()).unwrap();
+        start_lanes(fake("a", 0), Some(fake("b", 0)), None, &hub, Vec::new(), false).unwrap();
     let (commands, _) = mpsc::channel(1);
     let listener = Listener {
         hub,

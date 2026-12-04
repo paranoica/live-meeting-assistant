@@ -28,6 +28,10 @@ pub(super) struct Lanes {
 
     pub(super) voices: Option<std::sync::mpsc::SyncSender<Job>>,
     pub(super) left: Left,
+
+    // When set, the drafts lane is fed in-progress (partial) utterances for live text, not full
+    // utterances: `give` leaves the drafts lane to the pipeline's live path.
+    pub(super) live: bool,
 }
 
 #[derive(Clone)]
@@ -119,6 +123,12 @@ pub(super) fn start_recognisers(
     let load =
         |c: SttConfig| -> Engine { (c.engine.clone(), Box::new(move || crate::stt::engine(&c))) };
 
+    // Live text: when the single pass is parakeet (cheap enough to re-run on a growing buffer),
+    // spin up a second parakeet in the drafts lane and feed it in-progress speech from the
+    // pipeline. hybrid already has a quick draft pass, so it is left alone.
+    let live = cfg.live && draft.is_none() && fin.engine == "parakeet";
+    let draft = draft.or_else(|| live.then(|| fin.clone()));
+
     let fin: Engine = if draft.is_none() && fin.engine == "whisper" {
         let hub = hub.clone();
         let alt = crate::stt::parakeet(&fin);
@@ -140,7 +150,7 @@ pub(super) fn start_recognisers(
         }
         None => titanet.map(Voicing::Titanet),
     };
-    start_lanes(fin, draft.map(load), voices, hub, after)
+    start_lanes(fin, draft.map(load), voices, hub, after, live)
 }
 
 pub(super) fn or_instead(
@@ -188,6 +198,7 @@ pub(super) fn start_lanes(
     voices: Option<Voicing>,
     hub: &Hub,
     after: Vec<std::thread::JoinHandle<()>>,
+    live: bool,
 ) -> anyhow::Result<Started> {
     let (heard_tx, heard_rx) = mpsc::channel(16);
     let after = Arc::new(Mutex::new(after));
@@ -231,7 +242,7 @@ pub(super) fn start_lanes(
         }
         None => None,
     };
-    Ok((Lanes { finals: fin_tx, drafts, voices, left }, heard_rx, threads))
+    Ok((Lanes { finals: fin_tx, drafts, voices, left, live }, heard_rx, threads))
 }
 
 pub(super) fn spawn_voices(
@@ -486,7 +497,10 @@ pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
                 let mut tr = feed.transcript.lock().expect("transcript lock");
                 tr.voices(id, tag);
                 let segs = tr.resolve(id);
-                let echoes: Vec<u64> = segs.iter().filter_map(|s| tr.take_echo(s.id)).collect();
+                // Echo resolution runs on finals only: a growing live draft can briefly repeat the
+                // other side before the full phrase lands, and must not mark the line an echo.
+                let echoes: Vec<u64> =
+                    segs.iter().filter(|s| !s.draft).filter_map(|s| tr.take_echo(s.id)).collect();
                 (segs, echoes, false)
             }
             Msg::Heard(h) => {
@@ -504,7 +518,11 @@ pub(super) async fn take_heard(mut heard: mpsc::Receiver<Msg>, feed: Listener) {
                     tr.ended(h.id, h.end);
                     if made {
                         let segs = tr.resolve(h.id);
-                        let echoes = segs.iter().filter_map(|s| tr.take_echo(s.id)).collect();
+                        let echoes = segs
+                            .iter()
+                            .filter(|s| !s.draft)
+                            .filter_map(|s| tr.take_echo(s.id))
+                            .collect();
                         (segs, echoes)
                     } else {
                         (Vec::new(), Vec::new())
@@ -567,14 +585,14 @@ pub(super) async fn pipeline(
     let began = feed.started.elapsed();
     let me = labelled.then_some(Speaker::Me);
     let them = labelled.then_some(Speaker::Them);
-    let hand_over = |who: Option<Speaker>, u: crate::audio::utter::Utterance| {
-        hand_over(
-            &feed,
-            who,
-            began + Duration::from_secs_f64(u.start as f64 / f64::from(SAMPLE_RATE)),
-            u.audio,
-        );
+    // A final reuses the id its live drafts were shown under, so the overlay replaces the grey
+    // draft in place; without live drafts the id is minted fresh per final, as before.
+    let finalise = |feed: &Feed, run: &mut LiveRun, who, u: crate::audio::utter::Utterance| {
+        let id = run.id.take().unwrap_or_else(|| mint(feed));
+        give(&feed.lanes, id, who, at_of(began, u.start), u.audio.into());
     };
+    let mut mic_run = LiveRun::default();
+    let mut sys_run = LiveRun::default();
     loop {
         tokio::select! {
             block = rx.recv() => {
@@ -582,18 +600,23 @@ pub(super) async fn pipeline(
                 if let Some(j) = feed.journal.lock().expect("journal lock").as_mut() {
                     j.sound(channel, &samples);
                 }
-                let (cut, who) = match channel {
-                    Channel::Mic => (&mut mic, me),
-                    Channel::System => (&mut system, them),
+                let (cut, who, run) = match channel {
+                    Channel::Mic => (&mut mic, me, &mut mic_run),
+                    Channel::System => (&mut system, them, &mut sys_run),
                 };
                 for u in cut.push(&samples) {
-                    hand_over(who, u);
+                    finalise(&feed, run, who, u);
+                }
+                if feed.lanes.live {
+                    live_tick(&feed, cut, who, run, began);
                 }
             }
             Some(ack) = flush.recv() => {
-                for (cut, who) in [(&mut mic, me), (&mut system, them)] {
+                for (cut, who, run) in
+                    [(&mut mic, me, &mut mic_run), (&mut system, them, &mut sys_run)]
+                {
                     for u in cut.flush() {
-                        hand_over(who, u);
+                        finalise(&feed, run, who, u);
                     }
                 }
                 let _ = ack.send(());
@@ -602,13 +625,43 @@ pub(super) async fn pipeline(
     }
 }
 
-pub(super) fn hand_over(feed: &Feed, who: Option<Speaker>, at: Duration, audio: Vec<f32>) {
-    // Leave the reserved low bits clear so this utterance can later split into per-speaker child
-    // lines whose ids still sort before the next utterance's base.
-    let id = (feed.next_id.fetch_add(1, Ordering::SeqCst) + 1) << crate::transcript::SUB_BITS;
-    give(&feed.lanes, id, who, at, audio.into());
+// The reserved id and last-partial time of the utterance a channel is speaking right now.
+#[derive(Default)]
+struct LiveRun {
+    id: Option<u64>,
+    last: Option<Instant>,
+}
 
+fn at_of(began: Duration, start: u64) -> Duration {
+    began + Duration::from_secs_f64(start as f64 / f64::from(SAMPLE_RATE))
+}
+
+// Reserve an utterance id, leaving the low bits clear for per-speaker child lines (see carve).
+fn mint(feed: &Feed) -> u64 {
+    let id = (feed.next_id.fetch_add(1, Ordering::SeqCst) + 1) << crate::transcript::SUB_BITS;
     feed.last_id.fetch_max(id, Ordering::SeqCst);
+    id
+}
+
+// Send the speech in progress on this channel to the drafts lane as a live partial, at most every
+// STEP. Best-effort: if the lane is busy the partial is skipped, so a final is never delayed.
+fn live_tick(feed: &Feed, cut: &Cutter, who: Option<Speaker>, run: &mut LiveRun, began: Duration) {
+    const STEP: Duration = Duration::from_millis(700);
+    if run.last.is_some_and(|t| t.elapsed() < STEP) {
+        return;
+    }
+    let Some(drafts) = feed.lanes.drafts.as_ref() else { return };
+    let Some(u) = cut.in_progress() else { return };
+    let id = *run.id.get_or_insert_with(|| mint(feed));
+    let job = Job { id, who, at: at_of(began, u.start), audio: u.audio.into(), promote: false };
+    if drafts.try_send(job).is_ok() {
+        run.last = Some(Instant::now());
+    }
+}
+
+#[cfg(test)]
+pub(super) fn hand_over(feed: &Feed, who: Option<Speaker>, at: Duration, audio: Vec<f32>) {
+    give(&feed.lanes, mint(feed), who, at, audio.into());
 }
 
 pub(super) fn give(lanes: &Lanes, id: u64, who: Option<Speaker>, at: Duration, audio: Arc<[f32]>) {
@@ -617,8 +670,12 @@ pub(super) fn give(lanes: &Lanes, id: u64, who: Option<Speaker>, at: Duration, a
     }
     let left = &lanes.left;
 
+    // In live mode the drafts lane carries in-progress partials from the pipeline, not full
+    // utterances, so a final goes only to the finals lane.
+    let draft_lane = lanes.drafts.as_ref().filter(|_| !lanes.live);
+
     left.finals.add(id);
-    if lanes.drafts.is_some() {
+    if draft_lane.is_some() {
         left.drafts.add(id);
     }
     let job = Job { id, who, at, audio: audio.clone(), promote: false };
@@ -632,7 +689,7 @@ pub(super) fn give(lanes: &Lanes, id: u64, who: Option<Speaker>, at: Duration, a
             true
         }
     };
-    let Some(drafts) = &lanes.drafts else {
+    let Some(drafts) = draft_lane else {
         if promote {
             tracing::warn!("speech recognition is behind; an utterance was dropped");
         }

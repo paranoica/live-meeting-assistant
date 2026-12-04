@@ -88,8 +88,17 @@ impl Transcript {
         text: &str,
     ) -> Option<Segment> {
         let text = text.trim();
-        if text.is_empty() || self.find(id).is_some() || self.echoes.contains(&id) {
+        if text.is_empty() || self.echoes.contains(&id) {
             return None;
+        }
+        // A later live partial for the same phrase grows the text in place; once the phrase is
+        // final its segment is left alone.
+        if let Some(i) = self.find(id) {
+            if !self.segments[i].draft {
+                return None;
+            }
+            self.segments[i].text = text.to_owned();
+            return Some(self.segments[i].clone());
         }
         let draft = !self.kept.remove(&id);
 
@@ -849,6 +858,19 @@ mod tests {
         assert_eq!((seg.text.as_str(), seg.draft), ("Redis упал", false));
         assert_eq!(texts(&tr), [(1, "Redis упал", false), (2, "второй", true)]);
         assert_eq!(tr.render(1000), "[00:00:01] Them: Redis упал\n[00:00:03] Them: второй");
+    }
+
+    #[test]
+    fn a_live_partial_grows_the_draft_text_in_place() {
+        let mut tr = Transcript::default();
+        let them = Some(Speaker::Them);
+        assert!(tr.draft(64, t(1), them, "как").unwrap().draft);
+        let grown = tr.draft(64, t(1), them, "как бы вы").expect("the same draft keeps growing");
+        assert_eq!((grown.text.as_str(), grown.draft), ("как бы вы", true));
+        assert_eq!(texts(&tr), [(64, "как бы вы", true)], "one line, newest text");
+        tr.confirm(64, t(1), them, Some("Как бы вы спроектировали?")).unwrap();
+        assert_eq!(tr.draft(64, t(1), them, "как бы"), None, "a partial never rewrites the final");
+        assert_eq!(texts(&tr), [(64, "Как бы вы спроектировали?", false)]);
     }
 
     #[test]

@@ -8,6 +8,9 @@ const RATE: usize = crate::audio::SAMPLE_RATE as usize;
 
 const HISTORY: usize = RATE * 40;
 
+// Shortest in-progress speech worth decoding for a live draft; below this there is nothing to show.
+const LIVE_MIN: usize = RATE / 3;
+
 pub struct Silero {
     vad: sherpa_onnx::VoiceActivityDetector,
 
@@ -16,6 +19,10 @@ pub struct Silero {
     base: u64,
 
     emitted_to: u64,
+
+    // longest un-emitted tail a live decode will look at, so a run that has not been cut yet (or
+    // speech starting after a long quiet stretch) does not grow the buffer without bound
+    cap: u64,
 }
 
 impl Silero {
@@ -41,7 +48,32 @@ impl Silero {
             anyhow::anyhow!("cannot load the Silero VAD model {}", model.display())
         })?;
         let pad = (tune.pad_secs.max(0.0) * RATE as f32) as usize;
-        Ok(Self { vad, pad, history: VecDeque::with_capacity(HISTORY), base: 0, emitted_to: 0 })
+        let cap = ((tune.max_speech + tune.pad_secs + 1.0) * RATE as f32) as u64;
+        Ok(Self {
+            vad,
+            pad,
+            history: VecDeque::with_capacity(HISTORY),
+            base: 0,
+            emitted_to: 0,
+            cap,
+        })
+    }
+
+    // The speech being spoken right now but not yet cut into a final utterance: the un-emitted
+    // tail of the history while the VAD still hears speech, capped so a long run or speech after a
+    // quiet stretch does not return a huge buffer. `None` when no speech is in progress or the
+    // tail is too short to bother decoding. Read-only; does not consume anything.
+    pub fn in_progress(&self) -> Option<Utterance> {
+        if !self.vad.detected() {
+            return None;
+        }
+        let fed = self.base + self.history.len() as u64;
+        let start = fed.saturating_sub(self.cap).max(self.emitted_to).max(self.base);
+        if fed.saturating_sub(start) < LIVE_MIN as u64 {
+            return None;
+        }
+        let at = |i: u64| usize::try_from(i - self.base).unwrap_or(0);
+        Some(Utterance { start, audio: self.history.range(at(start)..).copied().collect() })
     }
 
     pub fn push(&mut self, samples: &[f32]) -> Vec<Utterance> {
@@ -149,6 +181,28 @@ mod tests {
         let first = &out[0];
         let at = usize::try_from(first.start).unwrap();
         assert_eq!(first.audio[..100], audio[at..at + 100], "start points into the stream");
+    }
+
+    #[test]
+    fn in_progress_shows_the_phrase_before_it_is_cut_and_nothing_after() {
+        let (Some(m), Some(audio)) = (model(), speech()) else {
+            return eprintln!("no model or recording, skipped");
+        };
+        let mut s = Silero::new(&m).unwrap();
+        assert!(s.in_progress().is_none(), "nothing fed yet");
+
+        // feed 5s of the first question without flushing; after the recording's lead-in the VAD
+        // hears speech and the phrase is still going (it is not cut before 4s, see below)
+        let part = RATE * 5;
+        let cut: Vec<Utterance> = audio[..part].chunks(320).flat_map(|c| s.push(c)).collect();
+        assert!(cut.is_empty(), "the phrase is not cut yet");
+        let live = s.in_progress().expect("speech in progress shows a partial");
+        assert!(live.audio.len() >= LIVE_MIN, "the partial carries the speech so far");
+        let at = usize::try_from(live.start).unwrap();
+        assert_eq!(live.audio[..100], audio[at..at + 100], "the partial points into the stream");
+
+        s.flush();
+        assert!(s.in_progress().is_none(), "after the cut no speech is in progress");
     }
 
     #[test]

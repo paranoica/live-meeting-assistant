@@ -64,6 +64,11 @@ pub struct SttConfig {
 
     pub show_drafts: bool,
 
+    // Show provisional text while a phrase is still being spoken, by re-running the recogniser on
+    // the growing speech buffer. Only the parakeet engine does this (its decode is cheap enough);
+    // it loads a second recogniser instance. Off leaves text appearing only when a phrase ends.
+    pub live: bool,
+
     pub voices: bool,
 
     pub diar: bool,
@@ -102,6 +107,7 @@ impl Default for SttConfig {
             model: None,
             draft_model: None,
             show_drafts: true,
+            live: true,
             vad: if cfg!(feature = "sherpa") { "silero" } else { "loudness" }.into(),
             voices: true,
             diar: false,

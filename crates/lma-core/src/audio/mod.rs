@@ -229,4 +229,14 @@ impl Cutter {
     pub fn is_silero(&self) -> bool {
         !matches!(self, Self::Loud(_))
     }
+
+    // The speech being spoken right now but not yet cut, for a live draft. Only the Silero cutter
+    // tracks this; the loudness fallback has no in-progress view and returns None.
+    pub fn in_progress(&self) -> Option<utter::Utterance> {
+        match self {
+            Self::Loud(_) => None,
+            #[cfg(feature = "sherpa")]
+            Self::Silero(v) => v.in_progress(),
+        }
+    }
 }
