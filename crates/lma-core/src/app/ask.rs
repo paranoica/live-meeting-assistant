@@ -138,16 +138,24 @@ impl AskJob<'_> {
             + earlier.chars().count()
             + Budget::FRAME
             + if self.image { Budget::IMAGE } else { 0 };
-        let mut docs = budget.docs;
+        let longest_doc =
+            llm.docs.cv.trim().chars().count().max(llm.docs.client.trim().chars().count());
+        let mut docs = budget.docs.min(longest_doc);
+        let mut notes = llm.about.trim().chars().count().max(llm.notes.trim().chars().count());
         let (system, used) = loop {
-            let system = llm.system_with(docs);
+            let system = llm.system_with(docs, Some(notes));
             let used = fixed + system.chars().count();
             let over = budget.total.map_or(0, |t| (used + budget.floor).saturating_sub(t));
-            if over == 0 || docs == 0 {
+            if over == 0 {
                 break (system, used);
             }
-
-            docs = docs.saturating_sub(over.div_ceil(2));
+            if docs > 0 {
+                docs = docs.saturating_sub(over.div_ceil(2));
+            } else if notes > 0 {
+                notes = notes.saturating_sub(over.div_ceil(2));
+            } else {
+                break (system, used);
+            }
         };
         let said = self.read(transcript, budget.transcript(used, llm.max_transcript_chars));
         (system, task, said)

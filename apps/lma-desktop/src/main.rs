@@ -656,6 +656,10 @@ fn main() -> anyhow::Result<()> {
                             window.set_title(&monitor_title(m));
                         }
                         let _ = settings_tx.try_send(s);
+                        if let Some((_, wv)) = &settings {
+                            let p = settings_bridge::system_preview_json(&base_ui, &settings_path);
+                            let _ = wv.evaluate_script(&format!("window.__lmaSettings.preview({p})"));
+                        }
                     }
                     Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
                 }
@@ -1040,6 +1044,11 @@ fn main() -> anyhow::Result<()> {
                                 .to_string();
                             let _ = wv
                                 .evaluate_script(&format!("window.__lmaSettings.docStatus({payload})"));
+                            if ok {
+                                let p = settings_bridge::system_preview_json(&base_ui, &settings_path);
+                                let _ = wv
+                                    .evaluate_script(&format!("window.__lmaSettings.preview({p})"));
+                            }
                         }
                     }
                 }

@@ -77,6 +77,7 @@ pub struct Answers {
     pub answer_format: Option<AnswerFormat>,
     pub code_language: Option<String>,
     pub about: Option<String>,
+    pub notes: Option<String>,
     pub solve_task: Option<String>,
     pub system_prompt: Option<String>,
 }
@@ -94,6 +95,7 @@ impl Answers {
         set(&mut llm.answer_format, self.answer_format.as_ref());
         set(&mut llm.code_language, self.code_language.as_ref());
         set(&mut llm.about, self.about.as_ref());
+        set(&mut llm.notes, self.notes.as_ref());
         set(&mut llm.solve_task, self.solve_task.as_ref());
         set(&mut llm.system_prompt, self.system_prompt.as_ref());
     }

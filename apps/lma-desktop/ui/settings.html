@@ -50,6 +50,7 @@ body{margin:0;background:var(--board);color:var(--fg);font-family:var(--sans);li
 .pane:not([hidden]){animation:pin .2s ease}
 
 .grp{margin-bottom:20px;max-width:660px}
+.gcap{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);margin:0 0 7px 3px}
 .gq{display:inline-grid;place-items:center;vertical-align:middle;width:17px;height:17px;cursor:help;margin:0 0 7px 3px}
 .list{background:var(--group);border:1px solid var(--line);border-radius:10px}
 .li{display:flex;align-items:center;gap:14px;padding:9px 14px;border-top:1px solid var(--line-soft);min-height:44px}
@@ -108,6 +109,7 @@ textarea.inp{width:100%;resize:none;min-height:80px;line-height:1.5}
 textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .btn{display:inline-flex;align-items:center;gap:6px;font:500 12.5px var(--sans);border-radius:7px;padding:6px 12px;cursor:pointer;border:1px solid var(--line);background:var(--inset);color:var(--fg);transition:background-color .15s,border-color .15s}
 .btn:hover{border-color:#333c47;background:var(--row-hov)}.btn .ic{width:13px;height:13px}.btn:active{transform:scale(.98)}
+.eqw .ct .btn{min-width:150px;justify-content:center}
 .btn.danger:hover{border-color:var(--rec);color:var(--rec);background:var(--rec-weak)}
 .btn-link{background:none;border:0;color:var(--good);font:12px var(--sans);cursor:pointer;padding:4px}.btn-link:hover{color:var(--fg)}
 .val{font-family:var(--mono);font-size:12px;color:var(--dim)}
@@ -185,6 +187,9 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 
 .kbd{font-family:var(--mono);font-size:11.5px;color:var(--fg);background:var(--inset);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 7px;white-space:nowrap}
 .about{font-size:13px;color:var(--dim);line-height:1.6;padding:12px 14px}
+.preview{font:12px/1.55 var(--mono,monospace);color:var(--dim);white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;background:var(--inset);border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:8px 0 0;width:100%;box-sizing:border-box;user-select:text}
+.preview.empty{display:flex;align-items:center;justify-content:center;text-align:center;min-height:84px;color:var(--faint);font-family:var(--sans,system-ui,sans-serif);font-size:12.5px;line-height:1.5;white-space:normal;border-style:dashed;user-select:none}
+.preview.empty::before{content:attr(data-ph);max-width:46ch;opacity:.85}
 
 .dot{flex:none;width:8px;height:8px;border-radius:50%}.dot.ok{background:var(--good);box-shadow:0 0 0 3px var(--good-weak)}.dot.no{background:var(--rec);box-shadow:0 0 0 3px var(--rec-weak)}
 .srow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line-soft);min-height:46px}.srow:first-child{border-top:0}
@@ -260,18 +265,23 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
             <button class="padd" data-profadd title="Новый профиль"><span class="ic" data-i="plus"></span>Профиль</button>
           </div></div>
         </div></div>
-        <div class="grp"><div class="list">
+        <div class="grp"><div class="gcap">Как отвечать</div><div class="list">
           <div class="li"><div class="ld"><div class="t">Тип звонка<span class="help" data-tip="Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.">?</span></div></div><div class="ct"><select class="sel wide" data-set="preset"><option data-id="interview" selected>Техническое собеседование</option><option data-id="behavioural">Поведенческое и HR</option><option data-id="system-design">Системный дизайн</option><option data-id="live-coding">Лайвкодинг</option><option data-id="english">Собеседование на английском</option><option data-id="meeting">Рабочий созвон</option><option data-id="sales">Клиент и продажи</option></select></div></div>
           <div class="li"><div class="ld"><div class="t">Язык ответов</div></div><div class="ct"><select class="sel" data-set="answer_language"><option data-id="en">English</option><option data-id="ru">Русский</option><option data-id="auto" selected>Как в разговоре</option></select></div></div>
-          <div class="li"><div class="ld"><div class="t">Формат ответа<span class="help" data-tip="Как ИИ оформляет ответ: тезисы, подробно или живой речью, будто вы отвечаете вслух.">?</span></div></div><div class="ct"><select class="sel" data-set="answer_format"><option data-id="detailed">Развернуто</option><option data-id="brief" selected>Краткие тезисы</option><option data-id="natural">По-человечески</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Длина ответа<span class="help" data-tip="Коротко: пара фраз, чтобы сказать вслух. Обычно: несколько предложений. Подробно: с разбором, краями и компромиссами.">?</span></div></div><div class="ct"><select class="sel" data-set="answer_format"><option data-id="brief" selected>Коротко</option><option data-id="natural">Обычно</option><option data-id="detailed">Подробно</option></select></div></div>
         </div></div>
-        <div class="grp"><div class="list">
+        <div class="grp"><div class="gcap">Контекст</div><div class="list eqw">
+          <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. Отсюда ИИ берет ваш опыт и проекты для ответов от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="cv"></span><button class="btn" data-pickdoc="cv">Выбрать файл…</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Кто вы и как отвечать<span class="help" data-tip="Кто вы и как вам отвечать: имя, роль, опыт, предпочтения. ИИ учитывает это, когда отвечает за вас.">?</span></div></div><div class="ct"><button class="btn" data-aboutbtn><span class="ic" data-i="user"></span>Заполнить…</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Компания и продукт<span class="help" data-tip="Документ о компании и продукте в PDF. На него ИИ опирается в ответах про компанию.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="client"></span><button class="btn" data-pickdoc="client">Выбрать файл…</button></div></div>
+          <div class="li"><div class="ld"><div class="t">Заметки к созвону<span class="help" data-tip="Заметки к этому созвону: факты, цифры, напоминания. ИИ учитывает их по ходу разговора.">?</span></div></div><div class="ct"><button class="btn" data-notesbtn><span class="ic" data-i="chat"></span>Открыть…</button></div></div>
+        </div></div>
+        <div class="grp"><div class="gcap">Системный промпт</div><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник промпта<span class="help" data-tip="Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.">?</span></div></div><div class="ct"><div class="seg" data-prompt><button aria-pressed="true">Системный</button><button aria-pressed="false">Свой</button></div></div></div>
-          <div class="li stack"><textarea class="inp" data-promptbox disabled placeholder="Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную."></textarea><div class="ct" style="justify-content:space-between;width:100%"><span style="display:inline-flex;align-items:center;gap:7px"><button class="btn" data-aboutbtn><span class="ic" data-i="user"></span>О себе…</button><span class="help" data-tip="Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.">?</span></span><span class="val">0 / 10000</span></div></div>
+          <div class="li stack"><textarea class="inp" data-promptbox disabled placeholder="Промпт собирается автоматически из типа звонка, языка, длины и ваших данных. Выберите «Свой», чтобы задать текст вручную."></textarea></div>
         </div></div>
         <div class="grp"><div class="list">
-          <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="cv"></span><button class="btn" data-pickdoc="cv">Выбрать файл…</button></div></div>
-          <div class="li"><div class="ld"><div class="t">Компания и продукт<span class="help" data-tip="Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="client"></span><button class="btn" data-pickdoc="client">Выбрать файл…</button></div></div>
+          <div class="li stack"><div class="ld" style="width:100%"><div class="t">Что уходит в модель<span class="help" data-tip="Готовый системный промпт целиком: ваш текст, язык, формат и документы в том виде, в каком их получает ИИ. На локальной модели документы могут обрезаться по длине.">?</span></div></div><pre class="preview empty" data-systempreview data-ph="Здесь появится готовый промпт для ИИ, когда вы заполните данные выше."></pre></div>
         </div></div>
       </div>
     </section>
@@ -452,6 +462,7 @@ var DICT={
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
   "Язык ответов":"Answer language","Формат ответа":"Answer format","Источник промпта":"Prompt source",
   "Резюме":"Résumé","Компания и продукт":"Company & product",
+  "Что уходит в модель":"What the AI receives",
   "Движок распознавания":"Recognition engine","Показывать черновик в субтитрах":"Show draft in subtitles",
   "Язык речи":"Speech language","Словари терминов":"Term dictionaries","Свои слова":"Custom words",
   "Ответ по разговору":"Answer from the call","Ввести вопрос":"Type a question","Решить с экрана":"Solve from screen","Запись / пауза":"Record / pause",
@@ -464,7 +475,10 @@ var DICT={
   "Собеседование · Яндекс":"Interview · Yandex","Рабочая встреча":"Work meeting",
   "2026-11-07 13:40 · 31 мин · со звуком":"2026-11-07 13:40 · 31 min · with audio",
   "2026-11-05 11:02 · 48 мин · без звука":"2026-11-05 11:02 · 48 min · no audio",
-  "Сбросить":"Reset","О себе…":"About me…","Выбрать файл…":"Choose file…","Добавить":"Add",
+  "Сбросить":"Reset","О себе…":"About me…","Заметки…":"Notes…","Выбрать файл…":"Choose file…","Добавить":"Add",
+  "Контекст":"Context","Как отвечать":"How to answer","Системный промпт":"System prompt",
+  "Кто вы и как отвечать":"Who you are & how to answer","Заметки к созвону":"Notes for the call","Длина ответа":"Answer length",
+  "Заполнить…":"Fill in…","Открыть…":"Open…","Коротко":"Short","Обычно":"Normal","Подробно":"Detailed",
   "Обновить":"Refresh","Открыть папку":"Open folder",
   "Распознать заново":"Re-transcribe","Проверить обновления":"Check for updates","Открыть лог":"Open log",
   "Основной":"Default","Медицина":"Medicine",
@@ -498,8 +512,9 @@ var DICT={
 var TIP={
   "Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.":"Tunes the AI for a specific kind of conversation: interview, sales, a work meeting, and so on.",
   "Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.":"The system prompt is built automatically. With Custom you write it yourself.",
-  "Ваше резюме в PDF. ИИ использует из него опыт и проекты в ответах от вашего лица.":"Your résumé in PDF. The AI draws on its experience and projects in answers on your behalf.",
-  "Документ о компании и продукте в PDF. ИИ опирается на него в ответах по теме.":"A document about the company and product in PDF. The AI relies on it for related questions.",
+  "Ваше резюме в PDF. Отсюда ИИ берет ваш опыт и проекты для ответов от вашего лица.":"Your résumé as a PDF. The AI pulls your experience and projects from it to answer in your voice.",
+  "Документ о компании и продукте в PDF. На него ИИ опирается в ответах про компанию.":"A document about the company and product as a PDF. The AI leans on it for answers about the company.",
+  "Готовый системный промпт целиком: ваш текст, язык, формат и документы в том виде, в каком их получает ИИ. На локальной модели документы могут обрезаться по длине.":"The full assembled system prompt: your text, language, format and documents exactly as the AI receives them. On the local model the documents may be cut for length.",
   "Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.":"How many lines of recognized speech to keep on screen. 0 hides subtitles.",
   "Ширина карточки ответов в пикселях. В режиме фокуса тяните за правый край или жмите +/-. Кнопка возвращает панель в центр сверху.":"Answer card width in pixels. In focus mode drag the right edge or press +/-. The button returns the panel to the top center.",
   "На каком мониторе показывать оверлей. Доступно, если мониторов несколько.":"Which monitor shows the overlay. Available when there is more than one.",
@@ -522,7 +537,9 @@ var TIP={
   "Доступ GNOME к скриншотам и горячим клавишам.":"GNOME access for screenshots and global hotkeys.",
   "Разрешите снимать экран один раз, чтобы не подтверждать каждый раз.":"Grant screen capture once so it isn't asked every time.",
   "Как ИИ оформляет ответ: тезисы, подробно или живой речью, будто вы отвечаете вслух.":"How the AI shapes the answer: points, detailed, or natural speech as if you were saying it aloud.",
-  "Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.":"A short bio: name, experience, key projects. The AI uses it to answer in your voice.",
+  "Коротко: пара фраз, чтобы сказать вслух. Обычно: несколько предложений. Подробно: с разбором, краями и компромиссами.":"Short: a phrase or two to say aloud. Normal: a few sentences. Detailed: with reasoning, edge cases and trade-offs.",
+  "Кто вы и как вам отвечать: имя, роль, опыт, предпочтения. ИИ учитывает это, когда отвечает за вас.":"Who you are and how to answer you: name, role, experience, preferences. The AI keeps it in mind when it answers for you.",
+  "Заметки к этому созвону: факты, цифры, напоминания. ИИ учитывает их по ходу разговора.":"Notes for this call: facts, numbers, reminders. The AI keeps them in mind as you talk.",
   "Главная модель, которая отвечает на запросы.":"The main model that answers your requests.",
   "Подключается, если основная недоступна или вернула ошибку.":"Steps in if the primary model is unavailable or returns an error.",
   "Запускается офлайн, если нет интернета или облачные модели недоступны.":"Runs offline when there is no internet or cloud models are unavailable.",
@@ -537,13 +554,13 @@ var PH={
   "необязательно":"optional",
   "Имя модели или тег, напр. qwen3:8b":"Model name or tag, e.g. qwen3:8b",
   "Проекты, фамилии и аббревиатуры через запятую":"Projects, surnames and abbreviations, comma-separated",
-  "Системный промпт собирается автоматически из типа звонка, языков и данных «О себе». Выберите «Свой», чтобы задать текст вручную.":"The system prompt is built automatically from the call type, languages and your About me. Choose Custom to write your own."
+  "Промпт собирается автоматически из типа звонка, языка, длины и ваших данных. Выберите «Свой», чтобы задать текст вручную.":"The prompt is built automatically from the call type, language, length and your data. Choose Custom to write your own."
 };
 
 function firstText(el){for(var n=el.firstChild;n;n=n.nextSibling){if(n.nodeType===3&&n.nodeValue.trim())return n;}return null;}
 var TXT=[],TIPS=[],PHS=[],OPTS=[],RELABEL=[];
 function regText(el){if(el.closest(".seg-lang"))return;if(el.hasAttribute&&(el.hasAttribute("data-grant")||el.hasAttribute("data-info")))return;var n=firstText(el);if(!n)return;var k=n.nodeValue.trim();if(DICT[k]!=null)TXT.push({node:n,ru:n.nodeValue,en:DICT[k]});}
-[".nav .lab",".li .t",".li .s",".pickhead .t",".pickhead .s",".pick .pt",".pick .ps",".btn",".padd",".pchip",".chip",".about",".val",".srow .nm",".srow .size",".seg button"].forEach(function(sel){document.querySelectorAll(sel).forEach(regText);});
+[".nav .lab",".head h2",".gcap",".li .t",".li .s",".pickhead .t",".pickhead .s",".pick .pt",".pick .ps",".btn",".padd",".pchip",".chip",".about",".val",".srow .nm",".srow .size",".seg button"].forEach(function(sel){document.querySelectorAll(sel).forEach(regText);});
 document.querySelectorAll("[data-tip]").forEach(function(el){var k=el.getAttribute("data-tip");if(TIP[k]!=null)TIPS.push({el:el,ru:k,en:TIP[k]});});
 document.querySelectorAll("[placeholder]").forEach(function(el){var k=el.getAttribute("placeholder");if(PH[k]!=null)PHS.push({el:el,ru:k,en:PH[k]});});
 
@@ -581,7 +598,9 @@ function setLang(l){if(l===lang)return;lang=l;var en=(l==="en");
   if(pb&&!pb.disabled){if(pb.className==="btn")pb.textContent=STR[l].allow;else if(pb.className==="btn-link")pb.textContent=STR[l].allowed;}
   document.documentElement.lang=l;
   document.querySelectorAll(".pane:not([hidden]) .seg").forEach(function(g){seg(g,true);});
+  var _pv=document.querySelector('[data-systempreview]');if(_pv&&_pv.classList.contains("empty"))setPrev(_pv,"");
 }
+function setPrev(el,s){if(!el)return;s=(s||"").trim();if(s){el.classList.remove("empty");el.removeAttribute("data-ph");el.textContent=s;}else{el.textContent="";el.classList.add("empty");el.setAttribute("data-ph",lang==="en"?"The prompt the AI receives will appear here once you fill in your data above.":"Здесь появится готовый промпт для ИИ, когда вы заполните данные выше.");}}
 
 function swap(row,cls){row.querySelector(".dot").className="dot "+cls;}
 var perm=document.querySelector("[data-perm]");if(perm){var pgb=perm.querySelector("[data-grant]");if(pgb)pgb.addEventListener("click",function(){var ld=spinEl();ld.style.width="16px";ld.style.height="16px";ld.style.color="var(--accent)";pgb.replaceWith(ld);setTimeout(function(){swap(perm,"ok");ld.remove();},1500);});}
@@ -630,7 +649,7 @@ renderKeys("linux");
   var ENG_IDX={hybrid:0,whisper:1,parakeet:2}, IDX_ENG=["hybrid","whisper","parakeet"];
   var SLANG_IDX={auto:0,ru:1,en:2}, IDX_SLANG=["auto","ru","en"];
   var WAIT_IDX={final:0,draft:1,speculate:2}, IDX_WAIT=["final","draft","speculate"];
-  var loading=false, touched={}, aboutVal="", provAll=[];
+  var loading=false, touched={}, aboutVal="", notesVal="", provAll=[];
   function escAttr(s){return window.CSS&&CSS.escape?CSS.escape(s):s;}
   function reorderProv(order){var list=q('[data-provlist]');if(!list)return;order.forEach(function(nm){var row=list.querySelector('.prov[data-provider="'+escAttr(nm)+'"]');if(row)list.appendChild(row);});}
   function provOrder(){var shown=[];document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(r){if(r.style.display!=='none')shown.push(r.getAttribute('data-provider'));});var hidden=provAll.filter(function(n){return shown.indexOf(n)<0;});return shown.concat(hidden);}
@@ -691,9 +710,11 @@ renderKeys("linux");
     }
     if(d.system){var sys=d.system;function inf(k,v){var el=q('[data-info='+k+']');if(el&&v!=null&&v!=='')el.textContent=v;}inf('version',sys.version);inf('os',sys.os);inf('cpu',sys.cpu);inf('gpu',sys.gpu);inf('ram',sys.ram);var pl=q('[data-info=platform]');if(pl){var ss=sys.session?sys.session.charAt(0).toUpperCase()+sys.session.slice(1):'';pl.textContent='GNOME'+(ss?' / '+ss:'');}}
     if(d.about!=null)aboutVal=d.about;
+    if(d.notes!=null)notesVal=d.notes;
     var pseg=q('[data-prompt]'),pbox=q('[data-promptbox]');
     if(pseg&&d.answer_format!=null){var cust=d.answer_format==='prompt';setSeg(pseg,cust?1:0);if(pbox)pbox.disabled=!cust;}
     if(pbox&&d.system_prompt!=null)pbox.value=d.system_prompt;
+    setPrev(q('[data-systempreview]'),d.system_preview);
     if(d.profiles)renderProfiles(d.profile||null,d.profiles);
     if(d.hotkeys&&typeof applyHotkeys==="function")applyHotkeys(d.hotkeys);
     if(d.docs){setDocStatus("cv",d.docs.cv);setDocStatus("client",d.docs.client);}
@@ -758,9 +779,10 @@ renderKeys("linux");
     if(touched.wait_for){var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); var wi=-1; wf.forEach(function(r,i){if(r.checked)wi=i;}); if(wi>=0)o.wait_for=IDX_WAIT[wi];}
     if(touched.dictionaries){var dc=q('[data-set=dictionaries]'); if(dc){var arr=[]; dc.querySelectorAll('input[data-dict]').forEach(function(c){if(c.checked)arr.push(c.getAttribute('data-dict'));}); o.dictionaries=arr;}}
     if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
-    ["preset","answer_language","answer_format"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
+    ["preset","answer_language"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
     if(touched.about){o.about=aboutVal;}
-    if(touched.prompt){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
+    if(touched.notes){o.notes=notesVal;}
+    if(touched.prompt||touched.answer_format){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';if(touched.prompt){var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
     if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cm=row.querySelector('.cmodel');var cust=row.querySelector('.custbox .cust');var m=null;if(cm){m=cm.value.trim();}else if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
     if(touched.order){o.order=provOrder();}
     if(touched.images){var im={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-img]');if(t)im[row.getAttribute('data-provider')]=t.classList.contains('on');});o.images=im;}
@@ -832,8 +854,8 @@ renderKeys("linux");
     var en=lang==="en";
     var ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;z-index:999;transition:background .17s ease";
     var box=document.createElement("div");box.style.cssText="background:var(--card,#141922);border:1px solid var(--line,#2a313c);border-radius:14px;padding:18px;width:460px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,.65);opacity:0;transform:translateY(8px) scale(.97);transition:opacity .16s ease,transform .19s cubic-bezier(.2,.85,.25,1)";
-    var h=document.createElement("div");h.textContent=en?"About me":"О себе";h.style.cssText="font-size:15px;font-weight:600;margin-bottom:4px";
-    var m=document.createElement("div");m.textContent=en?"A short bio: name, experience, key projects. The AI uses it to answer in your voice.":"Коротко о вас: имя, опыт, ключевые проекты. ИИ учитывает это в ответах от вашего лица.";m.style.cssText="color:var(--faint,#8a93a0);font-size:12.5px;line-height:1.4;margin-bottom:12px";
+    var h=document.createElement("div");h.textContent=en?"Who you are & how to answer":"Кто вы и как отвечать";h.style.cssText="font-size:15px;font-weight:600;margin-bottom:4px";
+    var m=document.createElement("div");m.textContent=en?"Who you are and how to answer you: name, role, experience, preferences. The AI keeps it in mind when it answers for you.":"Кто вы и как вам отвечать: имя, роль, опыт, предпочтения. ИИ учитывает это, когда отвечает за вас.";m.style.cssText="color:var(--faint,#8a93a0);font-size:12.5px;line-height:1.4;margin-bottom:12px";
     var ta=document.createElement("textarea");ta.className="inp";ta.value=aboutVal;ta.maxLength=10000;ta.style.cssText="width:100%;min-height:150px;max-height:48vh;resize:vertical;line-height:1.5";
     var cnt=document.createElement("div");cnt.className="val";cnt.style.cssText="text-align:right;margin:6px 0 12px";function upd(){cnt.textContent=ta.value.length+" / 10000";}upd();ta.addEventListener("input",upd);
     var row=document.createElement("div");row.style.cssText="display:flex;gap:8px;justify-content:flex-end";
@@ -848,10 +870,31 @@ renderKeys("linux");
     ta.focus();
   }
   var aboutBtn=q('[data-aboutbtn]'); if(aboutBtn)aboutBtn.addEventListener("click",editAbout);
+  function editNotes(){
+    var en=lang==="en";
+    var ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,0);display:flex;align-items:center;justify-content:center;z-index:999;transition:background .17s ease";
+    var box=document.createElement("div");box.style.cssText="background:var(--card,#141922);border:1px solid var(--line,#2a313c);border-radius:14px;padding:18px;width:460px;max-width:calc(100vw - 32px);box-shadow:0 20px 60px rgba(0,0,0,.65);opacity:0;transform:translateY(8px) scale(.97);transition:opacity .16s ease,transform .19s cubic-bezier(.2,.85,.25,1)";
+    var h=document.createElement("div");h.textContent=en?"Notes for the call":"Заметки к созвону";h.style.cssText="font-size:15px;font-weight:600;margin-bottom:4px";
+    var m=document.createElement("div");m.textContent=en?"Notes for this call: facts, numbers, reminders. The AI keeps them in mind as you talk. Separate from your résumé and the ‘Who you are’ field.":"Заметки к этому созвону: факты, цифры, напоминания. ИИ учитывает их по ходу разговора. Отдельно от резюме и блока «Кто вы».";m.style.cssText="color:var(--faint,#8a93a0);font-size:12.5px;line-height:1.4;margin-bottom:12px";
+    var ta=document.createElement("textarea");ta.className="inp";ta.value=notesVal;ta.maxLength=10000;ta.style.cssText="width:100%;min-height:150px;max-height:48vh;resize:vertical;line-height:1.5";
+    var cnt=document.createElement("div");cnt.className="val";cnt.style.cssText="text-align:right;margin:6px 0 12px";function upd(){cnt.textContent=ta.value.length+" / 10000";}upd();ta.addEventListener("input",upd);
+    var row=document.createElement("div");row.style.cssText="display:flex;gap:8px;justify-content:flex-end";
+    var cancel=document.createElement("button");cancel.textContent=en?"Cancel":"Отмена";cancel.className="btn";
+    var save=document.createElement("button");save.textContent=en?"Save":"Сохранить";save.className="btn";save.style.background="var(--accent,#5b9dff)";save.style.color="#0b0f16";
+    row.append(cancel,save);box.append(h,m,ta,cnt,row);ov.appendChild(box);document.body.appendChild(ov);
+    requestAnimationFrame(function(){ov.style.background="rgba(0,0,0,.45)";box.style.opacity="1";box.style.transform="none";});
+    function close(){ov.style.background="rgba(0,0,0,0)";box.style.opacity="0";box.style.transform="translateY(8px) scale(.97)";setTimeout(function(){ov.remove();},180);}
+    cancel.addEventListener("click",close);
+    ov.addEventListener("click",function(e){if(e.target===ov)close();});
+    save.addEventListener("click",function(){notesVal=ta.value;touched.notes=true;push();close();});
+    ta.focus();
+  }
+  var notesBtn=q('[data-notesbtn]'); if(notesBtn)notesBtn.addEventListener("click",editNotes);
   var promptSeg=q('[data-prompt]'); if(promptSeg)promptSeg.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){if(loading)return;touched.prompt=true;setTimeout(push,0);});});
   var promptBox=q('[data-promptbox]'); if(promptBox)promptBox.addEventListener("input",function(){if(loading)return;touched.prompt=true;push();});
   document.querySelectorAll('[data-pickdoc]').forEach(function(b){b.addEventListener("click",function(){if(post)post("pick-doc "+b.getAttribute("data-pickdoc"));});});
   window.__lmaSettings.docStatus=function(r){if(r&&r.ok)setDocStatus(r.doc,{name:r.name,chars:r.chars});};
+  window.__lmaSettings.preview=function(s){setPrev(q('[data-systempreview]'),s);};
   function fmtSize(b){var en=lang==="en";var mb=b/1048576;if(mb>=1024)return (mb/1024).toFixed(1)+(en?" GB":" ГБ");if(mb>=1)return Math.round(mb)+(en?" MB":" МБ");return Math.round(b/1024)+(en?" KB":" КБ");}
   function renderSetup(d){
     var ml=q("[data-setup-models]");

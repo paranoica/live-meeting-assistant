@@ -859,6 +859,48 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
     assert!(small.local.is_none());
 }
 
+#[test]
+fn a_huge_about_is_trimmed_so_a_local_model_still_fits() {
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    transcript.lock().unwrap().confirm(
+        0,
+        Duration::from_secs(0),
+        Some(Speaker::Them),
+        Some("Сколько лет вы пишете на Go?"),
+    );
+    let llm =
+        crate::config::LlmConfig { about: "о себе ".repeat(10_000), ..Default::default() };
+    let local = Budget::local(4096);
+    let job = AskJob {
+        kind: AskKind::Hint,
+        find_question: false,
+        llm: &llm,
+        started: Instant::now(),
+        upto: 0,
+        began: Instant::now(),
+        budget: local,
+        fallback: None,
+        image: false,
+        typed: None,
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
+    };
+    let (prompt, _) = job.prompt(&transcript, None, &[], None);
+    assert!(
+        prompt.system.chars().count() < llm.about.chars().count(),
+        "a huge about is trimmed, not sent whole: {} chars",
+        prompt.system.chars().count()
+    );
+    let size = prompt.system.chars().count() + prompt.text.chars().count();
+    assert!(size <= 7_884, "the prompt still fits a local model: {size} characters");
+    assert!(
+        prompt.text.contains("Сколько лет вы пишете на Go?"),
+        "the question survives: {}",
+        prompt.text
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Ollama with the models pulled"]
 async fn bench_hints() {
@@ -889,7 +931,7 @@ async fn bench_hints() {
     llm.docs =
         crate::context::Docs { cv: bench.cv.trim().into(), client: bench.client.trim().into() };
     let budget = Budget::local(crate::local::DEFAULT_WINDOW);
-    let system = llm.system_with(budget.docs);
+    let system = llm.system_with(budget.docs, None);
     for model in models.split(',') {
         let mut provider: crate::llm::ProviderConfig = toml::from_str(&format!(
             "name = \"ollama\"\nkind = \"openai\"\nmodel = \"{model}\"\nbase_url = \"http://127.0.0.1:11434/v1\"\n"
@@ -1139,7 +1181,9 @@ fn core(cfg: Config) -> Core {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suppress_input_toggles_the_pause_flag() {
-    let mut c = core(Config::default());
+    let mut cfg = Config::default();
+    cfg.stt.engine = "placeholder".into();
+    let mut c = core(cfg);
     assert!(!c.paused, "not paused by default");
     assert_eq!(c.handle(Command::SuppressInput(true)), "ok");
     assert!(c.paused);
@@ -1150,6 +1194,7 @@ async fn suppress_input_toggles_the_pause_flag() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_typed_hint_question_respects_the_screenshot_setting() {
     let mut cfg = Config::default();
+    cfg.stt.engine = "placeholder".into();
     cfg.llm.screenshot = true;
     cfg.llm.screenshot_on_hint = false;
     cfg.llm.providers = vec![crate::llm::ProviderConfig {

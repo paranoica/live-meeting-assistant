@@ -190,10 +190,26 @@ pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> Str
     .to_string()
 }
 
+fn js_safe(json: String) -> String {
+    if json.contains('\u{2028}') || json.contains('\u{2029}') {
+        json.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+    } else {
+        json
+    }
+}
+
+pub fn system_preview_json(base: &Config, path: &Path) -> String {
+    let settings = Settings::load(path);
+    let mut cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
+    cfg.llm.docs = lma_core::context::load_for(&cfg.llm.profile);
+    js_safe(Value::String(cfg.llm.system_with(lma_core::config::DOC_CHARS, None)).to_string())
+}
+
 pub fn current_general_json(base: &Config, path: &Path) -> String {
     let settings = Settings::load(path);
-    let cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
-    json!({
+    let mut cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
+    cfg.llm.docs = lma_core::context::load_for(&cfg.llm.profile);
+    let v = json!({
         "profile": settings.profile,
         "profiles": settings.profiles.keys().collect::<Vec<_>>(),
         "language": cfg.overlay.language,
@@ -219,7 +235,9 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "answer_language": cfg.llm.answer_language,
         "answer_format": cfg.llm.answer_format,
         "about": cfg.llm.about,
+        "notes": cfg.llm.notes,
         "system_prompt": cfg.llm.system_prompt,
+        "system_preview": cfg.llm.system_with(lma_core::config::DOC_CHARS, None),
         "docs": {
             "cv": doc_status(settings.profile.as_deref(), lma_core::context::Doc::Cv),
             "client": doc_status(settings.profile.as_deref(), lma_core::context::Doc::Client),
@@ -242,8 +260,8 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         })).collect::<Vec<Value>>(),
         "system": system_info(),
         "sessions": sessions_json(),
-    })
-    .to_string()
+    });
+    js_safe(v.to_string())
 }
 
 pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Settings> {
@@ -333,6 +351,9 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     }
     if let Some(a) = v.get("about").and_then(Value::as_str) {
         s.answers_mut().about = (a != base.llm.about).then(|| a.to_owned());
+    }
+    if let Some(n) = v.get("notes").and_then(Value::as_str) {
+        s.answers_mut().notes = (n != base.llm.notes).then(|| n.to_owned());
     }
     if let Some(sp) = v.get("system_prompt").and_then(Value::as_str) {
         s.answers_mut().system_prompt = (sp != base.llm.system_prompt).then(|| sp.to_owned());
@@ -482,17 +503,23 @@ mod tests {
     fn answers_fields_round_trip_and_defaults_are_not_stored() {
         let base = Config::default();
         let path = tmp("answers");
-        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed", "about": "Go backend, 5 years" })
+        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed", "about": "Go backend, 5 years", "notes": "Incident 03.12: fixed" })
             .to_string();
         let s = save_general(&base, &path, &page).unwrap();
         assert_eq!(s.answers.preset.as_deref(), Some("sales"));
         assert_eq!(s.answers.answer_language, Some(AnswerLanguage::Ru));
         assert_eq!(s.answers.answer_format, Some(AnswerFormat::Detailed));
         assert_eq!(s.answers.about.as_deref(), Some("Go backend, 5 years"));
+        assert_eq!(s.answers.notes.as_deref(), Some("Incident 03.12: fixed"));
 
-        let same = json!({ "preset": base.llm.preset, "answer_format": "brief" }).to_string();
+        let same =
+            json!({ "preset": base.llm.preset, "answer_format": "brief", "notes": base.llm.notes })
+                .to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
-        assert_eq!((s2.answers.preset, s2.answers.answer_format), (None, None));
+        assert_eq!(
+            (s2.answers.preset, s2.answers.answer_format, s2.answers.notes),
+            (None, None, None)
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -602,6 +629,65 @@ mod tests {
         let row = v3["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3:8b");
         assert!(row.is_some(), "the pulling custom tag shows up");
         assert_eq!(row.unwrap()["installed"], false);
+    }
+
+    #[test]
+    fn current_json_previews_the_assembled_system_prompt() {
+        let base = Config::default();
+        let path = tmp("preview");
+        let mut s = Settings::default();
+        s.profiles.insert(
+            "P".into(),
+            lma_core::settings::Answers {
+                system_prompt: Some("CUSTOM PROMPT LINE".into()),
+                about: Some("Dmitry builds voice agents".into()),
+                ..Default::default()
+            },
+        );
+        s.profile = Some("P".into());
+        s.save(&path).unwrap();
+        let v: Value = serde_json::from_str(&current_general_json(&base, &path)).unwrap();
+        let prev = v["system_preview"].as_str().expect("system_preview present");
+        assert!(
+            prev.starts_with("CUSTOM PROMPT LINE"),
+            "preview starts with the custom prompt: {prev}"
+        );
+        assert!(
+            prev.contains("Dmitry builds voice agents"),
+            "the about text is in the preview: {prev}"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn preview_json_escapes_line_separators_for_evaluate_script() {
+        let base = Config::default();
+        let path = tmp("lsep");
+        let mut s = Settings::default();
+        s.profiles.insert(
+            "P".into(),
+            lma_core::settings::Answers {
+                system_prompt: Some("LINE\u{2028}SEP\u{2029}END".into()),
+                ..Default::default()
+            },
+        );
+        s.profile = Some("P".into());
+        s.save(&path).unwrap();
+        let prev = system_preview_json(&base, &path);
+        assert!(
+            !prev.contains('\u{2028}') && !prev.contains('\u{2029}'),
+            "raw line separators would break evaluate_script: {prev:?}"
+        );
+        assert!(
+            prev.contains("\\u2028") && prev.contains("\\u2029"),
+            "separators are escaped: {prev}"
+        );
+        let gj = current_general_json(&base, &path);
+        assert!(
+            !gj.contains('\u{2028}') && !gj.contains('\u{2029}'),
+            "the general payload escapes separators too"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

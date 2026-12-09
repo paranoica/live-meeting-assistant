@@ -145,6 +145,8 @@ pub struct LlmConfig {
 
     pub about: String,
 
+    pub notes: String,
+
     pub remember: bool,
 
     pub wait_for: WaitFor,
@@ -203,7 +205,7 @@ pub enum AnswerFormat {
 impl LlmConfig {
     #[cfg(any(test, feature = "test-util"))]
     pub fn system(&self) -> String {
-        self.system_with(DOC_CHARS)
+        self.system_with(DOC_CHARS, None)
     }
 
     pub fn hint_task(&self) -> &str {
@@ -222,7 +224,8 @@ impl LlmConfig {
         }
     }
 
-    pub fn system_with(&self, doc_chars: usize) -> String {
+    pub fn system_with(&self, doc_chars: usize, note_chars: Option<usize>) -> String {
+        let note_chars = note_chars.unwrap_or(usize::MAX);
         let mut lines = vec![self.system_prompt.trim_end().to_owned()];
         lines.push(
             match self.answer_language {
@@ -259,7 +262,17 @@ impl LlmConfig {
         }
         let about = self.about.trim();
         if !about.is_empty() {
-            lines.push(format!("About the participant and how they want answers:\n{about}"));
+            lines.push(format!(
+                "About the participant and how they want answers:\n{}",
+                crate::context::head(about, note_chars)
+            ));
+        }
+        let notes = self.notes.trim();
+        if !notes.is_empty() {
+            lines.push(format!(
+                "The participant's notes for this meeting; use these facts and reminders:\n{}",
+                crate::context::head(notes, note_chars)
+            ));
         }
         for (doc, head) in [
             (
@@ -309,6 +322,7 @@ impl Default for LlmConfig {
             answer_format: AnswerFormat::Brief,
             code_language: String::new(),
             about: String::new(),
+            notes: String::new(),
             remember: true,
             wait_for: WaitFor::Final,
             screenshot: true,
@@ -883,6 +897,58 @@ mod tests {
     }
 
     #[test]
+    fn notes_go_into_the_system_prompt_between_about_and_the_documents() {
+        let mut llm = LlmConfig::default();
+        assert!(!llm.system().contains("notes for this meeting"), "no notes, no heading");
+        llm.notes = "  \n ".into();
+        assert!(!llm.system().contains("notes for this meeting"), "blank notes are left out");
+        llm.about = "backend, 5 years".into();
+        llm.notes = "Incident 03.12: fixed overnight".into();
+        llm.docs.cv = "Go, 6 years".into();
+        let s = llm.system();
+        assert!(
+            s.contains(
+                "The participant's notes for this meeting; use these facts and reminders:\nIncident 03.12: fixed overnight"
+            ),
+            "{s}"
+        );
+        let about = s.find("About the participant").unwrap();
+        let notes = s.find("notes for this meeting").unwrap();
+        let cv = s.find("The participant's CV").unwrap();
+        assert!(about < notes && notes < cv, "order is about, then notes, then documents: {s}");
+    }
+
+    #[test]
+    fn about_and_notes_are_cut_to_the_note_budget_only_when_one_is_given() {
+        let llm = LlmConfig {
+            about: format!("backend {}", "x".repeat(200)),
+            notes: format!("incident {}", "y".repeat(200)),
+            ..Default::default()
+        };
+
+        let whole = llm.system_with(DOC_CHARS, None);
+        assert!(whole.contains(&llm.about), "no cap keeps about whole: {whole}");
+        assert!(whole.contains(&llm.notes), "no cap keeps notes whole: {whole}");
+
+        let cut = llm.system_with(DOC_CHARS, Some(20));
+        let about_head = format!("backend {}", "x".repeat(12));
+        let notes_head = format!("incident {}", "y".repeat(11));
+        assert!(
+            cut.contains(&format!(
+                "how they want answers:\n{about_head}\n[…the rest is cut for length]"
+            )),
+            "{cut}"
+        );
+        assert!(
+            cut.contains(&format!(
+                "facts and reminders:\n{notes_head}\n[…the rest is cut for length]"
+            )),
+            "{cut}"
+        );
+        assert!(!cut.contains(&llm.about) && !cut.contains(&llm.notes), "both trimmed: {cut}");
+    }
+
+    #[test]
     fn the_documents_go_into_the_system_prompt_cut_to_the_budget() {
         let mut llm = LlmConfig::default();
         assert!(!llm.system().contains("CV"), "no documents, no headings");
@@ -893,7 +959,7 @@ mod tests {
         assert!(!s.contains("client company"), "a blank document is left out");
         llm.docs.client = "Acme sells payments".into();
 
-        let s = llm.system_with(12);
+        let s = llm.system_with(12, None);
         assert!(s.contains("from it:\nGo, 6 years\n[…the rest is cut for length]"), "{s}");
         assert!(s.contains("its product; fit answers to them:\nAcme sells p\n[…"), "{s}");
         assert!(s.find("CV;").unwrap() < s.find("client company").unwrap());
