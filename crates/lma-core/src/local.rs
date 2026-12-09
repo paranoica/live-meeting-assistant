@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -237,10 +237,20 @@ async fn pull(
     Ok(())
 }
 
+/// Keep a warmed model loaded past the re-warm interval, never forever: if LMA dies by a
+/// signal we cannot catch (SIGKILL, crash), ollama drops the model once the re-warms stop
+/// instead of holding the GPU until the next ollama restart. This bounds idle residency and
+/// the post-exit cleanup; while LMA runs, the warm loop refreshes it every 240s (see
+/// [`crate::app`]) and [`unload_all_blocking`] frees it at once on a clean exit. Note that an
+/// answer goes through the OpenAI-compatible endpoint with no `keep_alive`, so ollama then
+/// resets the model's TTL to its own default (~5m); this value is the idle/after-exit bound,
+/// not a hard mid-meeting floor.
+pub const WARM_KEEP_ALIVE: &str = "10m";
+
 pub async fn warm(root: &str, model: &str) -> anyhow::Result<()> {
     let resp = reqwest::Client::new()
         .post(format!("{root}/api/generate"))
-        .json(&serde_json::json!({ "model": model, "keep_alive": -1 }))
+        .json(&serde_json::json!({ "model": model, "keep_alive": WARM_KEEP_ALIVE }))
         .timeout(Duration::from_secs(120))
         .send()
         .await?;
@@ -497,6 +507,42 @@ pub async fn unload(root: &str, model: &str) -> anyhow::Result<()> {
         .send()
         .await?;
     Ok(())
+}
+
+static EXIT_TARGETS: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// Record the local (root, model) pairs to unload when the process exits, from the config's
+/// active ollama providers at startup. A runtime provider/model change does not update this:
+/// unloading a now-absent model is a harmless no-op, and a model loaded after a runtime switch
+/// is not freed instantly but still drops within [`WARM_KEEP_ALIVE`]. The common case, the
+/// startup-configured model, is unloaded at once.
+pub fn set_exit_targets(targets: Vec<(String, String)>) {
+    let _ = EXIT_TARGETS.set(targets);
+}
+
+/// Unload every registered local model, blocking, from a non-async exit path. Best-effort:
+/// ollama may be gone and each unload is capped, so a stuck server cannot hang the quit. The
+/// bounded [`WARM_KEEP_ALIVE`] is the fallback for exits that never reach here (SIGKILL, crash).
+pub fn unload_all_blocking() {
+    let Some(targets) = EXIT_TARGETS.get() else { return };
+    if targets.is_empty() {
+        return;
+    }
+    let run = || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        rt.block_on(async {
+            for (root, model) in targets {
+                let _ = tokio::time::timeout(Duration::from_secs(2), unload(root, model)).await;
+            }
+        });
+    };
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|s| {
+            s.spawn(run);
+        });
+    } else {
+        run();
+    }
 }
 
 #[cfg(test)]

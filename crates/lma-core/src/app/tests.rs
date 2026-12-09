@@ -1233,6 +1233,30 @@ async fn a_typed_hint_question_respects_the_screenshot_setting() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn warm_keeps_the_model_for_a_bounded_time_not_forever() {
+    use axum::routing::post;
+    let seen = Arc::new(Mutex::new(serde_json::Value::Null));
+    let cap = seen.clone();
+    let app = axum::Router::new().route(
+        "/api/generate",
+        post(move |body: String| {
+            let cap = cap.clone();
+            async move {
+                *cap.lock().unwrap() = serde_json::from_str(&body).unwrap();
+                "{}"
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    crate::local::warm(&format!("http://127.0.0.1:{port}"), "gemma3:4b").await.unwrap();
+    let ka = seen.lock().unwrap()["keep_alive"].clone();
+    assert_ne!(ka, serde_json::json!(-1), "warm must not pin the model forever: a forced kill must let ollama drop it");
+    assert_eq!(ka, serde_json::json!(crate::local::WARM_KEEP_ALIVE), "warm uses the bounded keep-alive");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_local_model_leaves_the_gpu_before_whisper_reloads_and_comes_back_after() {
     use axum::routing::{get, post};
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));

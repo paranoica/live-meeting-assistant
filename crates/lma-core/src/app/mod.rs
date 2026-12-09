@@ -201,6 +201,14 @@ pub async fn core(
     {
         tracing::debug!(%model, "local model not unloaded: {e:#}");
     }
+    crate::local::set_exit_targets(
+        cfg.active_providers()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(crate::local::is_ollama)
+            .filter_map(|p| Some((crate::local::api_root(&p)?, p.model)))
+            .collect(),
+    );
     let (lanes, heard_rx, stt_threads) = start_recognisers(&cfg.stt, &hub, &prints, Vec::new())?;
     let feed = Feed {
         hub: hub.clone(),

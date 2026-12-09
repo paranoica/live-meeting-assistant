@@ -322,6 +322,7 @@ fn view_script(opacity: f64, zoom: f64) -> String {
 }
 
 fn exit_now() -> ! {
+    lma_core::local::unload_all_blocking();
     #[cfg(target_os = "linux")]
     unsafe {
         libc::_exit(0)
