@@ -179,16 +179,33 @@ impl AskJob<'_> {
         let earlier = render_history(history, self.budget.history);
         let format = self.llm.answer_format;
         let cap = Some(answer_budget(self.kind, format, self.budget.total.is_some()));
+        let tail = self.reply_tail(transcript, asked);
         let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier);
-        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone(), cap);
+        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone(), cap, &tail);
         if let Some(b) = self.fallback {
             let earlier = render_history(history, b.history);
             let fcap = Some(answer_budget(self.kind, format, b.total.is_some()));
             let (system, task, local) = self.compose(b, transcript, asked, &earlier);
-            prompt.local =
-                Some(Box::new(build_prompt(&system, &task, &local.text, &earlier, image, fcap)));
+            prompt.local = Some(Box::new(build_prompt(
+                &system, &task, &local.text, &earlier, image, fcap, &tail,
+            )));
         }
         (prompt, said)
+    }
+
+    fn reply_tail(&self, transcript: &Mutex<Transcript>, asked: Option<&str>) -> String {
+        use crate::config::AnswerLanguage;
+        let lang = match self.llm.answer_language {
+            AnswerLanguage::En => Some("English"),
+            AnswerLanguage::Ru => Some("Russian"),
+            AnswerLanguage::Auto => self
+                .typed
+                .as_deref()
+                .or(asked)
+                .and_then(language_of)
+                .or_else(|| language_of(&self.recent(transcript))),
+        };
+        lang.map(|l| format!("Reply in {l}.")).unwrap_or_default()
     }
 
     pub(super) fn read(&self, transcript: &Mutex<Transcript>, chars: usize) -> Said {
@@ -569,6 +586,7 @@ pub fn build_prompt(
     earlier: &str,
     image: Option<Vec<u8>>,
     max_tokens: Option<u32>,
+    tail: &str,
 ) -> Prompt {
     let body = if transcript.trim().is_empty() { "(nothing transcribed yet)" } else { transcript };
     let mut text = format!("{task}\n\n");
@@ -582,6 +600,9 @@ pub fn build_prompt(
         text.push_str(
             "\nThe attached image is a screenshot of the participant's screen right now.\n",
         );
+    }
+    if !tail.is_empty() {
+        text.push_str(&format!("\n{tail}\n"));
     }
     Prompt { system: system.to_owned(), text, image_png: image, max_tokens, local: None }
 }

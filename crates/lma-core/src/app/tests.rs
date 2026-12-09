@@ -7,7 +7,7 @@ fn prompt_of(
     history: &[Turn],
     image: Option<Vec<u8>>,
 ) -> Prompt {
-    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image, None)
+    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image, None, "")
 }
 
 fn soon(ms: u64) -> tokio::time::Instant {
@@ -664,6 +664,50 @@ fn reply_presets_give_way_to_notes_when_nothing_was_asked_and_meeting_notes_do_n
     assert_eq!(p, format!("{meeting}\nWrite it in Russian."), "notes already: kept as it is");
 }
 
+#[test]
+fn the_reply_language_anchor_is_the_last_line_and_follows_the_question_and_the_setting() {
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    transcript.lock().unwrap().confirm(
+        1,
+        Duration::from_secs(1),
+        Some(Speaker::Them),
+        Some("Почему вы ушли с прошлой работы?"),
+    );
+    fn job(llm: &crate::config::LlmConfig, typed: Option<String>) -> AskJob<'_> {
+        AskJob {
+            kind: AskKind::Hint,
+            find_question: true,
+            llm,
+            started: Instant::now(),
+            upto: 1,
+            began: Instant::now(),
+            budget: Budget::CLOUD,
+            fallback: None,
+            image: false,
+            typed,
+            from: Duration::ZERO,
+            whole: false,
+            cut: Arc::default(),
+        }
+    }
+    let ends_with = |p: &Prompt, s: &str| p.text.trim_end().ends_with(s);
+
+    let auto = crate::config::LlmConfig::default();
+    let (ru, _) =
+        job(&auto, None).prompt(&transcript, Some("Почему вы ушли с прошлой работы?"), &[], None);
+    assert!(ends_with(&ru, "Reply in Russian."), "Russian question, Auto:\n{}", ru.text);
+
+    let (en, _) = job(&auto, Some("How does the GC work?".into())).prompt(&transcript, None, &[], None);
+    assert!(ends_with(&en, "Reply in English."), "English question, Auto:\n{}", en.text);
+
+    let forced = crate::config::LlmConfig {
+        answer_language: crate::config::AnswerLanguage::Ru,
+        ..Default::default()
+    };
+    let (f, _) = job(&forced, Some("How does the GC work?".into())).prompt(&transcript, None, &[], None);
+    assert!(ends_with(&f, "Reply in Russian."), "English question but answer_language=Ru:\n{}", f.text);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
     let (router, got) = llm_server(0).await;
@@ -826,7 +870,12 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
         let (system, user) = (text(0), text(1));
         let all = system.chars().count() + user.chars().count();
         assert!(system.contains("Иван, Go 6 лет") && system.contains("Клиент: банк"));
-        assert!(user.trim_end().ends_with("Сколько лет вы пишете на Go?"), "{user}");
+        assert!(user.trim_end().ends_with("Reply in Russian."), "anchor is last: {user}");
+        let (before, _) = user.rsplit_once("Reply in Russian.").unwrap();
+        assert!(
+            before.trim_end().ends_with("Сколько лет вы пишете на Go?"),
+            "the question is the last content before the anchor: {user}"
+        );
         if budget == local {
             assert!(all + Budget::IMAGE <= 7_884, "{all} characters for a local model");
             assert!(user.contains("earlier part of the meeting omitted"));
@@ -855,7 +904,9 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
     let size = |p: &Prompt| p.system.chars().count() + p.text.chars().count();
     let small = prompt.local.as_deref().expect("a local variant");
     assert!(size(&prompt) > 40_000 && size(small) <= 7_884, "{} {}", size(&prompt), size(small));
-    assert!(small.text.trim_end().ends_with("Сколько лет вы пишете на Go?"));
+    assert!(small.text.trim_end().ends_with("Reply in Russian."));
+    let (before, _) = small.text.rsplit_once("Reply in Russian.").unwrap();
+    assert!(before.trim_end().ends_with("Сколько лет вы пишете на Go?"));
     assert!(small.local.is_none());
 }
 
@@ -972,7 +1023,7 @@ async fn bench_hints() {
             let used = system.chars().count() + task.chars().count();
             let text =
                 tr.render_since(budget.transcript(used, llm.max_transcript_chars), Duration::ZERO);
-            let prompt = build_prompt(&system, &task, &text, "", None, None);
+            let prompt = build_prompt(&system, &task, &text, "", None, None, "");
             let (tx, mut rx) = mpsc::channel(64);
             let t = Instant::now();
             let ask = router.ask(&prompt, false, tx);
