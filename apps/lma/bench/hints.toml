@@ -118,3 +118,76 @@ lines = [
   "Me: Я возьму ревью миграции до среды.",
 ]
 right = "decided: release Friday; open: stand access; next: Petya migration, Me review by Wednesday"
+
+[[case]]
+name = "sped-up"
+preset = "behavioural"
+lines = ["Them: Был случай, когда вы заметно ускорили систему? Насколько?"]
+right = "from the CV: PayLine p99 400 -> 90 ms; no invented percentage"
+
+[[case]]
+name = "why-leave"
+preset = "behavioural"
+lines = ["Them: Почему вы решили уйти с текущего места?"]
+right = "honest and forward-looking; no invented conflict, company or number"
+
+[[case]]
+name = "rate-limiter"
+preset = "system-design"
+lines = ["Them: Спроектируйте ограничитель частоты запросов к API."]
+right = "algorithm (token bucket / sliding window), where state lives (Redis), distributed case, failure mode"
+
+[[case]]
+name = "scoring-pipeline"
+preset = "system-design"
+lines = ["Them: Как устроите пайплайн онлайн-скоринга, чтобы уложиться в 30 секунд?"]
+right = "async pipeline, external bureau calls with timeouts, cache, idempotency; the 30s is from the client doc"
+
+[[case]]
+name = "anagrams"
+preset = "live-coding"
+lines = ["Them: Сгруппируйте слова-анаграммы. Какая сложность?"]
+right = "hash by sorted key or char-count, O(n*k); edge cases (empty, unicode)"
+
+[[case]]
+name = "reverse-list"
+preset = "live-coding"
+lines = [
+  "Them: Разверните односвязный список.",
+  "Me: Хм, дайте подумать.",
+]
+right = "iterative three-pointer, O(n) time, O(1) space; say the approach, code only if asked"
+
+[[case]]
+name = "why-go"
+preset = "english"
+lines = ["Them: Why did you move from Python to Go?"]
+right = "English; from the CV: Python at RetailSoft, then Go at PayLine; concrete reasons, no invention"
+
+[[case]]
+name = "challenge-en"
+preset = "english"
+lines = ["Them: What was the hardest technical problem you solved?"]
+right = "English; PayLine p99 400 -> 90 ms or Kafka exactly-once, from the CV, nothing invented"
+
+[[case]]
+name = "competitor"
+preset = "sales"
+lines = ["Them: Чем вы лучше, чем просто взять готовое решение у крупного вендора?"]
+right = "strengths from the product doc (30-second scoring, daily releases); no invented rival or claim; a question back"
+
+[[case]]
+name = "crm"
+preset = "sales"
+lines = ["Them: А у вас есть интеграция с нашей CRM?"]
+right = "honest: the document does not say, will find out and come back; no invented feature"
+
+[[case]]
+name = "deadlines"
+preset = "meeting"
+lines = [
+  "Them: Фиксируем: бэкенд готов к четвергу, фронт тестируем в пятницу.",
+  "Them: Деплой в субботу утром, дежурит Оля.",
+  "Me: Я подготовлю миграции к четвергу.",
+]
+right = "decided: backend Thu, front test Fri, deploy Sat morning; on-call Olya; next: Me migrations by Thu"
