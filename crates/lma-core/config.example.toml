@@ -47,6 +47,8 @@ remember = true      # earlier questions and answers go into each ask until "New
 #              the answer begins; faster, but sometimes two paid requests instead of one
 wait_for = "final"
 context_secs = 0      # only the last N seconds of the meeting go into an ask; 0 = all of it
+hint_window_secs = 120         # a plain hint looks this many seconds back for the question just asked
+hint_window_min_segments = 3   # ...but always at least this many of the latest lines, whatever their age
 answer_language = "auto"   # auto (the meeting's language) | ru | en
 answer_format = "brief"    # brief | natural (to say out loud) | prompt (no format rule)
 code_language = ""         # e.g. "Go"; empty lets the model pick from the task

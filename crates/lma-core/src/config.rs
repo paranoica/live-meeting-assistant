@@ -138,6 +138,8 @@ pub struct LlmConfig {
     pub max_transcript_chars: usize,
 
     pub context_secs: u32,
+    pub hint_window_secs: u32,
+    pub hint_window_min_segments: usize,
     pub answer_language: AnswerLanguage,
     pub answer_format: AnswerFormat,
 
@@ -318,6 +320,8 @@ impl Default for LlmConfig {
             solve_task: String::new(),
             max_transcript_chars: 60_000,
             context_secs: 0,
+            hint_window_secs: 120,
+            hint_window_min_segments: 3,
             answer_language: AnswerLanguage::Auto,
             answer_format: AnswerFormat::Brief,
             code_language: String::new(),

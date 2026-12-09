@@ -109,7 +109,15 @@ impl AskJob<'_> {
             return self.typed.clone();
         }
         let tr = transcript.lock().expect("transcript lock");
-        self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten()
+        self.find_question
+            .then(|| {
+                tr.last_question_windowed(
+                    u64::from(self.llm.hint_window_secs),
+                    self.llm.hint_window_min_segments,
+                )
+                .map(str::to_owned)
+            })
+            .flatten()
     }
 
     pub(super) fn recent(&self, transcript: &Mutex<Transcript>) -> String {
@@ -201,7 +209,16 @@ impl AskJob<'_> {
             self.cut.store(true, Ordering::Relaxed);
         }
         Said {
-            question: self.find_question.then(|| tr.last_question(3).map(str::to_owned)).flatten(),
+            question: self
+                .find_question
+                .then(|| {
+                    tr.last_question_windowed(
+                        u64::from(self.llm.hint_window_secs),
+                        self.llm.hint_window_min_segments,
+                    )
+                    .map(str::to_owned)
+                })
+                .flatten(),
             text,
             drafts: tr.drafts(self.upto),
         }

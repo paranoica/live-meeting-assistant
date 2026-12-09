@@ -252,6 +252,20 @@ impl Transcript {
             .find(|t| looks_like_question(t))
     }
 
+    pub fn last_question_windowed(&self, secs: u64, min_segs: usize) -> Option<&str> {
+        let anchor = self.segments.last()?.end;
+        let cutoff = anchor.saturating_sub(Duration::from_secs(secs));
+        let min_start = self.segments.len().saturating_sub(min_segs);
+        self.segments
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(i, s)| *i >= min_start || s.end >= cutoff)
+            .filter(|(_, s)| s.who != Some(Speaker::Me))
+            .map(|(_, s)| s.text.as_str())
+            .find(|t| looks_like_question(t))
+    }
+
     #[cfg(any(test, feature = "test-util"))]
     pub fn render(&self, max_chars: usize) -> String {
         self.render_since(max_chars, Duration::ZERO)
@@ -565,14 +579,59 @@ pub fn looks_like_question(text: &str) -> bool {
         "solve",
         "imagine",
         "give",
+        "do",
+        "does",
+        "did",
+        "is",
+        "are",
+        "was",
+        "were",
+        "have",
+        "has",
+        "had",
+        "would",
+        "should",
+        "will",
+        "shall",
+        "may",
+        "might",
+        "am",
+    ];
+    const LEADINS: &[&str] = &[
+        "so",
+        "and",
+        "but",
+        "ok",
+        "okay",
+        "well",
+        "now",
+        "yeah",
+        "yep",
+        "right",
+        "um",
+        "uh",
+        "hmm",
+        "like",
+        "actually",
+        "basically",
+        "так",
+        "ну",
+        "вот",
+        "слушай",
+        "слушайте",
+        "а",
+        "и",
     ];
     let t = text.trim();
-    let first =
-        t.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).map(str::to_lowercase);
-    match first {
-        None => false,
-        Some(word) => t.ends_with('?') || OPENERS.contains(&word.as_str()),
+    if t.ends_with('?') && t.chars().any(char::is_alphanumeric) {
+        return true;
     }
+    let first = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .find(|w| !LEADINS.contains(&w.as_str()));
+    matches!(first, Some(word) if OPENERS.contains(&word.as_str()))
 }
 
 #[cfg(test)]
@@ -1136,6 +1195,14 @@ mod tests {
             "Implement an LRU cache",
             "  How would you scale it  ",
             "ok?",
+            "So have you actually self-hosted an LLM in production and would it even be cheaper \
+             for us at 30000 reviews a month",
+            "Do you have production experience with Kubernetes",
+            "Are you comfortable being on call",
+            "Would it be cheaper to self-host",
+            "Did you own the service end to end",
+            "Well, so what trade-offs did you hit",
+            "ну расскажите про архитектуру",
         ] {
             assert!(looks_like_question(q), "{q}");
         }
@@ -1147,6 +1214,9 @@ mod tests {
             "Напомню, у нас релиз в пятницу.",
             "whatever works",
             "We will look it up later.",
+            "So we shipped it on Friday",
+            "Now it scales to a million users",
+            "Well that was a tough one",
             "?",
         ] {
             assert!(!looks_like_question(not), "{not}");
@@ -1179,5 +1249,83 @@ mod tests {
         assert_eq!(tr.last_question(3), None, "an old question is not shown");
         tr.push(t(6), None, "[speech 2.0s, -21 dBFS]");
         assert_eq!(tr.last_question(3), None);
+    }
+
+    #[test]
+    fn the_window_reaches_a_question_by_time_beyond_the_recent_segments() {
+        let mut tr = Transcript::default();
+        tr.push(t(100), Some(Speaker::Them), "Как устроен ваш деплой?");
+        for i in 0..6 {
+            tr.push(t(120 + i * 5), Some(Speaker::Them), "ага, и ещё момент");
+        }
+        assert_eq!(
+            tr.last_question_windowed(60, 3),
+            Some("Как устроен ваш деплой?"),
+            "a 60s window (cutoff 85s) reaches the question at 100s"
+        );
+        assert_eq!(
+            tr.last_question_windowed(15, 3),
+            None,
+            "a 15s window and the last 3 segments miss the older question"
+        );
+    }
+
+    #[test]
+    fn the_window_takes_the_newest_question_in_a_ladder() {
+        let mut tr = Transcript::default();
+        tr.push(t(5), Some(Speaker::Them), "Расскажите про архитектуру?");
+        tr.push(t(8), Some(Speaker::Them), "И почему именно так?");
+        tr.push(t(10), Some(Speaker::Them), "ну, в общем");
+        assert_eq!(tr.last_question_windowed(60, 3), Some("И почему именно так?"));
+    }
+
+    #[test]
+    fn the_minimum_segments_floor_catches_a_lone_recent_question() {
+        let mut tr = Transcript::default();
+        tr.push(t(2), Some(Speaker::Them), "Зачем?");
+        assert_eq!(
+            tr.last_question_windowed(0, 1),
+            Some("Зачем?"),
+            "the segment floor keeps the only segment"
+        );
+        let mut tr2 = Transcript::default();
+        tr2.push(t(5), Some(Speaker::Them), "Почему так?");
+        tr2.push(t(300), Some(Speaker::Them), "ладно");
+        assert_eq!(
+            tr2.last_question_windowed(10, 2),
+            Some("Почему так?"),
+            "the last two segments include the question even 295s later"
+        );
+        assert_eq!(
+            tr2.last_question_windowed(10, 1),
+            None,
+            "only the last segment, which is not a question"
+        );
+    }
+
+    #[test]
+    fn the_window_keeps_a_question_when_a_later_line_ends_earlier() {
+        let mut tr = Transcript::default();
+        heard(&mut tr, 1, Speaker::Them, 5, 8, "старое");
+        heard(&mut tr, 2, Speaker::Them, 40, 90, "Расскажите про архитектуру?");
+        heard(&mut tr, 3, Speaker::Them, 42, 45, "ну");
+        heard(&mut tr, 4, Speaker::Them, 100, 102, "ладно");
+        heard(&mut tr, 5, Speaker::Them, 103, 105, "хорошо");
+        heard(&mut tr, 6, Speaker::Them, 106, 108, "дальше");
+        assert_eq!(
+            tr.last_question_windowed(60, 3),
+            Some("Расскажите про архитектуру?"),
+            "a long question inside the time window survives a shorter later line"
+        );
+    }
+
+    #[test]
+    fn an_old_question_behind_only_the_participant_is_not_taken() {
+        let mut tr = Transcript::default();
+        tr.push(t(1), Some(Speaker::Them), "Почему Rust?");
+        for i in 0..8 {
+            tr.push(t(30 + i * 20), Some(Speaker::Me), "я думаю так");
+        }
+        assert_eq!(tr.last_question_windowed(60, 3), None, "only the participant spoke recently");
     }
 }
