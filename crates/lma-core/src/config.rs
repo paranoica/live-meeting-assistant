@@ -302,7 +302,8 @@ pub const DEFAULT_TASK: &str = "Write what the participant (Me) can say right no
 the other side of the call (Them): in Me's own words, first person, in the language of the \
 question, correct and concrete, even when the topic is outside Me's background. Facts about Me \
 only from the CV and what Me said; when they show no such experience, say so honestly and name \
-the closest one. Count years from the dates. Only the reply itself: no \"Me:\" label, no \
+the closest one. Never invent numbers, percentages, dates, metrics or results; if the CV and \
+notes give no figure, give none. Count years from the dates. Only the reply itself: no \"Me:\" label, no \
 summary, no action items. If Them asked nothing, sum up in two lines what Them said last.";
 
 pub const DEFAULT_SOLVE_TASK: &str = "Solve the task shown on the screenshot: a coding problem, \
