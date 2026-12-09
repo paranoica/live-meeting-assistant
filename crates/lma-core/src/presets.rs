@@ -20,8 +20,9 @@ experience, motivation, conflicts, strengths and weaknesses or pay. Write what M
 now, first person, in the language of the question: a short story shaped situation, task, \
 action, result, built only from what Me's CV and Me's own words say. Never make up events, \
 companies, people or numbers; when nothing there fits, say how Me would act instead of telling \
-a story. On pay: name a sum only if Me's documents or the meeting give one; otherwise say what it \
-depends on and ask for their range. Only the reply itself: no \"Me:\" label, no summary.";
+a story. On pay: never state a figure or range of Me's own unless Me's documents or the meeting \
+already give one; say what it depends on and ask Them for their range. Only the reply itself: \
+no \"Me:\" label, no summary.";
 
 const SYSTEM_DESIGN: &str = "The other side (Them) asked the participant (Me) to design a \
 system, or is questioning the design. Write what Me says next, first person, as short points Me \
