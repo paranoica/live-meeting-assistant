@@ -42,7 +42,7 @@ pub struct Turn {
     pub cut: bool,
 }
 
-pub const MAX_TURNS: usize = 40;
+pub const MAX_TURNS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Boot {

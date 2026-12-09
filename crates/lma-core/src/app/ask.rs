@@ -447,33 +447,69 @@ pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
 }
 
 pub(super) fn render_history(history: &[Turn], budget: usize) -> String {
-    let mut parts = Vec::new();
-    let mut used = 0;
-    for t in history.iter().rev().filter(|t| !t.answer.trim().is_empty()) {
+    let kept: Vec<&Turn> = history.iter().filter(|t| !t.answer.trim().is_empty()).collect();
+    if kept.is_empty() || budget == 0 {
+        return String::new();
+    }
+    let head = |i: usize, t: &Turn| {
         let label = match t.kind {
             AskKind::Hint => "Hint",
             AskKind::Solve => "Solve the task on the screen",
         };
         let q = t.question.as_deref().map(|q| format!(" for \"{q}\"")).unwrap_or_default();
         let note = if t.cut { " (cut off before it was finished)" } else { "" };
-        let head = format!("[{label}{q}]{note}\n");
+        format!("[#{} {label}{q}]{note}\n", i + 1)
+    };
+    let stub = |t: &Turn| {
         let answer = t.answer.trim();
-        let size = head.chars().count() + answer.chars().count() + 2;
-        if used + size <= budget {
-            used += size;
-            parts.push(format!("{head}{answer}\n\n"));
-        } else if parts.is_empty() {
-            let room = budget.saturating_sub(head.chars().count() + 8);
-            let short: String = answer.chars().take(room).collect();
-            used = budget;
-            parts.push(format!("{head}{short} […]\n\n"));
+        let line = answer.lines().next().unwrap_or("");
+        let short: String = line.chars().take(STUB_CHARS).collect();
+        if short.chars().count() < answer.chars().count() {
+            format!("{short} […]")
+        } else {
+            short
+        }
+    };
+    let n = kept.len();
+    let stubs: Vec<String> = kept.iter().map(|t| stub(t)).collect();
+    let cost = |i: usize, body: &str| head(i, kept[i]).chars().count() + body.chars().count() + 2;
+
+    // Every past turn keeps at least its question and a one-line stub, so the
+    // model sees the whole arc of the call. Only the oldest whole turns drop,
+    // and only if even the stubbed thread overflows the budget.
+    let mut start = 0;
+    let mut used: usize = (0..n).map(|i| cost(i, &stubs[i])).sum();
+    while start < n && used > budget {
+        used -= cost(start, &stubs[start]);
+        start += 1;
+    }
+    // Spend the rest upgrading the most recent stubs to the full answer.
+    let mut full = vec![false; n];
+    for i in (start..n).rev() {
+        let extra = kept[i].answer.trim().chars().count().saturating_sub(stubs[i].chars().count());
+        if used + extra <= budget {
+            used += extra;
+            full[i] = true;
+        } else {
+            break;
         }
     }
-    parts.reverse();
-    parts.concat()
+    let mut out = String::new();
+    for i in start..n {
+        out.push_str(&head(i, kept[i]));
+        if full[i] {
+            out.push_str(kept[i].answer.trim());
+        } else {
+            out.push_str(&stubs[i]);
+        }
+        out.push_str("\n\n");
+    }
+    out
 }
 
 pub const HISTORY_CHARS: usize = 12_000;
+
+const STUB_CHARS: usize = 80;
 
 pub(super) const NOTES_TASK: &str = "Nobody asked the participant (Me) a question just now. In two short \
 lines note what the other side (Them) said last. These are notes for Me to read, not words to \
@@ -591,7 +627,10 @@ pub fn build_prompt(
     let body = if transcript.trim().is_empty() { "(nothing transcribed yet)" } else { transcript };
     let mut text = format!("{task}\n\n");
     if !earlier.is_empty() {
-        text.push_str("Earlier in this conversation you were asked and answered, oldest first:\n");
+        text.push_str(
+            "Earlier in this call you were asked and answered, oldest first and numbered; stay \
+             consistent with these and build on them when the new question follows on:\n",
+        );
         text.push_str(earlier);
         text.push('\n');
     }

@@ -1834,13 +1834,14 @@ fn prompt_carries_earlier_turns_oldest_first_before_the_transcript() {
 }
 
 #[test]
-fn prompt_history_is_capped_keeping_the_newest() {
+fn prompt_history_keeps_every_question_and_trims_the_old_answer() {
     let old = "o".repeat(HISTORY_CHARS);
     let history =
         [turn(AskKind::Hint, Some("old q"), &old), turn(AskKind::Hint, Some("new q"), "new a")];
     let p = prompt_of("sys", "task", "t", &history, None);
-    assert!(p.text.contains("new a"));
-    assert!(!p.text.contains("old q"), "the oldest turn that does not fit is dropped");
+    assert!(p.text.contains("new a"), "the newest answer is kept in full");
+    assert!(p.text.contains("old q"), "the old question stays in the thread");
+    assert!(!p.text.contains(&old), "the old answer that does not fit is trimmed, not kept whole");
     let failed = Turn { error: Some("boom".into()), ..turn(AskKind::Hint, Some("q"), "") };
     let p = prompt_of("sys", "task", "t", &[failed], None);
     assert!(!p.text.contains("Earlier"), "a turn with no answer adds nothing");
@@ -1856,7 +1857,7 @@ fn a_long_newest_answer_is_shortened_not_dropped() {
 }
 
 #[test]
-fn a_turn_too_long_to_fit_is_skipped_and_older_ones_still_come() {
+fn a_turn_too_long_to_fit_is_trimmed_but_its_question_still_comes() {
     let huge = "h".repeat(HISTORY_CHARS);
     let history = [
         turn(AskKind::Hint, Some("oldest"), "kept"),
@@ -1864,8 +1865,15 @@ fn a_turn_too_long_to_fit_is_skipped_and_older_ones_still_come() {
         turn(AskKind::Hint, Some("newest"), "also kept"),
     ];
     let p = prompt_of("sys", "task", "t", &history, None);
-    assert!(p.text.contains("\"newest\"") && p.text.contains("\"oldest\""), "{}", p.text);
-    assert!(!p.text.contains("\"middle\""));
+    assert!(
+        p.text.contains("\"newest\"")
+            && p.text.contains("\"oldest\"")
+            && p.text.contains("\"middle\""),
+        "every question stays in the thread: {}",
+        p.text
+    );
+    assert!(!p.text.contains(&huge), "the oversized answer is trimmed to a stub");
+    assert!(p.text.contains("also kept"), "the recent answers are kept in full");
 }
 
 #[test]
