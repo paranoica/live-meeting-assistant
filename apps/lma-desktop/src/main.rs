@@ -290,8 +290,13 @@ fn geom_script(x: i32, y: i32, w: u32) -> String {
 
 /// The overlay window title that tells the mutter patch which logical monitor to
 /// seat the overlay on (`mon=<N>`, 0 = primary).
-fn monitor_title(monitor: u32) -> String {
-    format!("{} mon={monitor}", lma_core::config::BRAND)
+fn monitor_title(label: &str, monitor: u32) -> String {
+    let label = label.trim();
+    if label.is_empty() {
+        format!("mon={monitor}")
+    } else {
+        format!("mon={monitor} {label}")
+    }
 }
 
 /// The next logical monitor in a wrap-around cycle; a single monitor (or none)
@@ -394,6 +399,7 @@ fn main() -> anyhow::Result<()> {
     let init_subs = config.overlay.subtitle_lines;
     let init_geom = (config.overlay.pos_x, config.overlay.pos_y, config.overlay.width);
     let init_monitor = config.overlay.monitor;
+    let win_label = config.overlay.window_label.clone();
     let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
     let stream_fast = config.overlay.stream_fast;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
@@ -487,7 +493,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let window = WindowBuilder::new()
-        .with_title(monitor_title(init_monitor))
+        .with_title(monitor_title(&win_label, init_monitor))
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
@@ -654,7 +660,7 @@ fn main() -> anyhow::Result<()> {
                         let m = s.overlay_monitor.unwrap_or(base_ui.overlay.monitor);
                         if m != cur_monitor && m < monitor_count {
                             cur_monitor = m;
-                            window.set_title(&monitor_title(m));
+                            window.set_title(&monitor_title(&win_label, m));
                         }
                         let _ = settings_tx.try_send(s);
                         if let Some((_, wv)) = &settings {
@@ -714,7 +720,7 @@ fn main() -> anyhow::Result<()> {
                 ));
                 if base_ui.overlay.monitor != cur_monitor {
                     cur_monitor = base_ui.overlay.monitor;
-                    window.set_title(&monitor_title(cur_monitor));
+                    window.set_title(&monitor_title(&win_label, cur_monitor));
                 }
                 let _ = settings_tx.try_send(s);
                 if let Some((_, wv)) = &settings {
@@ -1151,7 +1157,7 @@ fn main() -> anyhow::Result<()> {
                 ShellEvent::NextMonitor => {
                     if monitor_count > 1 {
                         cur_monitor = next_monitor(cur_monitor, monitor_count);
-                        window.set_title(&monitor_title(cur_monitor));
+                        window.set_title(&monitor_title(&win_label, cur_monitor));
                         if let Err(e) =
                             settings_bridge::save_monitor(&base_ui, &settings_path, cur_monitor)
                         {
@@ -1186,13 +1192,30 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{APP_ID, APP_ID_DEV, clamp_monitor, next_monitor, parse_geom, synth_env};
+    use super::{APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, parse_geom, synth_env};
     use lma_core::config::BRAND;
 
     #[test]
     fn the_app_id_marks_the_overlay_and_the_dev_id_does_not() {
         assert!(APP_ID.contains(BRAND), "the app-id must carry {BRAND}");
         assert!(!APP_ID_DEV.contains(BRAND), "the dev app-id must not carry {BRAND}");
+    }
+
+    #[test]
+    fn the_window_title_keeps_the_patch_monitor_tag_without_leaking_the_brand() {
+        let bare = monitor_title("", 2);
+        assert!(bare.contains("mon=2"), "the Mutter patch seats the overlay by the mon=N tag");
+        assert!(
+            !bare.to_lowercase().contains(BRAND),
+            "the default window title must not advertise {BRAND}"
+        );
+        let labelled = monitor_title("Notes", 0);
+        assert!(labelled.contains("mon=0") && labelled.contains("Notes"));
+        let tricky = monitor_title("mon=9 notes", 3);
+        assert!(
+            tricky.starts_with("mon=3"),
+            "the real monitor tag leads so the patch's strstr can't latch onto a mon= inside the label"
+        );
     }
 
     #[test]
