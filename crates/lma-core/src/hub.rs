@@ -113,6 +113,7 @@ pub enum Update {
     Status { text: String },
     Reading { on: bool },
     Staged { n: usize },
+    Stealth { leaked: Option<bool> },
     Error { text: String },
     Boot { boot: Option<Boot> },
 }
@@ -367,6 +368,10 @@ impl Hub {
 
     pub fn staged(&self, n: usize) {
         self.apply(Update::Staged { n }, |s| s.staged = n);
+    }
+
+    pub fn stealth(&self, leaked: Option<bool>) {
+        self.apply(Update::Stealth { leaked }, |_| {});
     }
 
     pub fn boot(&self, stage: &str, pct: u8) {

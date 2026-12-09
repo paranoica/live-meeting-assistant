@@ -44,6 +44,11 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg.hint .ic{color:var(--accent)} .seg.solve .ic{color:var(--solve)}
 .seg.solve .shots{position:absolute;top:3px;right:5px;z-index:3;min-width:15px;height:15px;padding:0 3px;box-sizing:border-box;border-radius:8px;background:var(--solve);color:#1a1205;font-size:10px;font-weight:700;line-height:15px;text-align:center}
 .seg.solve .shots[hidden]{display:none}
+#stealth-probe{position:fixed;inset:0;z-index:2147483647;background:#f0f;display:none}
+#stealth-result{position:fixed;left:10px;right:10px;bottom:10px;z-index:2147483646;padding:9px 13px;border-radius:var(--r);font-size:12px;font-weight:600;text-align:center;display:none;backdrop-filter:blur(8px)}
+#stealth-result.ok{background:var(--good-weak);color:var(--good);border:1px solid var(--good)}
+#stealth-result.bad{background:var(--err-weak,rgba(255,80,80,.14));color:var(--err);border:1px solid var(--err)}
+#stealth-result.warn{background:rgba(240,162,74,.14);color:var(--solve);border:1px solid var(--solve)}
 .seg .lab{display:flex;flex-direction:column;line-height:1.15}
 .seg .lab .t{font-size:13.5px;font-weight:500}
 .seg.rec .t{font-family:var(--mono);letter-spacing:.02em}

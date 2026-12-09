@@ -247,6 +247,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot" checked><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Скриншот и для подсказок<span class="help" data-tip="По умолчанию снимок экрана уходит только в «Решить». Включите, если хотите, чтобы ИИ видел экран и в подсказках — это медленнее.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot_on_hint"><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li"><div class="ld"><div class="t">Кадров в стеке<span class="help" data-tip="Сколько снимков экрана можно накопить и отправить в «Решить» одним запросом. Добавляйте кадры клавишей (Ctrl+Alt+A), отправляйте «Решить».">?</span></div></div><div class="ct"><div class="seg" data-set="max_screenshots"><button aria-pressed="false">1</button><button aria-pressed="false">2</button><button aria-pressed="false">3</button><button aria-pressed="true">4</button><button aria-pressed="false">5</button></div></div></div>
+          <div class="li"><div class="ld"><div class="t">Проверить скрытность<span class="help" data-tip="Снимет экран через портал (так его видит демонстрация в браузере: Meet, Zoom в браузере) и покажет на оверлее, виден ли он. Не покрывает прямую запись экрана через драйвер (OBS, GPU Screen Recorder).">?</span></div><div class="s">Результат появится на оверлее.</div></div><div class="ct"><button class="btn" data-stealth-test>Проверить</button></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="remember" checked><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
@@ -471,6 +472,8 @@ var DICT={
   "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
   "Кадров в стеке":"Screenshots in stack","Сколько снимков экрана можно накопить и отправить в «Решить» одним запросом. Добавляйте кадры клавишей (Ctrl+Alt+A), отправляйте «Решить».":"How many screenshots you can collect and send to Solve in one request. Add frames with the key (Ctrl+Alt+A), then run Solve.",
   "Добавить кадр в стек":"Add a frame to the stack","Очистить стек кадров":"Clear the frame stack",
+  "Проверить скрытность":"Check stealth","Проверить":"Check","Результат появится на оверлее.":"The result shows on the overlay.",
+  "Снимет экран через портал (так его видит демонстрация в браузере: Meet, Zoom в браузере) и покажет на оверлее, виден ли он. Не покрывает прямую запись экрана через драйвер (OBS, GPU Screen Recorder).":"Takes a screenshot through the portal (what a browser screen-share such as Meet or Zoom-in-browser sees) and shows on the overlay whether it is visible. Does not cover direct driver-level capture (OBS, GPU Screen Recorder).",
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
   "Язык ответов":"Answer language","Формат ответа":"Answer format","Источник промпта":"Prompt source",
   "Резюме":"Résumé","Компания и продукт":"Company & product",
@@ -1015,6 +1018,7 @@ renderKeys("linux");
   document.querySelectorAll('[data-set=wait_for] input[name=strat]').forEach(function(r){r.addEventListener("change",function(){if(loading)return;touched.wait_for=true;push();});});
   var xb=q('[data-close]'); if(xb)xb.addEventListener("click",function(){if(post)post("close");});
   var rv=q('[data-reset=view]'); if(rv)rv.addEventListener("click",function(){if(post)post("reset-view");});
+  var st=q('[data-stealth-test]'); if(st)st.addEventListener("click",function(){if(post)post("stealth-test");});
   function askConfirm(title,desc,onYes){
     var b=document.querySelectorAll(".seg-lang button"); var en=!!(b[1]&&b[1].getAttribute("aria-pressed")==="true");
     var ov=document.createElement("div");

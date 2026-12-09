@@ -1083,6 +1083,10 @@ fn main() -> anyhow::Result<()> {
                     visible = true;
                     window.set_visible(true);
                 }
+                ShellEvent::StealthProbe(on) => {
+                    window.set_visible(if on { true } else { visible });
+                    let _ = webview.evaluate_script(&format!("window.__lma.stealth({on})"));
+                }
                 ShellEvent::Toggle => {
                     visible = !visible;
                     window.set_visible(visible);

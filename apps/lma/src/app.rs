@@ -24,7 +24,10 @@ fn ui_event(e: ShellEvent) -> Option<UiEvent> {
         ShellEvent::OpenSetup => UiEvent::OpenSetup,
         ShellEvent::OpenQuestion => UiEvent::OpenQuestion,
         ShellEvent::Quit => UiEvent::Quit,
-        ShellEvent::MoveOverlay(..) | ShellEvent::ResizeOverlay(_) | ShellEvent::NextMonitor => {
+        ShellEvent::MoveOverlay(..)
+        | ShellEvent::ResizeOverlay(_)
+        | ShellEvent::NextMonitor
+        | ShellEvent::StealthProbe(_) => {
             return None;
         }
     })

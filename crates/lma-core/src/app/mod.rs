@@ -21,6 +21,7 @@ use crate::{portal, web};
 pub enum ShellEvent {
     ShotHide,
     ShotShow,
+    StealthProbe(bool),
     Toggle,
     Focus,
     Zoom(f32),
@@ -64,6 +65,7 @@ struct Core {
     ask_gen: Arc<AtomicU64>,
 
     shots: Arc<Mutex<shots::ShotStack>>,
+    probing: Arc<AtomicBool>,
 
     session_from: Duration,
     audio: Option<AudioGuard>,
@@ -248,6 +250,7 @@ pub async fn core(
         asking: None,
         ask_gen: Arc::new(AtomicU64::new(0)),
         shots: Arc::default(),
+        probing: Arc::default(),
         session_from: Duration::ZERO,
         audio,
         feed,
@@ -568,6 +571,10 @@ impl Core {
                 self.shots.lock().expect("shots lock").clear();
                 self.hub.staged(0);
                 "ok cleared".into()
+            }
+            Command::StealthTest => {
+                self.stealth_test();
+                "ok stealth-test".into()
             }
             Command::Question(text) => {
                 self.ask_typed(
@@ -906,6 +913,36 @@ impl Core {
         self.ask_typed(kind, None, kind_may_shoot(kind, &self.cfg.llm));
     }
 
+    fn stealth_test(&mut self) {
+        let Some(portal) = self.portal.clone() else {
+            self.hub.stealth(None);
+            return;
+        };
+        if self.probing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shell = self.shell.clone();
+        let hub = self.hub.clone();
+        let probing = self.probing.clone();
+        if let Some(ui) = &shell {
+            let _ = ui.send(ShellEvent::StealthProbe(true));
+        }
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(220)).await;
+            let frame = grab_screen(&portal, None, 0, false).await;
+            if let Some(ui) = &shell {
+                let _ = ui.send(ShellEvent::StealthProbe(false));
+            }
+            let verdict = frame.and_then(|png| {
+                stealth::marker_pixels(&png, stealth::MARKER_RGB, stealth::MARKER_TOLERANCE)
+                    .ok()
+                    .map(stealth::leaked)
+            });
+            hub.stealth(verdict);
+            probing.store(false, Ordering::SeqCst);
+        });
+    }
+
     fn add_shot(&mut self) {
         if !self.cfg.llm.screenshot || !self.router.wants_image() {
             return;
@@ -1051,6 +1088,7 @@ impl Core {
 mod ask;
 mod lanes;
 mod shots;
+mod stealth;
 #[cfg(test)]
 mod tests;
 

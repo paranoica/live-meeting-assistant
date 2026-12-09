@@ -728,6 +728,26 @@
     b.textContent = n;
     b.hidden = n < 1;
   }
+  function stealthProbe(on) {
+    var d = document.getElementById("stealth-probe");
+    if (!d) { d = document.createElement("div"); d.id = "stealth-probe"; document.body.appendChild(d); }
+    d.style.display = on ? "block" : "none";
+  }
+  var stealthTimer = null;
+  function showStealthResult(leaked) {
+    var en = lang === "en";
+    var text, cls;
+    if (leaked === true) { cls = "bad"; text = en ? "The overlay IS visible in screen sharing" : "Оверлей ВИДЕН при демонстрации экрана"; }
+    else if (leaked === false) { cls = "ok"; text = en ? "Hidden from screen sharing (portal / browser)" : "Скрыт от демонстрации экрана (портал, браузер)"; }
+    else { cls = "warn"; text = en ? "Could not check" : "Не удалось проверить"; }
+    var b = document.getElementById("stealth-result");
+    if (!b) { b = document.createElement("div"); b.id = "stealth-result"; document.body.appendChild(b); }
+    b.className = cls;
+    b.textContent = text;
+    b.style.display = "block";
+    if (stealthTimer) clearTimeout(stealthTimer);
+    stealthTimer = setTimeout(function () { b.style.display = "none"; }, 6000);
+  }
   function fullRender() {
     if (!s) return;
     document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
@@ -801,6 +821,7 @@
       case "status": if (s) { s.status = u.text; } return;
       case "reading": if (s) { s.reading = u.on; renderAnswerBody(); } return;
       case "staged": if (s) { s.staged = u.n; renderShots(); } return;
+      case "stealth": showStealthResult(u.leaked); return;
       case "error": if (s) { s.error = u.text; s.answering = false; renderAnswerBody(); } return;
       case "boot": applyBoot(u.boot); return;
     }
@@ -977,7 +998,7 @@
     }
     keep = nn; renderSubs(); updateEmpty();
   }
-  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang };
+  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang, stealth: stealthProbe };
 
   var warmup = !!window.__warmup, booting = false, bootCur = 0, bootTarget = 0, bootRaf = null;
   function bootTick() {
