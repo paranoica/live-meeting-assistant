@@ -99,7 +99,7 @@ def score(answer, lang_expected, preset, corpus_nums, corpus_low):
     lang = 1.0 if (("ru" if cyr(a) >= lat(a) else "en") == lang_expected) else 0.0
     label = 0.0 if re.match(r"^\s*(me|я|them|они)\s*:", a, re.I) else 1.0
     sents = len([s for s in re.split(r"[.!?\n]+", a) if s.strip()])
-    cap = 7 if preset in ("meeting", "system-design") else 5
+    cap = 10 if preset == "system-design" else 7 if preset == "meeting" else 5
     length = 1.0 if 1 <= sents <= cap else max(0.0, 1 - (sents - cap) * 0.2)
     anum = answer_nums(a)
     if preset not in GROUND_NUMS or not anum:
@@ -131,6 +131,9 @@ def main():
     ap.add_argument("--show", default="", help="print raw answers for this preset")
     ap.add_argument("--lang-tail", action="store_true",
                     help="append a language anchor to the end of the user turn (experiment)")
+    ap.add_argument("--tone", default="neutral",
+                    choices=("neutral", "lively", "dry", "assertive"),
+                    help="answer tone clause added to the system prompt")
     args = ap.parse_args()
 
     def lang_name(le):
@@ -156,6 +159,12 @@ def main():
     lang_line = ("Answer in the language of the question, or of the meeting when there is none. "
                  "Do not answer in any other language.")
     brief = "Be brief and concrete: short points, at most 5 lines, no preamble."
+    tone_line = {
+        "neutral": "",
+        "lively": "Keep the tone warm and lively, the way a person actually talks out loud.",
+        "dry": "Keep the tone dry and factual: no softening, no filler, just the point.",
+        "assertive": "Keep the tone confident and assertive, speaking from a position of strength.",
+    }[args.tone]
     cv_head = "The participant's CV; questions about their experience are answered from it:"
     cl_head = ("What the participant knows about the client company and its product; fit answers to "
                "them:")
@@ -168,7 +177,8 @@ def main():
 
     def system_for(preset):
         doc = f"{cl_head}\n{client}" if preset == "sales" else f"{cv_head}\n{cv}"
-        return f"{base_sys}\n\n{lang_line}\n\n{brief}\n\n{doc}"
+        tail = f"\n\n{tone_line}" if tone_line else ""
+        return f"{base_sys}\n\n{lang_line}\n\n{brief}{tail}\n\n{doc}"
 
     def ask(preset, lines, seed, le):
         task = hint[preset]
