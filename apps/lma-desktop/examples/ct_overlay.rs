@@ -42,7 +42,7 @@ fn main() -> anyhow::Result<()> {
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
 
-    let app_id = "io.github.paranoica.cttest";
+    let app_id = "io.github.sidepanel.cttest";
     #[cfg(target_os = "linux")]
     unsafe {
         unsafe extern "C" {

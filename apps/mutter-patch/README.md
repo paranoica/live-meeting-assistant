@@ -45,7 +45,7 @@ xprop -id <window> -f _LMA_HIDE_FROM_SCREENCAST 32c -set _LMA_HIDE_FROM_SCREENCA
 
 The overlay is a native Wayland window, so the `_LMA_HIDE_FROM_SCREENCAST`
 property above does not reach it. Two further patches key on the Wayland
-`app_id` (window `res_class`) containing the substring `paranoica`, which the
+`app_id` (window `res_class`) containing the substring `io.github.sidepanel`, which the
 LMA overlay sets:
 
 - `core/window.c` (0003): such a window is placed on `META_LAYER_TOP`

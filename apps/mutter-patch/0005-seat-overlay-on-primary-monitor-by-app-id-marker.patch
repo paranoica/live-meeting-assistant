@@ -16,7 +16,7 @@ index 39e85aa8a0..3f9946f3d5 100644
 +  const char *tag;
 +  int n, count;
 +
-+  if (!window->res_class || !strstr (window->res_class, "paranoica"))
++  if (!window->res_class || !strstr (window->res_class, "io.github.sidepanel"))
 +    return NULL;
 +  if (!window->title)
 +    return NULL;
@@ -39,7 +39,7 @@ index 39e85aa8a0..3f9946f3d5 100644
    MetaLogicalMonitor *old_monitor = window->monitor;
    MetaLogicalMonitor *new_monitor;
  
-+  if (window->res_class && strstr (window->res_class, "paranoica"))
++  if (window->res_class && strstr (window->res_class, "io.github.sidepanel"))
 +    {
 +      MetaLogicalMonitor *target =
 +        lma_overlay_target_monitor (window, monitor_manager);
@@ -89,7 +89,7 @@ index 39e85aa8a0..3f9946f3d5 100644
  
        g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_TITLE]);
 +
-+      if (window->res_class && strstr (window->res_class, "paranoica"))
++      if (window->res_class && strstr (window->res_class, "io.github.sidepanel"))
 +        g_idle_add_full (G_PRIORITY_DEFAULT,
 +                         lma_overlay_move_to_target_idle,
 +                         g_object_ref (window),

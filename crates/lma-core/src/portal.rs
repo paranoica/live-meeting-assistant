@@ -12,7 +12,11 @@ use tokio::sync::mpsc;
 
 use crate::control::Command;
 
-pub const APP_ID: &str = "io.github.paranoica.Lma";
+pub const APP_ID: &str = "io.github.sidepanel.App";
+
+/// A previous app-id. Startup removes its leftover desktop entry and `cleanup` clears
+/// its stored screenshot permission.
+const LEGACY_APP_ID: &str = "io.github.paranoica.Lma";
 
 static LAST_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
@@ -26,13 +30,31 @@ pub fn take_activation_token() -> Option<String> {
     LAST_ACTIVATION_TOKEN.lock().ok().and_then(|mut g| g.take())
 }
 
-pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
+fn applications_dir() -> anyhow::Result<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .ok_or_else(|| anyhow::anyhow!("neither XDG_DATA_HOME nor HOME is set"))?;
-    let path = base.join("applications").join(format!("{APP_ID}.desktop"));
+    Ok(base.join("applications"))
+}
+
+fn desktop_file_path() -> anyhow::Result<PathBuf> {
+    Ok(applications_dir()?.join(format!("{APP_ID}.desktop")))
+}
+
+/// Remove the desktop entry from the previous app-id. Best-effort, silent when absent.
+pub fn remove_legacy_desktop() {
+    if let Ok(dir) = applications_dir() {
+        let legacy = dir.join(format!("{LEGACY_APP_ID}.desktop"));
+        if let Err(e) = drop_file(&legacy) {
+            tracing::warn!("could not remove {}: {e}", legacy.display());
+        }
+    }
+}
+
+pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
+    let path = desktop_file_path()?;
     let entry = desktop_entry(&std::env::current_exe()?.to_string_lossy());
 
     if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
@@ -46,8 +68,9 @@ pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
 fn desktop_entry(exe: &str) -> String {
     let quoted = format!("\"{}\"", exe.replace('\\', "\\\\").replace('"', "\\\""));
     format!(
-        "[Desktop Entry]\nType=Application\nName=LMA\nComment=Live Meeting Assistant\n\
-         Exec={quoted} run\nTerminal=false\nNoDisplay=true\nCategories=Utility;\n"
+        "[Desktop Entry]\nType=Application\nName={name}\nComment=Live Meeting Assistant\n\
+         Exec={quoted} run\nTerminal=false\nNoDisplay=true\nCategories=Utility;\n",
+        name = crate::config::BRAND
     )
 }
 
@@ -168,6 +191,67 @@ pub async fn grant_screenshot() -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn revoke_screenshot_for(app_id: &str) -> anyhow::Result<()> {
+    let conn = zbus::Connection::session().await?;
+    conn.call_method(
+        Some("org.freedesktop.impl.portal.PermissionStore"),
+        "/org/freedesktop/impl/portal/PermissionStore",
+        Some("org.freedesktop.impl.portal.PermissionStore"),
+        "SetPermission",
+        &("screenshot", true, "screenshot", app_id, vec!["no"]),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn revoke_screenshot() -> anyhow::Result<()> {
+    revoke_screenshot_for(APP_ID).await
+}
+
+fn drop_file(path: &std::path::Path) -> std::io::Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn drop_desktop_entry(path: &std::path::Path) {
+    match drop_file(path) {
+        Ok(true) => println!("removed desktop entry {}", path.display()),
+        Ok(false) => println!("no desktop entry to remove ({})", path.display()),
+        Err(e) => {
+            tracing::warn!("could not remove {}: {e}", path.display());
+            println!("could not remove desktop entry {}: {e}", path.display());
+        }
+    }
+}
+
+/// Undo what `lma setup` left behind: the desktop entry and the standing screenshot
+/// permission, for the current and the previous app-id. Best-effort, so one failure
+/// does not stop the others; the permission is revoked only here, never on shutdown.
+pub async fn cleanup() {
+    match applications_dir() {
+        Ok(dir) => {
+            drop_desktop_entry(&dir.join(format!("{APP_ID}.desktop")));
+            drop_desktop_entry(&dir.join(format!("{LEGACY_APP_ID}.desktop")));
+        }
+        Err(e) => {
+            tracing::warn!("desktop entry path: {e:#}");
+            println!("skipped desktop entries: {e:#}");
+        }
+    }
+    for app_id in [APP_ID, LEGACY_APP_ID] {
+        match revoke_screenshot_for(app_id).await {
+            Ok(()) => println!("revoked the screenshot permission for {app_id}"),
+            Err(e) => {
+                tracing::warn!("could not revoke screenshot permission for {app_id}: {e:#}");
+                println!("could not revoke the screenshot permission for {app_id}: {e:#}");
+            }
+        }
+    }
+}
+
 fn remove_if_ours(path: &std::path::Path) {
     let fresh = std::fs::metadata(path)
         .and_then(|m| m.modified())
@@ -195,6 +279,18 @@ mod tests {
         assert!(e.starts_with("[Desktop Entry]\n"));
         let tricky = desktop_entry("/x/\"q\"");
         assert!(tricky.contains("Exec=\"/x/\\\"q\\\"\" run"));
+    }
+
+    #[test]
+    fn cleanup_removes_the_desktop_file_and_is_a_no_op_when_absent() {
+        let dir = std::env::temp_dir().join(format!("lma-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{APP_ID}.desktop"));
+        std::fs::write(&path, b"x").unwrap();
+        assert!(drop_file(&path).unwrap(), "an existing entry is removed");
+        assert!(!path.exists());
+        assert!(!drop_file(&path).unwrap(), "a second run finds nothing to remove");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

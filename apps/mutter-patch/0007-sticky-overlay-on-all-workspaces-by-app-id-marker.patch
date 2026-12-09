@@ -9,7 +9,7 @@ index 91326ee..5b8fa1e 100644
 +  /* LMA: the overlay must stay visible on every workspace. Forcing it here (not
 +   * via on_all_workspaces_requested) also means a drag to another workspace can
 +   * never unstick it, since every recompute lands back on TRUE. */
-+  if (window->res_class && strstr (window->res_class, "paranoica"))
++  if (window->res_class && strstr (window->res_class, "io.github.sidepanel"))
 +    return TRUE;
 +
    if (window->always_sticky)
@@ -30,7 +30,7 @@ index 91326ee..5b8fa1e 100644
 +  if (!META_IS_WINDOW (window) || window->unmanaging)
 +    return G_SOURCE_REMOVE;
 +
-+  if (window->res_class && strstr (window->res_class, "paranoica") &&
++  if (window->res_class && strstr (window->res_class, "io.github.sidepanel") &&
 +      !window->on_all_workspaces)
 +    meta_window_on_all_workspaces_changed (window);
 +

@@ -68,6 +68,8 @@ fn main() -> ExitCode {
     #[cfg(feature = "whisper")]
     stt::worker::remember_exe();
 
+    config::migrate_brand_dirs();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     match dispatch(&args) {
         Ok(()) => ExitCode::SUCCESS,

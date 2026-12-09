@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
@@ -14,8 +16,8 @@ use lma_core::settings::Settings;
 
 mod settings_bridge;
 
-const APP_ID: &str = "io.github.paranoica.Lma";
-const APP_ID_DEV: &str = "io.github.dev.LmaDev";
+const APP_ID: &str = "io.github.sidepanel.App";
+const APP_ID_DEV: &str = "io.github.dev.PanelDev";
 
 type Rect = (i32, i32, i32, i32);
 type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
@@ -128,7 +130,7 @@ fn open_settings(
 ) -> anyhow::Result<(tao::window::Window, wry::WebView)> {
     use tao::dpi::LogicalSize;
     let window = WindowBuilder::new()
-        .with_title("Настройки LMA")
+        .with_title("Настройки")
         .with_inner_size(LogicalSize::new(920.0, 680.0))
         .with_min_inner_size(LogicalSize::new(720.0, 520.0))
         .with_visible(false)
@@ -289,7 +291,7 @@ fn geom_script(x: i32, y: i32, w: u32) -> String {
 /// The overlay window title that tells the mutter patch which logical monitor to
 /// seat the overlay on (`mon=<N>`, 0 = primary).
 fn monitor_title(monitor: u32) -> String {
-    format!("LMA mon={monitor}")
+    format!("{} mon={monitor}", lma_core::config::BRAND)
 }
 
 /// The next logical monitor in a wrap-around cycle; a single monitor (or none)
@@ -350,11 +352,20 @@ fn main() -> anyhow::Result<()> {
         return lma_core::stt::worker::serve();
     }
 
+    if std::env::args().nth(1).as_deref() == Some("cleanup") {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        rt.block_on(lma_core::portal::cleanup());
+        return Ok(());
+    }
+
     #[cfg(target_os = "linux")]
     unsafe {
         std::env::set_var("GDK_BACKEND", "wayland");
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
+
+    lma_core::config::migrate_brand_dirs();
+    lma_core::portal::remove_legacy_desktop();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config_path = args
@@ -1161,7 +1172,14 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_monitor, next_monitor, parse_geom, synth_env};
+    use super::{APP_ID, APP_ID_DEV, clamp_monitor, next_monitor, parse_geom, synth_env};
+    use lma_core::config::BRAND;
+
+    #[test]
+    fn the_app_id_marks_the_overlay_and_the_dev_id_does_not() {
+        assert!(APP_ID.contains(BRAND), "the app-id must carry {BRAND}");
+        assert!(!APP_ID_DEV.contains(BRAND), "the dev app-id must not carry {BRAND}");
+    }
 
     #[test]
     fn distinct_names_get_distinct_envs_even_when_tails_collapse() {

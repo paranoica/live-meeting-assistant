@@ -2,6 +2,14 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
+/// Must match `lma_core::config::BRAND`; kept separate so this crate does not depend
+/// on lma-core.
+pub const BRAND: &str = "sidepanel";
+
+fn label(var: &str) -> String {
+    format!("{BRAND}: {var}")
+}
+
 fn cache() -> &'static RwLock<HashMap<String, String>> {
     static KEYS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
     KEYS.get_or_init(RwLock::default)
@@ -37,12 +45,44 @@ pub fn source(var: &str) -> Source {
 }
 
 fn attributes(var: &str) -> [(&str, &str); 2] {
-    [("application", "lma"), ("variable", var)]
+    [("application", BRAND), ("variable", var)]
+}
+
+/// Move keyring items written under the old `application=lma` attribute to [`BRAND`],
+/// keeping the secret and giving them the current label. A no-op when nothing old is
+/// left, so it is safe to call on every startup. Never logs the secret.
+async fn migrate_brand_with(keyring: &oo7::Keyring) -> anyhow::Result<()> {
+    for item in keyring.search_items(&[("application", "lma")]).await? {
+        let attrs = item.attributes().await?;
+        let Some(var) = attrs.get("variable") else { continue };
+        if item.is_locked().await? {
+            item.unlock().await?;
+        }
+        let secret = item.secret().await?;
+        keyring.create_item(&label(var), &attributes(var), secret, true).await?;
+        item.delete().await?;
+    }
+    Ok(())
+}
+
+/// Standalone entry point for the one-time brand migration; opens its own keyring.
+pub async fn migrate_brand() {
+    match oo7::Keyring::new().await {
+        Ok(keyring) => {
+            if let Err(e) = migrate_brand_with(&keyring).await {
+                tracing::warn!("keyring brand migration skipped: {e:#}");
+            }
+        }
+        Err(e) => tracing::warn!("keyring brand migration skipped: {e:#}"),
+    }
 }
 
 pub async fn load(vars: &[String], wait: Duration) {
     let read = async {
         let keyring = oo7::Keyring::new().await?;
+        if let Err(e) = migrate_brand_with(&keyring).await {
+            tracing::warn!("keyring brand migration skipped: {e:#}");
+        }
         for var in vars {
             for item in keyring.search_items(&attributes(var)).await? {
                 if item.is_locked().await? {
@@ -65,8 +105,7 @@ pub async fn load(vars: &[String], wait: Duration) {
 
 pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
     let keyring = oo7::Keyring::new().await?;
-    let label = format!("LMA: {var}");
-    keyring.create_item(&label, &attributes(var), key, true).await?;
+    keyring.create_item(&label(var), &attributes(var), key, true).await?;
     remember(var, Some(key.to_owned()));
     Ok(())
 }
@@ -123,6 +162,46 @@ mod tests {
         remember(var, None);
         assert_eq!(source(var), Source::None);
         assert_eq!(source("PATH"), Source::Environment);
+    }
+
+    #[test]
+    fn attributes_and_label_carry_the_brand() {
+        assert_eq!(BRAND, "sidepanel");
+        assert_eq!(
+            attributes("OPENAI_API_KEY"),
+            [("application", "sidepanel"), ("variable", "OPENAI_API_KEY")]
+        );
+        assert_eq!(label("OPENAI_API_KEY"), "sidepanel: OPENAI_API_KEY");
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the desktop's keyring"]
+    async fn an_old_item_migrates_to_the_brand_attributes() {
+        let var = "LMA_TEST_KEYRING_MIGRATE";
+        let keyring = oo7::Keyring::new().await.unwrap();
+        keyring
+            .create_item(
+                &format!("LMA: {var}"),
+                &[("application", "lma"), ("variable", var)],
+                "sk-old-1",
+                true,
+            )
+            .await
+            .unwrap();
+        migrate_brand().await;
+        assert!(
+            keyring
+                .search_items(&[("application", "lma"), ("variable", var)])
+                .await
+                .unwrap()
+                .is_empty(),
+            "the old item is gone"
+        );
+        let items = keyring.search_items(&attributes(var)).await.unwrap();
+        assert_eq!(items.len(), 1, "exactly one item now under the brand attributes");
+        assert_eq!(items[0].secret().await.unwrap().to_vec(), b"sk-old-1".to_vec());
+        assert_eq!(items[0].label().await.unwrap(), label(var));
+        keyring.delete(&attributes(var)).await.unwrap();
     }
 
     #[tokio::test]

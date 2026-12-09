@@ -4,6 +4,10 @@ use serde::Deserialize;
 
 use crate::llm::ProviderConfig;
 
+/// Application name used for on-disk directories, PipeWire node names, the keyring
+/// label and the app-id. One constant so the string is defined in a single place.
+pub const BRAND: &str = "sidepanel";
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -521,7 +525,7 @@ impl Config {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("lma")
+            .join(BRAND)
     }
 
     pub fn default_path() -> PathBuf {
@@ -530,7 +534,7 @@ impl Config {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("lma").join("config.toml")
+        base.join(BRAND).join("config.toml")
     }
 
     pub fn load(path: &Path) -> anyhow::Result<Self> {
@@ -693,6 +697,36 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             extra_body: None,
         },
     ]
+}
+
+/// Rename the previous `lma` directory to [`BRAND`] under each XDG base the app uses
+/// (config, data, state). A no-op when the new directory already exists or the old
+/// one is absent; a rename failure is logged and skipped so startup still proceeds.
+pub fn migrate_brand_dirs() {
+    for (var, fallback) in [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_STATE_HOME", ".local/state"),
+    ] {
+        let base = std::env::var_os(var)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)));
+        if let Some(base) = base {
+            migrate_one_dir(&base);
+        }
+    }
+}
+
+fn migrate_one_dir(base: &Path) {
+    let old = base.join("lma");
+    let new = base.join(BRAND);
+    if !new.exists()
+        && old.exists()
+        && let Err(e) = std::fs::rename(&old, &new)
+    {
+        tracing::warn!("could not move {} to {}: {e}", old.display(), new.display());
+    }
 }
 
 pub const EXAMPLE: &str = include_str!("../config.example.toml");
@@ -907,6 +941,33 @@ mod tests {
         let text = "[[llm.providers]]\nname=\"a\"\nkind=\"openai\"\nmodel=\"m\"\n\
                     [[llm.providers]]\nname=\"a\"\nkind=\"gemini\"\nmodel=\"m\"\n";
         assert!(parse(text).unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn migrate_one_dir_renames_only_when_old_alone_exists() {
+        let root = std::env::temp_dir().join(format!("lma-migrate-{}", std::process::id()));
+
+        let base = root.join("old-only");
+        std::fs::create_dir_all(base.join("lma")).unwrap();
+        std::fs::write(base.join("lma").join("config.toml"), b"x").unwrap();
+        migrate_one_dir(&base);
+        assert!(!base.join("lma").exists(), "old dir is gone after the move");
+        assert!(base.join(BRAND).join("config.toml").exists(), "contents moved to the brand dir");
+
+        let base = root.join("new-present");
+        std::fs::create_dir_all(base.join("lma")).unwrap();
+        std::fs::create_dir_all(base.join(BRAND)).unwrap();
+        migrate_one_dir(&base);
+        assert!(base.join("lma").exists(), "a present brand dir leaves the old one untouched");
+        assert!(base.join(BRAND).exists());
+
+        let base = root.join("neither");
+        std::fs::create_dir_all(&base).unwrap();
+        migrate_one_dir(&base);
+        assert!(!base.join("lma").exists());
+        assert!(!base.join(BRAND).exists(), "nothing is created when there is nothing to move");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

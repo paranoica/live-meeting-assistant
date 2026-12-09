@@ -99,17 +99,22 @@ fn open(
     monitor: bool,
     tx: &mpsc::Sender<Block>,
 ) -> anyhow::Result<(pw::stream::StreamRc, pw::stream::StreamListener<StreamData>)> {
+    let brand = crate::config::BRAND;
+    let node_name = match channel {
+        Channel::Mic => format!("{brand}-mic"),
+        Channel::System => format!("{brand}-system"),
+    };
     let mut props = pw::properties::properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Capture",
         *pw::keys::MEDIA_ROLE => "Communication",
-        *pw::keys::APP_NAME => "LMA",
-        *pw::keys::NODE_NAME => match channel { Channel::Mic => "lma-mic", Channel::System => "lma-system" },
+        *pw::keys::APP_NAME => brand,
     };
+    props.insert(*pw::keys::NODE_NAME, node_name.as_str());
     if monitor {
         props.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
     }
-    let stream = pw::stream::StreamRc::new(core.clone(), "lma-capture", props)?;
+    let stream = pw::stream::StreamRc::new(core.clone(), &format!("{brand}-capture"), props)?;
     let listener = stream
         .add_local_listener_with_user_data(StreamData { channel, tx: tx.clone(), dropped: 0 })
         .state_changed(|_, data, old, new| {

@@ -6,7 +6,7 @@ index c8bf540f32..39e85aa8a0 100644
  MetaStackLayer
  meta_window_get_default_layer (MetaWindow *window)
  {
-+  if (window->res_class && strstr (window->res_class, "paranoica"))
++  if (window->res_class && strstr (window->res_class, "io.github.sidepanel"))
 +    return META_LAYER_TOP;
 +
    if (window->wm_state_below)
@@ -17,7 +17,7 @@ index c8bf540f32..39e85aa8a0 100644
    if (g_set_str (&window->res_class, wm_class) || g_set_str (&window->res_name, wm_instance))
      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_WM_CLASS]);
 +
-+  if (wm_class && strstr (wm_class, "paranoica"))
++  if (wm_class && strstr (wm_class, "io.github.sidepanel"))
 +    {
 +      window->hide_from_screencast = TRUE;
 +      window->skip_from_window_list = TRUE;

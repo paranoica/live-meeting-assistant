@@ -33,7 +33,7 @@ index d1e1d7709b..6281df399e 100644
 +    const char *wm_class =
 +      toplevel_window ? meta_window_get_wm_class (toplevel_window) : NULL;
 +
-+    if (wm_class && strstr (wm_class, "paranoica") &&
++    if (wm_class && strstr (wm_class, "io.github.sidepanel") &&
 +        toplevel && toplevel->input_region)
 +      {
 +        g_autoptr (MtkRegion) input_region = NULL;
