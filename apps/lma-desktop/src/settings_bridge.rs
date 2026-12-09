@@ -220,6 +220,8 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "overlay_monitor": cfg.overlay.monitor,
         "source": cfg.audio.source,
         "context_secs": cfg.llm.context_secs,
+        "hint_window_secs": cfg.llm.hint_window_secs,
+        "hint_window_min_segments": cfg.llm.hint_window_min_segments,
         "screenshot": cfg.llm.screenshot,
         "screenshot_on_hint": cfg.llm.screenshot_on_hint,
         "remember": cfg.llm.remember,
@@ -300,6 +302,14 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     if let Some(secs) = v.get("context_secs").and_then(Value::as_u64) {
         let secs = secs as u32;
         s.context_secs = (secs != base.llm.context_secs).then_some(secs);
+    }
+    if let Some(secs) = v.get("hint_window_secs").and_then(Value::as_u64) {
+        let secs = secs as u32;
+        s.hint_window_secs = (secs != base.llm.hint_window_secs).then_some(secs);
+    }
+    if let Some(seg) = v.get("hint_window_min_segments").and_then(Value::as_u64) {
+        let seg = seg as usize;
+        s.hint_window_min_segments = (seg != base.llm.hint_window_min_segments).then_some(seg);
     }
     if let Some(b) = v.get("screenshot").and_then(Value::as_bool) {
         s.screenshot = (b != base.llm.screenshot).then_some(b);
@@ -723,6 +733,8 @@ mod tests {
             "subtitle_lines": base.overlay.subtitle_lines + 1,
             "source": serde_json::to_value(flip_src).unwrap(),
             "context_secs": base.llm.context_secs + 15,
+            "hint_window_secs": base.llm.hint_window_secs + 60,
+            "hint_window_min_segments": base.llm.hint_window_min_segments + 1,
             "screenshot": !base.llm.screenshot,
             "screenshot_on_hint": !base.llm.screenshot_on_hint,
             "remember": !base.llm.remember,
@@ -735,6 +747,8 @@ mod tests {
         assert_eq!(s.subtitle_lines, Some(base.overlay.subtitle_lines + 1));
         assert_eq!(s.source, Some(flip_src));
         assert_eq!(s.context_secs, Some(base.llm.context_secs + 15));
+        assert_eq!(s.hint_window_secs, Some(base.llm.hint_window_secs + 60));
+        assert_eq!(s.hint_window_min_segments, Some(base.llm.hint_window_min_segments + 1));
         assert_eq!(s.screenshot, Some(!base.llm.screenshot));
         assert_eq!(s.screenshot_on_hint, Some(!base.llm.screenshot_on_hint));
         assert_eq!(s.remember, Some(!base.llm.remember));
@@ -746,6 +760,8 @@ mod tests {
             "subtitle_lines": base.overlay.subtitle_lines,
             "source": serde_json::to_value(base.audio.source).unwrap(),
             "context_secs": base.llm.context_secs,
+            "hint_window_secs": base.llm.hint_window_secs,
+            "hint_window_min_segments": base.llm.hint_window_min_segments,
             "screenshot": base.llm.screenshot,
             "screenshot_on_hint": base.llm.screenshot_on_hint,
             "remember": base.llm.remember,

@@ -18,6 +18,8 @@ pub struct Settings {
 
     pub source: Option<AudioSource>,
     pub context_secs: Option<u32>,
+    pub hint_window_secs: Option<u32>,
+    pub hint_window_min_segments: Option<usize>,
     pub remember: Option<bool>,
     pub screenshot: Option<bool>,
     pub screenshot_on_hint: Option<bool>,
@@ -190,6 +192,8 @@ impl Settings {
         set(&mut cfg.audio.source, self.source.as_ref());
         let llm = &mut cfg.llm;
         set(&mut llm.context_secs, self.context_secs.as_ref());
+        set(&mut llm.hint_window_secs, self.hint_window_secs.as_ref());
+        set(&mut llm.hint_window_min_segments, self.hint_window_min_segments.as_ref());
         set(&mut llm.remember, self.remember.as_ref());
         set(&mut llm.screenshot, self.screenshot.as_ref());
         set(&mut llm.screenshot_on_hint, self.screenshot_on_hint.as_ref());

@@ -242,6 +242,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel" data-set="source"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
           <div class="li"><div class="ld"><div class="t">Глубина контекста<span class="help" data-tip="Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.">?</span></div></div><div class="ct"><select class="sel" data-set="context_secs"><option>Весь созвон</option><option>Последняя минута</option><option>Последние 5 минут</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Окно подсказки<span class="help" data-tip="Сколько последних секунд разговора берёт простая подсказка (Ctrl+Alt+Space), когда сама ищет последний вопрос.">?</span></div></div><div class="ct"><select class="sel" data-set="hint_window_secs"><option>30 секунд</option><option>1 минута</option><option>2 минуты</option><option>3 минуты</option><option>5 минут</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Минимум фраз<span class="help" data-tip="Сколько реплик минимум должно быть в окне, чтобы простая подсказка сработала.">?</span></div></div><div class="ct"><div class="seg" data-set="hint_window_min_segments"><button aria-pressed="false">1</button><button aria-pressed="false">2</button><button aria-pressed="true">3</button><button aria-pressed="false">4</button><button aria-pressed="false">5</button></div></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot" checked><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Скриншот и для подсказок<span class="help" data-tip="По умолчанию снимок экрана уходит только в «Решить». Включите, если хотите, чтобы ИИ видел экран и в подсказках — это медленнее.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot_on_hint"><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="remember" checked><span class="tr"></span><span class="kn"></span></label></div></div>
@@ -459,6 +461,10 @@ var DICT={
   "Панель":"Panel",
   "Двигать панель":"Move panel","Менять ширину":"Change width","Монитор":"Monitor","На следующий монитор":"To next monitor",
   "Глубина контекста":"Context depth","Помнить предыдущие вопросы":"Remember previous questions",
+  "Окно подсказки":"Hint window","Минимум фраз":"Minimum phrases",
+  "30 секунд":"30 seconds","1 минута":"1 minute","2 минуты":"2 minutes","3 минуты":"3 minutes","5 минут":"5 minutes",
+  "Сколько последних секунд разговора берёт простая подсказка (Ctrl+Alt+Space), когда сама ищет последний вопрос.":"How many of the last seconds of the call a plain hint (Ctrl+Alt+Space) scans when it looks for the last question on its own.",
+  "Сколько реплик минимум должно быть в окне, чтобы простая подсказка сработала.":"The fewest lines the window must hold for a plain hint to fire.",
   "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
   "Язык ответов":"Answer language","Формат ответа":"Answer format","Источник промпта":"Prompt source",
@@ -649,6 +655,7 @@ renderKeys("linux");
   function post(m){if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage(m);}
   var SRC_IDX={mic:0,both:1,system:2}, IDX_SRC=["mic","both","system"];
   var CTX_IDX={0:0,60:1,300:2}, IDX_CTX=[0,60,300];
+  var HW_IDX={30:0,60:1,120:2,180:3,300:4}, IDX_HW=[30,60,120,180,300];
   var ENG_IDX={hybrid:0,whisper:1,parakeet:2}, IDX_ENG=["hybrid","whisper","parakeet"];
   var SLANG_IDX={auto:0,ru:1,en:2}, IDX_SLANG=["auto","ru","en"];
   var WAIT_IDX={final:0,draft:1,speculate:2}, IDX_WAIT=["final","draft","speculate"];
@@ -678,6 +685,8 @@ renderKeys("linux");
     if(ms&&mrow){ if(mc>1){mrow.hidden=false; if(ms.options.length!==mc){ms.replaceChildren(); for(var mi=0;mi<mc;mi++){var op=document.createElement("option"); op.value=mi; op.textContent=monLabel(mi); ms.appendChild(op);} buildMonitorDD(ms);} setDrop(ms,(d.overlay_monitor!=null)?Math.max(0,Math.min(mc-1,d.overlay_monitor|0)):(ms.selectedIndex<0?0:ms.selectedIndex)); } else { mrow.hidden=true; } }
     var src=q('[data-set=source]'); if(src&&d.source!=null){setDrop(src,SRC_IDX[d.source]!=null?SRC_IDX[d.source]:1);}
     var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
+    var hw=q('[data-set=hint_window_secs]'); if(hw&&d.hint_window_secs!=null){setDrop(hw,HW_IDX[d.hint_window_secs]!=null?HW_IDX[d.hint_window_secs]:2);}
+    var hs=q('[data-set=hint_window_min_segments]'); if(hs&&d.hint_window_min_segments!=null){setSeg(hs,Math.max(0,Math.min(4,(d.hint_window_min_segments|0)-1)));}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
     var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
     var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
@@ -775,6 +784,8 @@ renderKeys("linux");
     if(touched.overlay_monitor){var ms=q('[data-sel=overlay_monitor]'); if(ms)o.overlay_monitor=parseInt(ms.value,10)||0;}
     if(touched.source){var src=q('[data-set=source]'); if(src&&src.selectedIndex>=0)o.source=IDX_SRC[src.selectedIndex];}
     if(touched.context_secs){var ctx=q('[data-set=context_secs]'); if(ctx&&ctx.selectedIndex>=0)o.context_secs=IDX_CTX[ctx.selectedIndex];}
+    if(touched.hint_window_secs){var hw=q('[data-set=hint_window_secs]'); if(hw&&hw.selectedIndex>=0)o.hint_window_secs=IDX_HW[hw.selectedIndex];}
+    if(touched.hint_window_min_segments){var hs=q('[data-set=hint_window_min_segments]'); if(hs)o.hint_window_min_segments=Math.max(0,segIdx(hs))+1;}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
     if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
     if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
@@ -987,8 +998,8 @@ renderKeys("linux");
     inp.addEventListener("blur",function(){done(false);});
   });
   ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
-  [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
-  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"],['[data-set=hint_window_min_segments]',"hint_window_min_segments"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"],['[data-set=hint_window_secs]',"hint_window_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});
   var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});
   var wrEl=q('[data-range=overlay_width]'); if(wrEl)wrEl.addEventListener("input",function(){var wv=q('[data-wval]'); if(wv)wv.textContent=(parseInt(wrEl.value,10)||600)+" px"; if(loading)return;touched.overlay_width=true;push();});
