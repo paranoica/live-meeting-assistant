@@ -130,7 +130,7 @@ impl AskJob<'_> {
         transcript: &Mutex<Transcript>,
         asked: Option<&str>,
         earlier: &str,
-        has_image: bool,
+        image_count: usize,
     ) -> (String, String, Said) {
         let llm = self.llm;
         let auto = llm.answer_language == crate::config::AnswerLanguage::Auto;
@@ -146,7 +146,7 @@ impl AskJob<'_> {
         let fixed = task.chars().count()
             + earlier.chars().count()
             + Budget::FRAME
-            + if has_image { Budget::IMAGE } else { 0 };
+            + image_count * Budget::IMAGE;
         let longest_doc =
             llm.docs.cv.trim().chars().count().max(llm.docs.client.trim().chars().count());
         let mut docs = budget.docs.min(longest_doc);
@@ -175,21 +175,21 @@ impl AskJob<'_> {
         transcript: &Mutex<Transcript>,
         asked: Option<&str>,
         history: &[Turn],
-        image: Option<Vec<u8>>,
+        images: Vec<Vec<u8>>,
     ) -> (Prompt, Said) {
         let earlier = render_history(history, self.budget.history);
-        let has_image = image.is_some();
+        let n_images = images.len();
         let format = self.llm.answer_format;
         let cap = Some(answer_budget(self.kind, format, self.budget.total.is_some()));
         let tail = self.reply_tail(transcript, asked);
-        let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier, has_image);
-        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone(), cap, &tail);
+        let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier, n_images);
+        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, images.clone(), cap, &tail);
         if let Some(b) = self.fallback {
             let earlier = render_history(history, b.history);
             let fcap = Some(answer_budget(self.kind, format, b.total.is_some()));
-            let (system, task, local) = self.compose(b, transcript, asked, &earlier, has_image);
+            let (system, task, local) = self.compose(b, transcript, asked, &earlier, n_images);
             prompt.local = Some(Box::new(build_prompt(
-                &system, &task, &local.text, &earlier, image, fcap, &tail,
+                &system, &task, &local.text, &earlier, images, fcap, &tail,
             )));
         }
         (prompt, said)
@@ -273,7 +273,8 @@ pub(super) async fn answer(
     }
     let prefer_image =
         matches!(job.kind, AskKind::Solve) && llm.solve_prefers_cloud && image.is_some();
-    let (first, said) = job.prompt(transcript, asked.as_deref(), &history, image.clone());
+    let (first, said) =
+        job.prompt(transcript, asked.as_deref(), &history, image.clone().into_iter().collect());
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
         let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);
@@ -301,7 +302,8 @@ pub(super) async fn answer(
         Some(result) => result,
         None => {
             let asked = job.question(transcript);
-            let (prompt, again) = job.prompt(transcript, asked.as_deref(), &history, image);
+            let (prompt, again) =
+                job.prompt(transcript, asked.as_deref(), &history, image.into_iter().collect());
             tracing::info!("the accurate text changed a term; asking again");
             hub.answer_again(again.question.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
@@ -618,7 +620,7 @@ pub fn build_prompt(
     task: &str,
     transcript: &str,
     earlier: &str,
-    image: Option<Vec<u8>>,
+    images: Vec<Vec<u8>>,
     max_tokens: Option<u32>,
     tail: &str,
 ) -> Prompt {
@@ -633,11 +635,11 @@ pub fn build_prompt(
         text.push('\n');
     }
     text.push_str(&format!("Meeting transcript, oldest first:\n{body}\n"));
-    if image.is_some() {
-        text.push_str(crate::llm::SCREENSHOT_NOTE);
+    if !images.is_empty() {
+        text.push_str(crate::llm::screenshot_note(images.len()));
     }
     if !tail.is_empty() {
         text.push_str(&format!("\n{tail}\n"));
     }
-    Prompt { system: system.to_owned(), text, image_png: image, max_tokens, local: None }
+    Prompt { system: system.to_owned(), text, images, max_tokens, local: None }
 }

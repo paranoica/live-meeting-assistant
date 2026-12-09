@@ -16,7 +16,7 @@ use sse::{SseEvent, SseParser};
 pub struct Prompt {
     pub system: String,
     pub text: String,
-    pub image_png: Option<Vec<u8>>,
+    pub images: Vec<Vec<u8>>,
 
     pub max_tokens: Option<u32>,
 
@@ -26,10 +26,17 @@ pub struct Prompt {
 pub const SCREENSHOT_NOTE: &str =
     "\nThe attached image is a screenshot of the participant's screen right now.\n";
 
+pub const SCREENSHOT_NOTE_MANY: &str =
+    "\nThe attached images are screenshots of the participant's screen right now, oldest first.\n";
+
+pub fn screenshot_note(count: usize) -> &'static str {
+    if count > 1 { SCREENSHOT_NOTE_MANY } else { SCREENSHOT_NOTE }
+}
+
 impl Prompt {
     pub fn strip_image(&mut self) {
-        self.image_png = None;
-        self.text = self.text.replace(SCREENSHOT_NOTE, "");
+        self.images.clear();
+        self.text = self.text.replace(SCREENSHOT_NOTE, "").replace(SCREENSHOT_NOTE_MANY, "");
     }
 }
 
@@ -281,7 +288,7 @@ impl Router {
         let _ = tx
             .send(LlmEvent::Started {
                 provider: cfg.name.clone(),
-                image_sent: prompt.image_png.is_some(),
+                image_sent: !prompt.images.is_empty(),
             })
             .await;
 
@@ -436,14 +443,31 @@ mod tests {
         let mut p = Prompt {
             system: "sys".into(),
             text: format!("task\n\ntranscript{SCREENSHOT_NOTE}\ntail"),
-            image_png: Some(vec![1, 2, 3]),
+            images: vec![vec![1, 2, 3]],
             max_tokens: None,
             local: None,
         };
         p.strip_image();
-        assert!(p.image_png.is_none());
+        assert!(p.images.is_empty());
         assert!(!p.text.contains("screenshot"), "the screenshot sentence stayed: {:?}", p.text);
         assert!(p.text.contains("task") && p.text.contains("transcript") && p.text.contains("tail"));
+    }
+
+    #[test]
+    fn screenshot_note_matches_count_and_strip_clears_either_form() {
+        assert_eq!(screenshot_note(1), SCREENSHOT_NOTE);
+        assert_eq!(screenshot_note(2), SCREENSHOT_NOTE_MANY);
+        assert!(screenshot_note(2).contains("oldest first"));
+        let mut p = Prompt {
+            system: String::new(),
+            text: format!("body{SCREENSHOT_NOTE_MANY}"),
+            images: vec![vec![1], vec![2]],
+            max_tokens: None,
+            local: None,
+        };
+        p.strip_image();
+        assert!(p.images.is_empty());
+        assert!(!p.text.contains("screenshot"), "{:?}", p.text);
     }
 
     #[test]
@@ -649,7 +673,7 @@ mod tests {
             let prompt = Prompt {
                 system: "s".into(),
                 text: "t".into(),
-                image_png: None,
+                images: Vec::new(),
                 max_tokens: None,
                 local: None,
             };
@@ -684,14 +708,14 @@ mod tests {
             let small = Prompt {
                 system: "s".into(),
                 text: "short".into(),
-                image_png: None,
+                images: Vec::new(),
                 max_tokens: None,
                 local: None,
             };
             let prompt = Prompt {
                 system: "s".into(),
                 text: "long".into(),
-                image_png: None,
+                images: Vec::new(),
                 max_tokens: None,
                 local: Some(Box::new(small)),
             };
@@ -769,7 +793,7 @@ mod tests {
             let prompt = Prompt {
                 system: "s".into(),
                 text: "t".into(),
-                image_png: Some(vec![1]),
+                images: vec![vec![1]],
                 max_tokens: None,
                 local: None,
             };

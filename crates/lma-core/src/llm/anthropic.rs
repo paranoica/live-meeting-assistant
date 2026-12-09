@@ -15,7 +15,7 @@ impl Dialect for Anthropic {
     fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest {
         let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
         let mut content = Vec::new();
-        if let Some(png) = &prompt.image_png {
+        for png in &prompt.images {
             content.push(json!({
                 "type": "image",
                 "source": {
@@ -121,7 +121,7 @@ mod tests {
         let p = Prompt {
             system: "sys".into(),
             text: "hi".into(),
-            image_png: Some(vec![1, 2, 3]),
+            images: vec![vec![1, 2, 3]],
             max_tokens: None,
             local: None,
         };
@@ -142,6 +142,26 @@ mod tests {
     }
 
     #[test]
+    fn several_images_each_become_a_block_before_the_text() {
+        let p = Prompt {
+            system: "sys".into(),
+            text: "hi".into(),
+            images: vec![vec![1, 2, 3], vec![4, 5, 6]],
+            max_tokens: None,
+            local: None,
+        };
+        let r = Anthropic.build(&cfg(), Some("k"), &p);
+        let content = &r.body["messages"][0]["content"];
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["source"]["data"], "AQID");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["source"]["data"], "BAUG");
+        assert_eq!(content[2]["type"], "text");
+        assert_eq!(content[2]["text"], "hi");
+        assert!(content[3].is_null());
+    }
+
+    #[test]
     fn no_image_means_text_only_and_custom_base_drops_fallbacks() {
         let mut c = cfg();
         c.base_url = Some("http://proxy.local/".into());
@@ -149,7 +169,7 @@ mod tests {
         let p = Prompt {
             system: String::new(),
             text: "t".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };
@@ -167,7 +187,7 @@ mod tests {
         let p = Prompt {
             system: "s".into(),
             text: "t".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };

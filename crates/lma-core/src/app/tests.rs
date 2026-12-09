@@ -5,9 +5,9 @@ fn prompt_of(
     task: &str,
     text: &str,
     history: &[Turn],
-    image: Option<Vec<u8>>,
+    images: Vec<Vec<u8>>,
 ) -> Prompt {
-    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), image, None, "")
+    build_prompt(system, task, text, &render_history(history, HISTORY_CHARS), images, None, "")
 }
 
 fn soon(ms: u64) -> tokio::time::Instant {
@@ -582,7 +582,7 @@ fn a_detailed_answer_gets_more_room_than_a_brief_one_on_a_local_model() {
             whole: false,
             cut: Arc::default(),
         };
-        let (prompt, _) = job.prompt(&transcript, None, &[], None);
+        let (prompt, _) = job.prompt(&transcript, None, &[], Vec::new());
         crate::llm::openai::OpenAi.build(&ollama, None, &prompt).body["max_tokens"]
             .as_u64()
             .expect("ollama caps the answer")
@@ -694,17 +694,17 @@ fn the_reply_language_anchor_is_the_last_line_and_follows_the_question_and_the_s
 
     let auto = crate::config::LlmConfig::default();
     let (ru, _) =
-        job(&auto, None).prompt(&transcript, Some("Почему вы ушли с прошлой работы?"), &[], None);
+        job(&auto, None).prompt(&transcript, Some("Почему вы ушли с прошлой работы?"), &[], Vec::new());
     assert!(ends_with(&ru, "Reply in Russian."), "Russian question, Auto:\n{}", ru.text);
 
-    let (en, _) = job(&auto, Some("How does the GC work?".into())).prompt(&transcript, None, &[], None);
+    let (en, _) = job(&auto, Some("How does the GC work?".into())).prompt(&transcript, None, &[], Vec::new());
     assert!(ends_with(&en, "Reply in English."), "English question, Auto:\n{}", en.text);
 
     let forced = crate::config::LlmConfig {
         answer_language: crate::config::AnswerLanguage::Ru,
         ..Default::default()
     };
-    let (f, _) = job(&forced, Some("How does the GC work?".into())).prompt(&transcript, None, &[], None);
+    let (f, _) = job(&forced, Some("How does the GC work?".into())).prompt(&transcript, None, &[], Vec::new());
     assert!(ends_with(&f, "Reply in Russian."), "English question but answer_language=Ru:\n{}", f.text);
 }
 
@@ -728,7 +728,7 @@ fn the_image_budget_follows_the_real_screenshot_not_the_intent() {
         started: Instant::now(),
         upto: 1,
         began: Instant::now(),
-        budget: Budget::local(1512),
+        budget: Budget::local(1800),
         fallback: None,
         image: true,
         typed: None,
@@ -736,13 +736,20 @@ fn the_image_budget_follows_the_real_screenshot_not_the_intent() {
         whole: false,
         cut: Arc::default(),
     };
-    let (with_image, _, _) = job.compose(job.budget, &transcript, None, "", true);
-    let (no_image, _, _) = job.compose(job.budget, &transcript, None, "", false);
+    let (with_image, _, _) = job.compose(job.budget, &transcript, None, "", 1);
+    let (no_image, _, _) = job.compose(job.budget, &transcript, None, "", 0);
+    let (two_images, _, _) = job.compose(job.budget, &transcript, None, "", 2);
     assert!(
         no_image.chars().count() > with_image.chars().count(),
         "a None grab must free the image budget back to the docs: no_image={}, with_image={}",
         no_image.chars().count(),
         with_image.chars().count()
+    );
+    assert!(
+        with_image.chars().count() > two_images.chars().count(),
+        "each extra screenshot reserves another image's worth of budget: one={}, two={}",
+        with_image.chars().count(),
+        two_images.chars().count()
     );
 }
 
@@ -938,7 +945,7 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
         whole: false,
         cut: Arc::default(),
     };
-    let (prompt, _) = job.prompt(&transcript, None, &[], None);
+    let (prompt, _) = job.prompt(&transcript, None, &[], Vec::new());
     let size = |p: &Prompt| p.system.chars().count() + p.text.chars().count();
     let small = prompt.local.as_deref().expect("a local variant");
     assert!(size(&prompt) > 40_000 && size(small) <= 7_884, "{} {}", size(&prompt), size(small));
@@ -975,7 +982,7 @@ fn a_huge_about_is_trimmed_so_a_local_model_still_fits() {
         whole: false,
         cut: Arc::default(),
     };
-    let (prompt, _) = job.prompt(&transcript, None, &[], None);
+    let (prompt, _) = job.prompt(&transcript, None, &[], Vec::new());
     assert!(
         prompt.system.chars().count() < llm.about.chars().count(),
         "a huge about is trimmed, not sent whole: {} chars",
@@ -1031,7 +1038,7 @@ async fn bench_hints() {
         let warm = Prompt {
             system: system.clone(),
             text: "hi".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };
@@ -1061,7 +1068,7 @@ async fn bench_hints() {
             let used = system.chars().count() + task.chars().count();
             let text =
                 tr.render_since(budget.transcript(used, llm.max_transcript_chars), Duration::ZERO);
-            let prompt = build_prompt(&system, &task, &text, "", None, None, "");
+            let prompt = build_prompt(&system, &task, &text, "", Vec::new(), None, "");
             let (tx, mut rx) = mpsc::channel(64);
             let t = Instant::now();
             let ask = router.ask(&prompt, false, tx);
@@ -1862,12 +1869,12 @@ fn prompt_carries_earlier_turns_oldest_first_before_the_transcript() {
         turn(AskKind::Hint, Some("what is a thread?"), "a light process"),
         turn(AskKind::Solve, None, "two pointers"),
     ];
-    let p = prompt_of("sys", "task", "[00:00:01] hi", &history, None);
+    let p = prompt_of("sys", "task", "[00:00:01] hi", &history, Vec::new());
     let at = |s: &str| p.text.find(s).unwrap_or_else(|| panic!("{s} missing in {}", p.text));
     assert!(at("what is a thread?") < at("a light process"));
     assert!(at("a light process") < at("two pointers"));
     assert!(at("two pointers") < at("[00:00:01] hi"));
-    let none = prompt_of("sys", "task", "[00:00:01] hi", &[], None);
+    let none = prompt_of("sys", "task", "[00:00:01] hi", &[], Vec::new());
     assert!(!none.text.contains("Earlier"), "{}", none.text);
 }
 
@@ -1876,12 +1883,12 @@ fn prompt_history_keeps_every_question_and_trims_the_old_answer() {
     let old = "o".repeat(HISTORY_CHARS);
     let history =
         [turn(AskKind::Hint, Some("old q"), &old), turn(AskKind::Hint, Some("new q"), "new a")];
-    let p = prompt_of("sys", "task", "t", &history, None);
+    let p = prompt_of("sys", "task", "t", &history, Vec::new());
     assert!(p.text.contains("new a"), "the newest answer is kept in full");
     assert!(p.text.contains("old q"), "the old question stays in the thread");
     assert!(!p.text.contains(&old), "the old answer that does not fit is trimmed, not kept whole");
     let failed = Turn { error: Some("boom".into()), ..turn(AskKind::Hint, Some("q"), "") };
-    let p = prompt_of("sys", "task", "t", &[failed], None);
+    let p = prompt_of("sys", "task", "t", &[failed], Vec::new());
     assert!(!p.text.contains("Earlier"), "a turn with no answer adds nothing");
 }
 
@@ -1889,7 +1896,7 @@ fn prompt_history_keeps_every_question_and_trims_the_old_answer() {
 fn a_long_newest_answer_is_shortened_not_dropped() {
     let long = format!("step one {}", "x".repeat(HISTORY_CHARS));
     let history = [turn(AskKind::Hint, Some("older"), "short"), turn(AskKind::Solve, None, &long)];
-    let p = prompt_of("sys", "task", "t", &history, None);
+    let p = prompt_of("sys", "task", "t", &history, Vec::new());
     assert!(p.text.contains("step one"), "the answer a follow-up is about must be there");
     assert!(p.text.chars().count() < HISTORY_CHARS + 400, "{}", p.text.chars().count());
 }
@@ -1902,7 +1909,7 @@ fn a_turn_too_long_to_fit_is_trimmed_but_its_question_still_comes() {
         turn(AskKind::Hint, Some("middle"), &huge),
         turn(AskKind::Hint, Some("newest"), "also kept"),
     ];
-    let p = prompt_of("sys", "task", "t", &history, None);
+    let p = prompt_of("sys", "task", "t", &history, Vec::new());
     assert!(
         p.text.contains("\"newest\"")
             && p.text.contains("\"oldest\"")
@@ -1917,19 +1924,20 @@ fn a_turn_too_long_to_fit_is_trimmed_but_its_question_still_comes() {
 #[test]
 fn a_cut_answer_says_so() {
     let cut = Turn { cut: true, ..turn(AskKind::Hint, Some("q"), "half an ans") };
-    let p = prompt_of("sys", "task", "t", &[cut], None);
+    let p = prompt_of("sys", "task", "t", &[cut], Vec::new());
     assert!(p.text.contains("half an ans") && p.text.contains("cut off"), "{}", p.text);
-    let whole = prompt_of("sys", "task", "t", &[turn(AskKind::Hint, None, "a")], None);
+    let whole = prompt_of("sys", "task", "t", &[turn(AskKind::Hint, None, "a")], Vec::new());
     assert!(!whole.text.contains("cut off"));
 }
 
 #[test]
 fn prompt_marks_empty_transcript_and_image() {
-    let p = prompt_of("sys", "task", "  ", &[], Some(vec![1]));
+    let p = prompt_of("sys", "task", "  ", &[], vec![vec![1]]);
     assert!(p.text.contains("(nothing transcribed yet)"));
     assert!(p.text.contains("screenshot"));
-    let q = prompt_of("sys", "task", "[00:00:01] hi", &[], None);
+    let q = prompt_of("sys", "task", "[00:00:01] hi", &[], Vec::new());
     assert!(q.text.contains("[00:00:01] hi"));
     assert!(!q.text.contains("screenshot"));
     assert_eq!(q.system, "sys");
 }
+

@@ -12,7 +12,7 @@ impl Dialect for Gemini {
     fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest {
         let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
         let mut parts = vec![json!({"text": prompt.text})];
-        if let Some(png) = &prompt.image_png {
+        for png in &prompt.images {
             parts.push(json!({"inline_data": {
                 "mime_type": "image/png",
                 "data": base64::engine::general_purpose::STANDARD.encode(png),
@@ -122,7 +122,7 @@ mod tests {
         let p = Prompt {
             system: "s".into(),
             text: "q".into(),
-            image_png: Some(vec![1]),
+            images: vec![vec![1]],
             max_tokens: None,
             local: None,
         };
@@ -143,11 +143,28 @@ mod tests {
     }
 
     #[test]
+    fn several_images_follow_the_text_as_their_own_parts() {
+        let p = Prompt {
+            system: "s".into(),
+            text: "q".into(),
+            images: vec![vec![1], vec![2]],
+            max_tokens: None,
+            local: None,
+        };
+        let r = Gemini.build(&cfg(), Some("secret"), &p);
+        let parts = &r.body["contents"][0]["parts"];
+        assert_eq!(parts[0]["text"], "q");
+        assert_eq!(parts[1]["inline_data"]["data"], "AQ==");
+        assert_eq!(parts[2]["inline_data"]["data"], "Ag==");
+        assert!(parts[3].is_null());
+    }
+
+    #[test]
     fn sampling_settings_join_the_generation_config_when_set() {
         let p = Prompt {
             system: "s".into(),
             text: "q".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };

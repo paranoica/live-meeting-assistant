@@ -11,17 +11,19 @@ pub struct OpenAi;
 impl Dialect for OpenAi {
     fn build(&self, cfg: &ProviderConfig, key: Option<&str>, prompt: &Prompt) -> HttpRequest {
         let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
-        let user = match &prompt.image_png {
-            Some(png) => json!([
-                {"type": "text", "text": prompt.text},
-                {"type": "image_url", "image_url": {
+        let user = if prompt.images.is_empty() {
+            json!(prompt.text)
+        } else {
+            let mut parts = vec![json!({"type": "text", "text": prompt.text})];
+            for png in &prompt.images {
+                parts.push(json!({"type": "image_url", "image_url": {
                     "url": format!(
                         "data:image/png;base64,{}",
                         base64::engine::general_purpose::STANDARD.encode(png)
                     )
-                }}
-            ]),
-            None => json!(prompt.text),
+                }}));
+            }
+            json!(parts)
         };
         let mut messages = Vec::new();
         if !prompt.system.is_empty() {
@@ -111,7 +113,7 @@ mod tests {
         let p = Prompt {
             system: "s".into(),
             text: "q".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };
@@ -128,7 +130,7 @@ mod tests {
         let p = Prompt {
             system: "s".into(),
             text: "q".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };
@@ -149,7 +151,7 @@ mod tests {
         let p = Prompt {
             system: String::new(),
             text: "q".into(),
-            image_png: None,
+            images: Vec::new(),
             max_tokens: None,
             local: None,
         };
@@ -169,7 +171,7 @@ mod tests {
         let p = Prompt {
             system: String::new(),
             text: "q".into(),
-            image_png: Some(vec![0xff]),
+            images: vec![vec![0xff]],
             max_tokens: None,
             local: None,
         };
@@ -181,6 +183,23 @@ mod tests {
         assert_eq!(user["content"][1]["image_url"]["url"], "data:image/png;base64,/w==");
         assert!(r.body.get("max_tokens").is_none());
         assert!(!r.headers.iter().any(|(k, _)| k == "authorization"));
+    }
+
+    #[test]
+    fn several_images_follow_the_text_in_order() {
+        let p = Prompt {
+            system: String::new(),
+            text: "q".into(),
+            images: vec![vec![0xff], vec![0x00]],
+            max_tokens: None,
+            local: None,
+        };
+        let r = OpenAi.build(&cfg(), Some("k"), &p);
+        let content = &r.body["messages"][0]["content"];
+        assert_eq!(content[0]["text"], "q");
+        assert_eq!(content[1]["image_url"]["url"], "data:image/png;base64,/w==");
+        assert_eq!(content[2]["image_url"]["url"], "data:image/png;base64,AA==");
+        assert!(content[3].is_null());
     }
 
     #[test]
