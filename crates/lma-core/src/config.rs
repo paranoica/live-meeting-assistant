@@ -404,7 +404,7 @@ pub struct WebConfig {
 
 impl Default for WebConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "auto".into(), port: 47615, tls: true }
+        Self { enabled: true, bind: "127.0.0.1".into(), port: 47615, tls: true }
     }
 }
 
@@ -941,6 +941,13 @@ mod tests {
         let text = "[[llm.providers]]\nname=\"a\"\nkind=\"openai\"\nmodel=\"m\"\n\
                     [[llm.providers]]\nname=\"a\"\nkind=\"gemini\"\nmodel=\"m\"\n";
         assert!(parse(text).unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn the_web_server_binds_loopback_by_default() {
+        assert_eq!(WebConfig::default().bind, "127.0.0.1");
+        assert_eq!(Config::default().web.bind, "127.0.0.1");
+        assert_eq!(parse("[web]\nbind = \"auto\"\n").unwrap().web.bind, "auto");
     }
 
     #[test]

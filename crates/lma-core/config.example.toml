@@ -114,7 +114,8 @@ stealth = true        # false gives the overlay an ordinary app id, so it shows 
 # phone asks to accept it the first time (compare the SHA-256 printed at start). With
 # tls = false the page is plain HTTP and anyone sniffing the network can read it.
 enabled = true
-bind = "auto"   # "auto" (LAN address; VPN, Docker and CGNAT skipped), "127.0.0.1", or an address
+bind = "127.0.0.1"   # loopback only by default; set "auto" to expose the page on the LAN
+                     # (LAN address; VPN, Docker and CGNAT skipped), or give a specific address
 port = 47615
 tls = true
 
