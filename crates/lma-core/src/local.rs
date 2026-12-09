@@ -423,7 +423,7 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
             std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
         })
         .unwrap_or_else(std::env::temp_dir)
-        .join("lma")
+        .join(crate::config::BRAND)
         .join("ollama.log");
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
