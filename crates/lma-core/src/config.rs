@@ -594,9 +594,12 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
             Err(e) => return Err(anyhow::anyhow!("{}: {e}", path.display())),
         };
-        if cfg.llm.providers.is_empty() {
-            cfg.llm.providers = builtin_providers();
+        let configured = std::mem::take(&mut cfg.llm.providers);
+        let mut seen = std::collections::HashSet::new();
+        for p in &configured {
+            anyhow::ensure!(seen.insert(&p.name), "provider {:?} is defined twice", p.name);
         }
+        cfg.llm.providers = overlay_on_builtins(configured);
         cfg.validate()?;
         Ok(cfg)
     }
@@ -694,6 +697,17 @@ impl Config {
         self.ordered_providers()?;
         Ok(())
     }
+}
+
+fn overlay_on_builtins(configured: Vec<ProviderConfig>) -> Vec<ProviderConfig> {
+    let mut out = builtin_providers();
+    for c in configured {
+        match out.iter_mut().find(|b| b.name == c.name) {
+            Some(slot) => *slot = c,
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 fn builtin_providers() -> Vec<ProviderConfig> {
@@ -862,6 +876,26 @@ mod tests {
         let ollama = p.last().unwrap();
         assert!(crate::local::is_ollama(ollama) && ollama.api_key_env.is_none(), "no key needed");
         assert_eq!(ollama.model, "gemma3:4b");
+    }
+
+    #[test]
+    fn a_config_provider_overlays_the_builtins_instead_of_replacing_them() {
+        let cfg = parse(
+            "[[llm.providers]]\nname = \"deepseek\"\nkind = \"openai\"\nmodel = \"deepseek-flash\"\n\
+             base_url = \"https://api.deepseek.com\"\nimages = true\n\
+             [[llm.providers]]\nname = \"ollama\"\nkind = \"openai\"\nmodel = \"gemma3:4b\"\n\
+             base_url = \"http://127.0.0.1:11434/v1\"\n",
+        )
+        .unwrap();
+        let names: Vec<&str> = cfg.llm.providers.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["claude", "openai", "gemini", "deepseek", "grok", "ollama"],
+            "the builtins survive; a config entry overlays its namesake"
+        );
+        let deepseek = cfg.llm.providers.iter().find(|p| p.name == "deepseek").unwrap();
+        assert_eq!(deepseek.model, "deepseek-flash", "the config entry overrides the builtin");
+        assert!(deepseek.images, "and carries its own images flag");
     }
 
     #[test]
