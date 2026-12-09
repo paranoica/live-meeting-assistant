@@ -23,6 +23,8 @@ pub enum Command {
     ReloadSpeech,
     Solve,
     SolveText(String),
+    AddShot,
+    ClearShots,
     Focus,
     Record,
     Auto,
@@ -71,6 +73,8 @@ impl Command {
             "summary" => Self::Summary,
             "reload-speech" => Self::ReloadSpeech,
             "solve" => Self::Solve,
+            "add-shot" | "shot" => Self::AddShot,
+            "clear-shots" => Self::ClearShots,
             "focus" => Self::Focus,
             "record" => Self::Record,
             "auto" => Self::Auto,
@@ -133,6 +137,8 @@ impl Command {
             Self::Summary => "summary",
             Self::ReloadSpeech => "reload-speech",
             Self::Solve | Self::SolveText(_) => "solve",
+            Self::AddShot => "add-shot",
+            Self::ClearShots => "clear-shots",
             Self::Focus => "focus",
             Self::Record => "record",
             Self::Auto => "auto",
@@ -321,9 +327,12 @@ mod tests {
         assert_eq!(Command::parse(&wire), q("что такое CAP?"), "the line comes back as it went");
         assert_eq!(Command::Ask.wire(), "ask");
         assert_eq!(Command::parse("solve"), Some(Command::Solve));
+        assert_eq!(Command::parse("shot"), Some(Command::AddShot), "the short alias works");
         for c in [
             Command::Ask,
             Command::Solve,
+            Command::AddShot,
+            Command::ClearShots,
             Command::Focus,
             Command::Record,
             Command::Auto,

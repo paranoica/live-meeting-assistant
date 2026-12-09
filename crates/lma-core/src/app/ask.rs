@@ -250,7 +250,7 @@ pub(super) async fn answer(
     router: &Router,
     transcript: &Mutex<Transcript>,
     left: &Left,
-    shot: impl std::future::Future<Output = Option<Vec<u8>>>,
+    shot: impl std::future::Future<Output = Vec<Vec<u8>>>,
     current: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), crate::llm::LlmError> {
     let llm = job.llm;
@@ -260,7 +260,7 @@ pub(super) async fn answer(
         hub.reading(true);
     }
     let history = if llm.remember { hub.snapshot().turns } else { Arc::default() };
-    let image = shot.await;
+    let images = shot.await;
     if job.image {
         hub.reading(false);
     }
@@ -272,9 +272,9 @@ pub(super) async fn answer(
         hub.answer_again(asked.as_deref());
     }
     let prefer_image =
-        matches!(job.kind, AskKind::Solve) && llm.solve_prefers_cloud && image.is_some();
+        matches!(job.kind, AskKind::Solve) && llm.solve_prefers_cloud && !images.is_empty();
     let (first, said) =
-        job.prompt(transcript, asked.as_deref(), &history, image.clone().into_iter().collect());
+        job.prompt(transcript, asked.as_deref(), &history, images.clone());
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
         let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);
@@ -303,7 +303,7 @@ pub(super) async fn answer(
         None => {
             let asked = job.question(transcript);
             let (prompt, again) =
-                job.prompt(transcript, asked.as_deref(), &history, image.into_iter().collect());
+                job.prompt(transcript, asked.as_deref(), &history, images);
             tracing::info!("the accurate text changed a term; asking again");
             hub.answer_again(again.question.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
@@ -316,10 +316,10 @@ pub(super) async fn answer(
 
 pub(super) async fn settle_and_shot(
     settle: impl std::future::Future<Output = ()>,
-    shot: impl std::future::Future<Output = Option<Vec<u8>>>,
-) -> Option<Vec<u8>> {
-    let (_, image) = tokio::join!(settle, shot);
-    image
+    shot: impl std::future::Future<Output = Vec<Vec<u8>>>,
+) -> Vec<Vec<u8>> {
+    let (_, images) = tokio::join!(settle, shot);
+    images
 }
 
 pub(super) async fn stream(

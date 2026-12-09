@@ -158,6 +158,7 @@ pub struct LlmConfig {
     pub solve_prefers_cloud: bool,
     pub hide_overlay_on_shot: bool,
     pub max_image_edge: u32,
+    pub max_screenshots: usize,
     pub providers: Vec<ProviderConfig>,
 
     #[serde(skip)]
@@ -365,6 +366,7 @@ impl Default for LlmConfig {
             solve_prefers_cloud: false,
             hide_overlay_on_shot: true,
             max_image_edge: 1568,
+            max_screenshots: 4,
             providers: Vec::new(),
             docs: crate::context::Docs::default(),
             profile: String::new(),
@@ -464,6 +466,8 @@ pub struct HotkeyConfig {
     pub watch_gnome: bool,
     pub ask: String,
     pub solve: String,
+    pub add_shot: String,
+    pub clear_shots: String,
     pub toggle: String,
     pub focus: String,
     pub record: String,
@@ -490,6 +494,8 @@ impl HotkeyConfig {
         Some(match id {
             "ask" => &self.ask,
             "solve" => &self.solve,
+            "add_shot" => &self.add_shot,
+            "clear_shots" => &self.clear_shots,
             "toggle" => &self.toggle,
             "focus" => &self.focus,
             "record" => &self.record,
@@ -515,6 +521,8 @@ impl HotkeyConfig {
         let slot = match id {
             "ask" => &mut self.ask,
             "solve" => &mut self.solve,
+            "add_shot" => &mut self.add_shot,
+            "clear_shots" => &mut self.clear_shots,
             "toggle" => &mut self.toggle,
             "focus" => &mut self.focus,
             "record" => &mut self.record,
@@ -546,6 +554,8 @@ impl Default for HotkeyConfig {
             watch_gnome: false,
             ask: "<Control><Alt>space".into(),
             solve: "<Control><Alt>s".into(),
+            add_shot: "<Control><Alt>a".into(),
+            clear_shots: String::new(),
             toggle: "<Control><Alt>h".into(),
             focus: "<Control><Alt>f".into(),
             record: "<Control><Alt>r".into(),
@@ -648,6 +658,10 @@ impl Config {
         );
         anyhow::ensure!(self.overlay.subtitle_lines <= 20, "overlay.subtitle_lines must be <= 20");
         anyhow::ensure!(self.llm.max_image_edge >= 64, "llm.max_image_edge must be >= 64");
+        anyhow::ensure!(
+            (1..=10).contains(&self.llm.max_screenshots),
+            "llm.max_screenshots must be between 1 and 10"
+        );
         let mut named = std::collections::HashSet::new();
         for name in &self.llm.order {
             anyhow::ensure!(named.insert(name), "llm.order names {name:?} twice");

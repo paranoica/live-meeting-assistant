@@ -21,12 +21,12 @@ async fn the_screenshot_is_grabbed_while_the_audio_settles() {
     let settle = async move { waiting.notified().await };
     let shot = async move {
         gate.notify_one();
-        Some(vec![7u8])
+        vec![vec![7u8]]
     };
     let out = tokio::time::timeout(Duration::from_secs(1), settle_and_shot(settle, shot))
         .await
         .expect("settle and the screenshot must run concurrently, not one after the other");
-    assert_eq!(out, Some(vec![7u8]));
+    assert_eq!(out, vec![vec![7u8]]);
 }
 
 use futures_util::StreamExt;
@@ -641,7 +641,7 @@ async fn a_typed_question_is_asked_instead_of_the_one_heard() {
         whole: false,
         cut: Arc::default(),
     };
-    answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+    answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await.unwrap();
     let body = got.lock().unwrap()[0].clone();
     assert!(
         body.contains("asks you directly") && body.contains("Как коротко объяснить CAP-теорему?"),
@@ -650,6 +650,46 @@ async fn a_typed_question_is_asked_instead_of_the_one_heard() {
     assert!(!body.contains("The question to answer now"), "not the heard one: {body}");
     assert!(body.contains("Почему вы ушли с прошлой работы?"), "the meeting goes along");
     assert_eq!(hub.snapshot().question.as_deref(), Some("Как коротко объяснить CAP-теорему?"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stack_of_screenshots_all_reach_the_request() {
+    let (router, got) = llm_server(0).await;
+    let hub = Hub::new(8);
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    transcript.lock().unwrap().confirm(1, Duration::from_secs(1), Some(Speaker::Them), Some("task"));
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(false)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    let llm = crate::config::LlmConfig::default();
+    let job = AskJob {
+        kind: AskKind::Solve,
+        find_question: false,
+        llm: &llm,
+        started: Instant::now(),
+        upto: 1,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: None,
+        image: true,
+        typed: None,
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
+    };
+    let staged = async { vec![vec![0xffu8], vec![0x00u8]] };
+    answer(job, &hub, &router, &transcript, &left, staged, &|| true).await.unwrap();
+    let body = got.lock().unwrap()[0].clone();
+    assert!(body.contains("data:image/png;base64,/w=="), "first staged shot missing: {body}");
+    assert!(body.contains("data:image/png;base64,AA=="), "second staged shot missing: {body}");
+    assert_eq!(
+        body.matches("data:image/png;base64,").count(),
+        2,
+        "both shots, no more no less: {body}"
+    );
 }
 
 #[test]
@@ -789,10 +829,10 @@ async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
         cut,
     };
     let cut = Arc::new(AtomicBool::new(false));
-    answer(ask(false, cut.clone()), &hub, &router, &transcript, &left, async { None }, &|| true)
+    answer(ask(false, cut.clone()), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
         .await
         .unwrap();
-    answer(ask(true, cut.clone()), &hub, &router, &transcript, &left, async { None }, &|| true)
+    answer(ask(true, cut.clone()), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
         .await
         .unwrap();
     let bodies = got.lock().unwrap().clone();
@@ -822,7 +862,7 @@ async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
         }
     }
     let job = AskJob { llm: &small, ..ask(true, cut.clone()) };
-    answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+    answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await.unwrap();
     assert!(cut.load(Ordering::Relaxed), "a meeting too long for the budget is marked cut");
 }
 
@@ -909,7 +949,7 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
             whole: false,
             cut: Arc::default(),
         };
-        answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await.unwrap();
+        answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await.unwrap();
         let body: serde_json::Value = serde_json::from_str(&got.lock().unwrap()[0]).unwrap();
         let text = |i: usize| body["messages"][i]["content"].as_str().unwrap().to_owned();
         let (system, user) = (text(0), text(1));
@@ -1191,7 +1231,7 @@ async fn speculate_on(
         whole: false,
         cut: Arc::default(),
     };
-    let result = answer(job, &hub, &router, &transcript, &left, async { None }, &|| true).await;
+    let result = answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await;
     assert!(result.is_ok(), "{result:?}");
     let s = hub.snapshot();
     let prompts = got.lock().unwrap().clone();
@@ -1263,6 +1303,7 @@ fn core(cfg: Config) -> Core {
         url: None,
         asking: None,
         ask_gen: Arc::default(),
+        shots: Arc::default(),
         session_from: Duration::ZERO,
         audio: None,
         feed,

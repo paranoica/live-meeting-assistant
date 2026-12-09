@@ -63,6 +63,8 @@ struct Core {
 
     ask_gen: Arc<AtomicU64>,
 
+    shots: Arc<Mutex<shots::ShotStack>>,
+
     session_from: Duration,
     audio: Option<AudioGuard>,
     feed: Feed,
@@ -245,6 +247,7 @@ pub async fn core(
         url,
         asking: None,
         ask_gen: Arc::new(AtomicU64::new(0)),
+        shots: Arc::default(),
         session_from: Duration::ZERO,
         audio,
         feed,
@@ -473,6 +476,8 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
     [
         s("ask", "Hint: answer the question just asked", &h.ask, Command::Ask),
         s("solve", "Solve the task on the screen", &h.solve, Command::Solve),
+        s("add_shot", "Add the current screen to the Solve stack", &h.add_shot, Command::AddShot),
+        s("clear_shots", "Drop the staged screenshots", &h.clear_shots, Command::ClearShots),
         s("toggle", "Show or hide the overlay", &h.toggle, Command::Toggle),
         s("focus", "Make the overlay clickable, or click-through again", &h.focus, Command::Focus),
         s("record", "Pause or resume listening", &h.record, Command::Record),
@@ -529,6 +534,8 @@ impl Core {
             h.abort();
         }
         self.ask_gen.fetch_add(1, Ordering::SeqCst);
+        self.shots.lock().expect("shots lock").clear();
+        self.hub.staged(0);
         if full {
             self.hub.reset_all();
         } else {
@@ -552,6 +559,15 @@ impl Core {
             Command::SolveText(text) => {
                 self.ask_typed(AskKind::Solve, Some(text), true);
                 "ok solving".into()
+            }
+            Command::AddShot => {
+                self.add_shot();
+                "ok shot".into()
+            }
+            Command::ClearShots => {
+                self.shots.lock().expect("shots lock").clear();
+                self.hub.status("screenshots cleared");
+                "ok cleared".into()
             }
             Command::Question(text) => {
                 self.ask_typed(
@@ -890,6 +906,32 @@ impl Core {
         self.ask_typed(kind, None, kind_may_shoot(kind, &self.cfg.llm));
     }
 
+    fn add_shot(&mut self) {
+        if !self.cfg.llm.screenshot {
+            return;
+        }
+        let Some(portal) = self.portal.clone() else {
+            return;
+        };
+        let ui = self.shell.clone();
+        let llm = self.cfg.llm.clone();
+        let shots = self.shots.clone();
+        let hub = self.hub.clone();
+        let cap = self.cfg.llm.max_screenshots;
+        tokio::spawn(async move {
+            let edge = llm.max_image_edge;
+            if let Some(png) = grab_screen(&portal, ui.as_ref(), edge, llm.hide_overlay_on_shot).await
+            {
+                let n = {
+                    let mut s = shots.lock().expect("shots lock");
+                    s.push(png, cap);
+                    s.len()
+                };
+                hub.staged(n);
+            }
+        });
+    }
+
     fn ask_typed(&mut self, kind: AskKind, typed: Option<String>, may_shoot: bool) {
         if let Some(h) = self.asking.take() {
             h.abort();
@@ -904,6 +946,7 @@ impl Core {
         let transcript = self.transcript.clone();
         let ui = self.shell.clone();
         let portal = self.portal.clone();
+        let shots = self.shots.clone();
         let llm = self.cfg.llm.clone();
         let (budget, fallback) = budgets(&self.cfg, &self.windows.lock().expect("windows lock"));
         let started = self.feed.started;
@@ -931,21 +974,32 @@ impl Core {
             }
             let upto = last_id.load(Ordering::SeqCst);
             let will_shoot = may_shoot && llm.screenshot && router.wants_image();
+            let staged =
+                if router.wants_image() { shots.lock().expect("shots lock").take() } else { Vec::new() };
+            let has_staged = !staged.is_empty();
+            if has_staged {
+                hub.staged(0);
+            }
             let shot = async {
+                if has_staged {
+                    return staged;
+                }
                 if !will_shoot {
-                    return None;
+                    return Vec::new();
                 }
                 match portal.as_ref() {
                     Some(conn) => {
                         grab_screen(conn, ui.as_ref(), llm.max_image_edge, llm.hide_overlay_on_shot)
                             .await
+                            .into_iter()
+                            .collect()
                     }
-                    None => None,
+                    None => Vec::new(),
                 }
             };
             let captured =
                 settle_and_shot(settle(&left, upto, llm.wait_for, began + SETTLE_LIMIT), shot);
-            let image = will_shoot;
+            let image = will_shoot || has_staged;
             let job = AskJob {
                 kind,
                 find_question,
@@ -993,6 +1047,7 @@ impl Core {
 
 mod ask;
 mod lanes;
+mod shots;
 #[cfg(test)]
 mod tests;
 

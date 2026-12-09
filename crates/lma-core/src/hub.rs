@@ -68,6 +68,7 @@ pub struct ViewState {
     pub provider: Option<String>,
     pub status: String,
     pub reading: bool,
+    pub staged: usize,
     pub error: Option<String>,
     pub kind: Option<AskKind>,
 
@@ -111,6 +112,7 @@ pub enum Update {
     AnswerEnd,
     Status { text: String },
     Reading { on: bool },
+    Staged { n: usize },
     Error { text: String },
     Boot { boot: Option<Boot> },
 }
@@ -361,6 +363,10 @@ impl Hub {
 
     pub fn reading(&self, on: bool) {
         self.apply(Update::Reading { on }, |s| s.reading = on);
+    }
+
+    pub fn staged(&self, n: usize) {
+        self.apply(Update::Staged { n }, |s| s.staged = n);
     }
 
     pub fn boot(&self, stage: &str, pct: u8) {
