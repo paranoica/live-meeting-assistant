@@ -246,6 +246,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Минимум фраз<span class="help" data-tip="Сколько реплик минимум должно быть в окне, чтобы простая подсказка сработала.">?</span></div></div><div class="ct"><div class="seg" data-set="hint_window_min_segments"><button aria-pressed="false">1</button><button aria-pressed="false">2</button><button aria-pressed="true">3</button><button aria-pressed="false">4</button><button aria-pressed="false">5</button></div></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Прикладывать скриншот экрана<span class="help" data-tip="ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot" checked><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Скриншот и для подсказок<span class="help" data-tip="По умолчанию снимок экрана уходит только в «Решить». Включите, если хотите, чтобы ИИ видел экран и в подсказках — это медленнее.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="screenshot_on_hint"><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li"><div class="ld"><div class="t">Кадров в стеке<span class="help" data-tip="Сколько снимков экрана можно накопить и отправить в «Решить» одним запросом. Добавляйте кадры клавишей (Ctrl+Alt+A), отправляйте «Решить».">?</span></div></div><div class="ct"><div class="seg" data-set="max_screenshots"><button aria-pressed="false">1</button><button aria-pressed="false">2</button><button aria-pressed="false">3</button><button aria-pressed="true">4</button><button aria-pressed="false">5</button></div></div></div>
           <div class="li tap" data-sw><div class="ld"><div class="t">Помнить предыдущие вопросы<span class="help" data-tip="Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="remember" checked><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
@@ -348,6 +349,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Ответ по разговору</div></div><div class="ct" data-keyids="ask" data-keys="Ctrl+Alt+Space"></div></div>
           <div class="li"><div class="ld"><div class="t">Ввести вопрос</div></div><div class="ct" data-keyids="question" data-keys="Ctrl+Alt+Return"></div></div>
           <div class="li"><div class="ld"><div class="t">Решить с экрана</div></div><div class="ct" data-keyids="solve" data-keys="Ctrl+Alt+S"></div></div>
+          <div class="li"><div class="ld"><div class="t">Добавить кадр в стек</div></div><div class="ct" data-keyids="add_shot" data-keys="Ctrl+Alt+A"></div></div>
+          <div class="li"><div class="ld"><div class="t">Очистить стек кадров</div></div><div class="ct" data-keyids="clear_shots" data-keys=""></div></div>
           <div class="li"><div class="ld"><div class="t">Запись / пауза</div></div><div class="ct" data-keyids="record" data-keys="Ctrl+Alt+R"></div></div>
           <div class="li"><div class="ld"><div class="t">Показать / скрыть</div></div><div class="ct" data-keyids="toggle" data-keys="Ctrl+Alt+H"></div></div>
           <div class="li"><div class="ld"><div class="t">Фокус на окно</div></div><div class="ct" data-keyids="focus" data-keys="Ctrl+Alt+F"></div></div>
@@ -466,6 +469,8 @@ var DICT={
   "Сколько последних секунд разговора берёт простая подсказка (Ctrl+Alt+Space), когда сама ищет последний вопрос.":"How many of the last seconds of the call a plain hint (Ctrl+Alt+Space) scans when it looks for the last question on its own.",
   "Сколько реплик минимум должно быть в окне, чтобы простая подсказка сработала.":"The fewest lines the window must hold for a plain hint to fire.",
   "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
+  "Кадров в стеке":"Screenshots in stack","Сколько снимков экрана можно накопить и отправить в «Решить» одним запросом. Добавляйте кадры клавишей (Ctrl+Alt+A), отправляйте «Решить».":"How many screenshots you can collect and send to Solve in one request. Add frames with the key (Ctrl+Alt+A), then run Solve.",
+  "Добавить кадр в стек":"Add a frame to the stack","Очистить стек кадров":"Clear the frame stack",
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
   "Язык ответов":"Answer language","Формат ответа":"Answer format","Источник промпта":"Prompt source",
   "Резюме":"Résumé","Компания и продукт":"Company & product",
@@ -687,6 +692,7 @@ renderKeys("linux");
     var ctx=q('[data-set=context_secs]'); if(ctx&&d.context_secs!=null){setDrop(ctx,CTX_IDX[d.context_secs]!=null?CTX_IDX[d.context_secs]:0);}
     var hw=q('[data-set=hint_window_secs]'); if(hw&&d.hint_window_secs!=null){setDrop(hw,HW_IDX[d.hint_window_secs]!=null?HW_IDX[d.hint_window_secs]:2);}
     var hs=q('[data-set=hint_window_min_segments]'); if(hs&&d.hint_window_min_segments!=null){setSeg(hs,Math.max(0,Math.min(4,(d.hint_window_min_segments|0)-1)));}
+    var ms=q('[data-set=max_screenshots]'); if(ms&&d.max_screenshots!=null){setSeg(ms,Math.max(0,Math.min(4,(d.max_screenshots|0)-1)));}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
     var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
     var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
@@ -786,6 +792,7 @@ renderKeys("linux");
     if(touched.context_secs){var ctx=q('[data-set=context_secs]'); if(ctx&&ctx.selectedIndex>=0)o.context_secs=IDX_CTX[ctx.selectedIndex];}
     if(touched.hint_window_secs){var hw=q('[data-set=hint_window_secs]'); if(hw&&hw.selectedIndex>=0)o.hint_window_secs=IDX_HW[hw.selectedIndex];}
     if(touched.hint_window_min_segments){var hs=q('[data-set=hint_window_min_segments]'); if(hs)o.hint_window_min_segments=Math.max(0,segIdx(hs))+1;}
+    if(touched.max_screenshots){var ms=q('[data-set=max_screenshots]'); if(ms)o.max_screenshots=Math.max(0,segIdx(ms))+1;}
     ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
     if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
     if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
@@ -998,7 +1005,7 @@ renderKeys("linux");
     inp.addEventListener("blur",function(){done(false);});
   });
   ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
-  [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"],['[data-set=hint_window_min_segments]',"hint_window_min_segments"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"],['[data-set=hint_window_min_segments]',"hint_window_min_segments"],['[data-set=max_screenshots]',"max_screenshots"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"],['[data-set=hint_window_secs]',"hint_window_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});
   var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});

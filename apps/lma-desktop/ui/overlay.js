@@ -721,11 +721,18 @@
       if (k && map[cmd]) k.textContent = map[cmd];
     });
   }
+  function renderShots() {
+    var b = document.querySelector(".seg.solve .shots");
+    if (!b) return;
+    var n = (s && s.staged) || 0;
+    b.textContent = n;
+    b.hidden = n < 1;
+  }
   function fullRender() {
     if (!s) return;
     document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
     applyHotkeys(s.hotkeys);
-    renderSubs(); renderAnswers(); updateEmpty(); tick();
+    renderSubs(); renderAnswers(); renderShots(); updateEmpty(); tick();
   }
 
   function emptyState(st) {
@@ -793,6 +800,7 @@
       case "answer_end": if (s) { s.answering = false; renderAnswerBody(); } return;
       case "status": if (s) { s.status = u.text; } return;
       case "reading": if (s) { s.reading = u.on; renderAnswerBody(); } return;
+      case "staged": if (s) { s.staged = u.n; renderShots(); } return;
       case "error": if (s) { s.error = u.text; s.answering = false; renderAnswerBody(); } return;
       case "boot": applyBoot(u.boot); return;
     }

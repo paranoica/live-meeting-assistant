@@ -566,7 +566,7 @@ impl Core {
             }
             Command::ClearShots => {
                 self.shots.lock().expect("shots lock").clear();
-                self.hub.status("screenshots cleared");
+                self.hub.staged(0);
                 "ok cleared".into()
             }
             Command::Question(text) => {
@@ -907,7 +907,7 @@ impl Core {
     }
 
     fn add_shot(&mut self) {
-        if !self.cfg.llm.screenshot {
+        if !self.cfg.llm.screenshot || !self.router.wants_image() {
             return;
         }
         let Some(portal) = self.portal.clone() else {
@@ -974,8 +974,11 @@ impl Core {
             }
             let upto = last_id.load(Ordering::SeqCst);
             let will_shoot = may_shoot && llm.screenshot && router.wants_image();
-            let staged =
-                if router.wants_image() { shots.lock().expect("shots lock").take() } else { Vec::new() };
+            let staged = if use_staged(kind, router.wants_image()) {
+                shots.lock().expect("shots lock").take()
+            } else {
+                Vec::new()
+            };
             let has_staged = !staged.is_empty();
             if has_staged {
                 hub.staged(0);

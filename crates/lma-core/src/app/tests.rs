@@ -652,6 +652,13 @@ async fn a_typed_question_is_asked_instead_of_the_one_heard() {
     assert_eq!(hub.snapshot().question.as_deref(), Some("Как коротко объяснить CAP-теорему?"));
 }
 
+#[test]
+fn only_solve_spends_the_staged_screenshots() {
+    assert!(use_staged(AskKind::Solve, true));
+    assert!(!use_staged(AskKind::Hint, true), "a hint leaves the stack for a later solve");
+    assert!(!use_staged(AskKind::Solve, false), "no image-capable provider, no point sending them");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stack_of_screenshots_all_reach_the_request() {
     let (router, got) = llm_server(0).await;

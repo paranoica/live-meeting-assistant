@@ -23,6 +23,7 @@ pub struct Settings {
     pub remember: Option<bool>,
     pub screenshot: Option<bool>,
     pub screenshot_on_hint: Option<bool>,
+    pub max_screenshots: Option<usize>,
 
     #[serde(flatten)]
     pub answers: Answers,
@@ -197,6 +198,7 @@ impl Settings {
         set(&mut llm.remember, self.remember.as_ref());
         set(&mut llm.screenshot, self.screenshot.as_ref());
         set(&mut llm.screenshot_on_hint, self.screenshot_on_hint.as_ref());
+        set(&mut llm.max_screenshots, self.max_screenshots.as_ref());
         self.answers.apply(llm);
 
         match self.profile.as_ref().and_then(|p| self.profiles.get(p).map(|a| (p, a))) {

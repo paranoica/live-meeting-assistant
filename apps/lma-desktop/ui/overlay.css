@@ -42,6 +42,8 @@ html,body{margin:0;height:100%;background:transparent;color:var(--fg);font-famil
 .seg.rec.paused .bars{display:none}
 @keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 .seg.hint .ic{color:var(--accent)} .seg.solve .ic{color:var(--solve)}
+.seg.solve .shots{position:absolute;top:3px;right:5px;z-index:3;min-width:15px;height:15px;padding:0 3px;box-sizing:border-box;border-radius:8px;background:var(--solve);color:#1a1205;font-size:10px;font-weight:700;line-height:15px;text-align:center}
+.seg.solve .shots[hidden]{display:none}
 .seg .lab{display:flex;flex-direction:column;line-height:1.15}
 .seg .lab .t{font-size:13.5px;font-weight:500}
 .seg.rec .t{font-family:var(--mono);letter-spacing:.02em}

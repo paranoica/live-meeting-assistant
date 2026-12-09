@@ -224,6 +224,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "hint_window_min_segments": cfg.llm.hint_window_min_segments,
         "screenshot": cfg.llm.screenshot,
         "screenshot_on_hint": cfg.llm.screenshot_on_hint,
+        "max_screenshots": cfg.llm.max_screenshots,
         "remember": cfg.llm.remember,
         "save_sessions": cfg.session.save,
         "record_sound": cfg.session.sound,
@@ -316,6 +317,10 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     }
     if let Some(b) = v.get("screenshot_on_hint").and_then(Value::as_bool) {
         s.screenshot_on_hint = (b != base.llm.screenshot_on_hint).then_some(b);
+    }
+    if let Some(n) = v.get("max_screenshots").and_then(Value::as_u64) {
+        let n = (n as usize).clamp(1, 10);
+        s.max_screenshots = (n != base.llm.max_screenshots).then_some(n);
     }
     if let Some(b) = v.get("remember").and_then(Value::as_bool) {
         s.remember = (b != base.llm.remember).then_some(b);
@@ -737,6 +742,7 @@ mod tests {
             "hint_window_min_segments": base.llm.hint_window_min_segments + 1,
             "screenshot": !base.llm.screenshot,
             "screenshot_on_hint": !base.llm.screenshot_on_hint,
+            "max_screenshots": base.llm.max_screenshots + 1,
             "remember": !base.llm.remember,
             "save_sessions": !base.session.save,
             "record_sound": !base.session.sound,
@@ -751,6 +757,7 @@ mod tests {
         assert_eq!(s.hint_window_min_segments, Some(base.llm.hint_window_min_segments + 1));
         assert_eq!(s.screenshot, Some(!base.llm.screenshot));
         assert_eq!(s.screenshot_on_hint, Some(!base.llm.screenshot_on_hint));
+        assert_eq!(s.max_screenshots, Some(base.llm.max_screenshots + 1));
         assert_eq!(s.remember, Some(!base.llm.remember));
         assert_eq!(s.save_sessions, Some(!base.session.save));
         assert_eq!(s.record_sound, Some(!base.session.sound));
@@ -764,6 +771,7 @@ mod tests {
             "hint_window_min_segments": base.llm.hint_window_min_segments,
             "screenshot": base.llm.screenshot,
             "screenshot_on_hint": base.llm.screenshot_on_hint,
+            "max_screenshots": base.llm.max_screenshots,
             "remember": base.llm.remember,
             "save_sessions": base.session.save,
             "record_sound": base.session.sound,

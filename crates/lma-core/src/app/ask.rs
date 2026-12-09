@@ -615,6 +615,10 @@ pub(super) fn kind_may_shoot(kind: AskKind, llm: &crate::config::LlmConfig) -> b
     matches!(kind, AskKind::Solve) || (matches!(kind, AskKind::Hint) && llm.screenshot_on_hint)
 }
 
+pub(super) fn use_staged(kind: AskKind, wants_image: bool) -> bool {
+    matches!(kind, AskKind::Solve) && wants_image
+}
+
 pub fn build_prompt(
     system: &str,
     task: &str,
