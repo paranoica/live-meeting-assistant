@@ -280,6 +280,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Кто вы и как отвечать<span class="help" data-tip="Кто вы и как вам отвечать: имя, роль, опыт, предпочтения. ИИ учитывает это, когда отвечает за вас.">?</span></div></div><div class="ct"><button class="btn" data-aboutbtn><span class="ic" data-i="user"></span>Заполнить…</button></div></div>
           <div class="li"><div class="ld"><div class="t">Компания и продукт<span class="help" data-tip="Документ о компании и продукте в PDF. На него ИИ опирается в ответах про компанию.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="client"></span><button class="btn" data-pickdoc="client">Выбрать файл…</button></div></div>
           <div class="li"><div class="ld"><div class="t">Заметки к созвону<span class="help" data-tip="Заметки к этому созвону: факты, цифры, напоминания. ИИ учитывает их по ходу разговора.">?</span></div></div><div class="ct"><button class="btn" data-notesbtn><span class="ic" data-i="chat"></span>Открыть…</button></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Умная выборка из документов<span class="help" data-tip="Когда резюме или документ о компании длиннее, чем влезает в запрос, ИИ получает куски, самые близкие к вопросу, а не первые страницы. Нужна локальная модель эмбеддингов в Ollama. На коротком документе ничего не меняет.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="rag"><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="li"><div class="ld"><div class="t">Модель эмбеддингов<span class="help" data-tip="Какая модель Ollama оценивает близость кусков документа к вопросу. Сначала скачайте её: ollama pull nomic-embed-text.">?</span></div></div><div class="ct"><input class="inp" data-set="embed_model" placeholder="nomic-embed-text" style="max-width:220px"></div></div>
         </div></div>
         <div class="grp"><div class="gcap">Системный промпт</div><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник промпта<span class="help" data-tip="Системный промпт собирается автоматически. Вариант «Свой» вы пишете сами.">?</span></div></div><div class="ct"><div class="seg" data-prompt><button aria-pressed="true">Системный</button><button aria-pressed="false">Свой</button></div></div></div>
@@ -493,6 +495,9 @@ var DICT={
   "Сбросить":"Reset","О себе…":"About me…","Заметки…":"Notes…","Выбрать файл…":"Choose file…","Добавить":"Add",
   "Контекст":"Context","Как отвечать":"How to answer","Системный промпт":"System prompt",
   "Кто вы и как отвечать":"Who you are & how to answer","Заметки к созвону":"Notes for the call","Длина ответа":"Answer length","Тон ответа":"Answer tone",
+  "Умная выборка из документов":"Smart retrieval from documents","Модель эмбеддингов":"Embedding model",
+  "Когда резюме или документ о компании длиннее, чем влезает в запрос, ИИ получает куски, самые близкие к вопросу, а не первые страницы. Нужна локальная модель эмбеддингов в Ollama. На коротком документе ничего не меняет.":"When your CV or company document is longer than fits in the request, the AI gets the parts closest to the question instead of the first pages. Needs a local embedding model in Ollama. On a short document it changes nothing.",
+  "Какая модель Ollama оценивает близость кусков документа к вопросу. Сначала скачайте её: ollama pull nomic-embed-text.":"Which Ollama model scores how close the document parts are to the question. Pull it first: ollama pull nomic-embed-text.",
   "Нейтральный":"Neutral","Живой":"Lively","Сухой":"Dry","Напористый":"Assertive",
   "Нейтральный: как сейчас. Живой: теплее, как в живой речи. Сухой: только по делу, без смягчений. Напористый: уверенно, с позиции силы.":"Neutral: as it is now. Lively: warmer, closer to real speech. Dry: just the point, no softening. Assertive: confident, from a position of strength.",
   "Заполнить…":"Fill in…","Открыть…":"Open…","Коротко":"Short","Обычно":"Normal","Подробно":"Detailed",
@@ -696,7 +701,8 @@ renderKeys("linux");
     var hw=q('[data-set=hint_window_secs]'); if(hw&&d.hint_window_secs!=null){setDrop(hw,HW_IDX[d.hint_window_secs]!=null?HW_IDX[d.hint_window_secs]:2);}
     var hs=q('[data-set=hint_window_min_segments]'); if(hs&&d.hint_window_min_segments!=null){setSeg(hs,Math.max(0,Math.min(4,(d.hint_window_min_segments|0)-1)));}
     var ms=q('[data-set=max_screenshots]'); if(ms&&d.max_screenshots!=null){setSeg(ms,Math.max(0,Math.min(4,(d.max_screenshots|0)-1)));}
-    ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    ["screenshot","screenshot_on_hint","rag","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    var em=q('[data-set=embed_model]'); if(em&&d.embed_model!=null){em.value=d.embed_model;}
     var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
     var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
     var sdr=q('[data-set=show_drafts]'); if(sdr&&d.show_drafts!=null){sdr.checked=!!d.show_drafts;}
@@ -796,7 +802,8 @@ renderKeys("linux");
     if(touched.hint_window_secs){var hw=q('[data-set=hint_window_secs]'); if(hw&&hw.selectedIndex>=0)o.hint_window_secs=IDX_HW[hw.selectedIndex];}
     if(touched.hint_window_min_segments){var hs=q('[data-set=hint_window_min_segments]'); if(hs)o.hint_window_min_segments=Math.max(0,segIdx(hs))+1;}
     if(touched.max_screenshots){var ms=q('[data-set=max_screenshots]'); if(ms)o.max_screenshots=Math.max(0,segIdx(ms))+1;}
-    ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    ["screenshot","screenshot_on_hint","rag","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    if(touched.embed_model){var em=q('[data-set=embed_model]'); if(em)o.embed_model=em.value.trim();}
     if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
     if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
     if(touched.show_drafts){var sdr=q('[data-set=show_drafts]'); if(sdr)o.show_drafts=!!sdr.checked;}
@@ -1007,7 +1014,8 @@ renderKeys("linux");
     inp.addEventListener("keydown",function(e){if(e.key==="Enter")done(true);else if(e.key==="Escape")done(false);});
     inp.addEventListener("blur",function(){done(false);});
   });
-  ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
+  ["screenshot","screenshot_on_hint","rag","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
+  var emEl=q('[data-set=embed_model]'); if(emEl)emEl.addEventListener("input",function(){if(loading)return;touched.embed_model=true;push();});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"],['[data-set=hint_window_min_segments]',"hint_window_min_segments"],['[data-set=max_screenshots]',"max_screenshots"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"],['[data-set=hint_window_secs]',"hint_window_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});

@@ -66,6 +66,7 @@ struct Core {
 
     shots: Arc<Mutex<shots::ShotStack>>,
     probing: Arc<AtomicBool>,
+    rag: Arc<crate::rag::Store>,
 
     session_from: Duration,
     audio: Option<AudioGuard>,
@@ -251,6 +252,7 @@ pub async fn core(
         ask_gen: Arc::new(AtomicU64::new(0)),
         shots: Arc::default(),
         probing: Arc::default(),
+        rag: Arc::default(),
         session_from: Duration::ZERO,
         audio,
         feed,
@@ -516,6 +518,72 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
 
 fn auto_available(cfg: &Config) -> bool {
     cfg.stt.engine != "placeholder"
+}
+
+async fn focus_docs(
+    rag: &crate::rag::Store,
+    llm: &mut crate::config::LlmConfig,
+    transcript: &Mutex<crate::transcript::Transcript>,
+    budget_docs: usize,
+    typed: Option<&str>,
+) {
+    if !llm.rag || llm.embed_model.trim().is_empty() || budget_docs == 0 {
+        return;
+    }
+    let Some(root) = llm
+        .providers
+        .iter()
+        .find(|p| crate::local::is_ollama(p))
+        .and_then(crate::local::api_root)
+    else {
+        return;
+    };
+    let query = match typed {
+        Some(q) => q.to_owned(),
+        None => {
+            let tr = transcript.lock().expect("transcript lock");
+            tr.last_question_windowed(
+                u64::from(llm.hint_window_secs),
+                llm.hint_window_min_segments,
+            )
+            .map(str::to_owned)
+            .unwrap_or_else(|| tr.last_words(8))
+        }
+    };
+    if query.trim().is_empty() {
+        return;
+    }
+    let model = llm.embed_model.clone();
+    let cv = llm.docs.cv.clone();
+    let client = llm.docs.client.clone();
+    let cv_big = cv.chars().count() > budget_docs;
+    let client_big = client.chars().count() > budget_docs;
+    if !cv_big && !client_big {
+        return;
+    }
+    let Some(qvec) = crate::rag::embed(&root, &model, std::slice::from_ref(&query))
+        .await
+        .ok()
+        .and_then(|v| v.into_iter().next())
+    else {
+        return;
+    };
+    if cv_big
+        && let Some(e) = rag.embedded(&root, &model, &cv, crate::rag::CHUNK_CHARS).await
+    {
+        let r = crate::rag::rank(&e, &qvec, budget_docs);
+        if !r.is_empty() {
+            llm.docs.cv = r;
+        }
+    }
+    if client_big
+        && let Some(e) = rag.embedded(&root, &model, &client, crate::rag::CHUNK_CHARS).await
+    {
+        let r = crate::rag::rank(&e, &qvec, budget_docs);
+        if !r.is_empty() {
+            llm.docs.client = r;
+        }
+    }
 }
 
 fn start_audio(cfg: &Config, feed: Feed) -> anyhow::Result<AudioGuard> {
@@ -984,7 +1052,8 @@ impl Core {
         let ui = self.shell.clone();
         let portal = self.portal.clone();
         let shots = self.shots.clone();
-        let llm = self.cfg.llm.clone();
+        let rag = self.rag.clone();
+        let mut llm = self.cfg.llm.clone();
         let (budget, fallback) = budgets(&self.cfg, &self.windows.lock().expect("windows lock"));
         let started = self.feed.started;
         let journal = self.feed.journal.clone();
@@ -1010,6 +1079,7 @@ impl Core {
                 }
             }
             let upto = last_id.load(Ordering::SeqCst);
+            focus_docs(&rag, &mut llm, &transcript, budget.docs, typed.as_deref()).await;
             let will_shoot = may_shoot && llm.screenshot && router.wants_image();
             let staged = if use_staged(kind, router.wants_image()) {
                 shots.lock().expect("shots lock").take()

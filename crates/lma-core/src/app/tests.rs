@@ -1312,6 +1312,7 @@ fn core(cfg: Config) -> Core {
         ask_gen: Arc::default(),
         shots: Arc::default(),
         probing: Arc::default(),
+        rag: Arc::default(),
         session_from: Duration::ZERO,
         audio: None,
         feed,

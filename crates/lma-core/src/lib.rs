@@ -13,6 +13,7 @@ pub mod local;
 pub mod md;
 pub mod portal;
 pub mod presets;
+pub mod rag;
 pub mod session;
 pub mod settings;
 pub mod setup;

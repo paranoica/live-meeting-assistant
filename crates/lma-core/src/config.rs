@@ -159,6 +159,8 @@ pub struct LlmConfig {
     pub hide_overlay_on_shot: bool,
     pub max_image_edge: u32,
     pub max_screenshots: usize,
+    pub rag: bool,
+    pub embed_model: String,
     pub providers: Vec<ProviderConfig>,
 
     #[serde(skip)]
@@ -367,6 +369,8 @@ impl Default for LlmConfig {
             hide_overlay_on_shot: true,
             max_image_edge: 1568,
             max_screenshots: 4,
+            rag: false,
+            embed_model: "nomic-embed-text".to_owned(),
             providers: Vec::new(),
             docs: crate::context::Docs::default(),
             profile: String::new(),
@@ -661,6 +665,10 @@ impl Config {
         anyhow::ensure!(
             (1..=10).contains(&self.llm.max_screenshots),
             "llm.max_screenshots must be between 1 and 10"
+        );
+        anyhow::ensure!(
+            !self.llm.rag || !self.llm.embed_model.trim().is_empty(),
+            "llm.embed_model must be set when llm.rag is on"
         );
         let mut named = std::collections::HashSet::new();
         for name in &self.llm.order {
