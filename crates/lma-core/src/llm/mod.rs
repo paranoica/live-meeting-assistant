@@ -23,6 +23,16 @@ pub struct Prompt {
     pub local: Option<Box<Prompt>>,
 }
 
+pub const SCREENSHOT_NOTE: &str =
+    "\nThe attached image is a screenshot of the participant's screen right now.\n";
+
+impl Prompt {
+    pub fn strip_image(&mut self) {
+        self.image_png = None;
+        self.text = self.text.replace(SCREENSHOT_NOTE, "");
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
@@ -210,7 +220,7 @@ impl Router {
                 _ => prompt.clone(),
             };
             if !cfg.images {
-                prompt.image_png = None;
+                prompt.strip_image();
             }
             match self.stream_one(cfg, key.as_deref(), &prompt, &tx).await {
                 Ok(()) => return Ok(()),
@@ -420,6 +430,21 @@ fn redact(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_image_drops_the_screenshot_and_its_sentence() {
+        let mut p = Prompt {
+            system: "sys".into(),
+            text: format!("task\n\ntranscript{SCREENSHOT_NOTE}\ntail"),
+            image_png: Some(vec![1, 2, 3]),
+            max_tokens: None,
+            local: None,
+        };
+        p.strip_image();
+        assert!(p.image_png.is_none());
+        assert!(!p.text.contains("screenshot"), "the screenshot sentence stayed: {:?}", p.text);
+        assert!(p.text.contains("task") && p.text.contains("transcript") && p.text.contains("tail"));
+    }
 
     #[test]
     fn error_message_prefers_nested_message() {

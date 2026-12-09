@@ -130,6 +130,7 @@ impl AskJob<'_> {
         transcript: &Mutex<Transcript>,
         asked: Option<&str>,
         earlier: &str,
+        has_image: bool,
     ) -> (String, String, Said) {
         let llm = self.llm;
         let auto = llm.answer_language == crate::config::AnswerLanguage::Auto;
@@ -145,7 +146,7 @@ impl AskJob<'_> {
         let fixed = task.chars().count()
             + earlier.chars().count()
             + Budget::FRAME
-            + if self.image { Budget::IMAGE } else { 0 };
+            + if has_image { Budget::IMAGE } else { 0 };
         let longest_doc =
             llm.docs.cv.trim().chars().count().max(llm.docs.client.trim().chars().count());
         let mut docs = budget.docs.min(longest_doc);
@@ -177,15 +178,16 @@ impl AskJob<'_> {
         image: Option<Vec<u8>>,
     ) -> (Prompt, Said) {
         let earlier = render_history(history, self.budget.history);
+        let has_image = image.is_some();
         let format = self.llm.answer_format;
         let cap = Some(answer_budget(self.kind, format, self.budget.total.is_some()));
         let tail = self.reply_tail(transcript, asked);
-        let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier);
+        let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier, has_image);
         let mut prompt = build_prompt(&system, &task, &said.text, &earlier, image.clone(), cap, &tail);
         if let Some(b) = self.fallback {
             let earlier = render_history(history, b.history);
             let fcap = Some(answer_budget(self.kind, format, b.total.is_some()));
-            let (system, task, local) = self.compose(b, transcript, asked, &earlier);
+            let (system, task, local) = self.compose(b, transcript, asked, &earlier, has_image);
             prompt.local = Some(Box::new(build_prompt(
                 &system, &task, &local.text, &earlier, image, fcap, &tail,
             )));
@@ -636,9 +638,7 @@ pub fn build_prompt(
     }
     text.push_str(&format!("Meeting transcript, oldest first:\n{body}\n"));
     if image.is_some() {
-        text.push_str(
-            "\nThe attached image is a screenshot of the participant's screen right now.\n",
-        );
+        text.push_str(crate::llm::SCREENSHOT_NOTE);
     }
     if !tail.is_empty() {
         text.push_str(&format!("\n{tail}\n"));
