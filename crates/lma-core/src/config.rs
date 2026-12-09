@@ -142,6 +142,7 @@ pub struct LlmConfig {
     pub hint_window_min_segments: usize,
     pub answer_language: AnswerLanguage,
     pub answer_format: AnswerFormat,
+    pub answer_tone: AnswerTone,
 
     pub code_language: String,
 
@@ -204,6 +205,19 @@ pub enum AnswerFormat {
     Prompt,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerTone {
+    #[default]
+    Neutral,
+
+    Lively,
+
+    Dry,
+
+    Assertive,
+}
+
 impl LlmConfig {
     #[cfg(any(test, feature = "test-util"))]
     pub fn system(&self) -> String {
@@ -257,6 +271,21 @@ impl LlmConfig {
                     .to_owned(),
             ),
             AnswerFormat::Prompt => {}
+        }
+        match self.answer_tone {
+            AnswerTone::Neutral => {}
+            AnswerTone::Lively => lines.push(
+                "Keep the tone warm and lively, the way a person actually talks out loud."
+                    .to_owned(),
+            ),
+            AnswerTone::Dry => lines.push(
+                "Keep the tone dry and factual: no softening, no filler, just the point."
+                    .to_owned(),
+            ),
+            AnswerTone::Assertive => lines.push(
+                "Keep the tone confident and assertive, speaking from a position of strength."
+                    .to_owned(),
+            ),
         }
         let code = self.code_language.trim();
         if !code.is_empty() {
@@ -325,6 +354,7 @@ impl Default for LlmConfig {
             hint_window_min_segments: 3,
             answer_language: AnswerLanguage::Auto,
             answer_format: AnswerFormat::Brief,
+            answer_tone: AnswerTone::Neutral,
             code_language: String::new(),
             about: String::new(),
             notes: String::new(),
@@ -899,6 +929,24 @@ mod tests {
                 && !s.contains("in depth")
                 && !s.contains("write it in")
         );
+    }
+
+    #[test]
+    fn the_answer_tone_adds_one_clause_and_neutral_adds_none() {
+        let mut llm = LlmConfig::default();
+        assert_eq!(llm.answer_tone, AnswerTone::Neutral);
+        let neutral = llm.system();
+        assert!(!neutral.contains("the tone"), "{neutral}");
+
+        llm.answer_tone = AnswerTone::Lively;
+        assert!(llm.system().contains("warm and lively"), "{}", llm.system());
+
+        llm.answer_tone = AnswerTone::Dry;
+        let dry = llm.system();
+        assert!(dry.contains("dry and factual") && !dry.contains("warm and lively"), "{dry}");
+
+        llm.answer_tone = AnswerTone::Assertive;
+        assert!(llm.system().contains("confident and assertive"), "{}", llm.system());
     }
 
     #[test]

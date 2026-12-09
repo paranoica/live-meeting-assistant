@@ -51,6 +51,7 @@ hint_window_secs = 120         # a plain hint looks this many seconds back for t
 hint_window_min_segments = 3   # ...but always at least this many of the latest lines, whatever their age
 answer_language = "auto"   # auto (the meeting's language) | ru | en
 answer_format = "brief"    # brief | natural (to say out loud) | prompt (no format rule)
+answer_tone = "neutral"    # neutral | lively | dry | assertive
 code_language = ""         # e.g. "Go"; empty lets the model pick from the task
 about = ""                 # who you are and how you want answers; added to the system prompt
 notes = ""                 # facts and reminders for this meeting; added to the system prompt

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
+use crate::config::{AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, Config, WaitFor};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +75,7 @@ pub struct Answers {
     pub preset: Option<String>,
     pub answer_language: Option<AnswerLanguage>,
     pub answer_format: Option<AnswerFormat>,
+    pub answer_tone: Option<AnswerTone>,
     pub code_language: Option<String>,
     pub about: Option<String>,
     pub notes: Option<String>,
@@ -93,6 +94,7 @@ impl Answers {
         set(&mut llm.preset, self.preset.as_ref().filter(|p| crate::presets::known(p)));
         set(&mut llm.answer_language, self.answer_language.as_ref());
         set(&mut llm.answer_format, self.answer_format.as_ref());
+        set(&mut llm.answer_tone, self.answer_tone.as_ref());
         set(&mut llm.code_language, self.code_language.as_ref());
         set(&mut llm.about, self.about.as_ref());
         set(&mut llm.notes, self.notes.as_ref());

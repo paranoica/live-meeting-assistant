@@ -6,7 +6,7 @@ use egui::{Color32, RichText};
 use tokio::sync::mpsc;
 use winit::window::Window;
 
-use crate::config::{AnswerFormat, AnswerLanguage, AudioSource, Config, WaitFor};
+use crate::config::{AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, Config, WaitFor};
 use crate::i18n::Lang;
 use crate::settings::Settings;
 
@@ -479,6 +479,29 @@ impl SettingsWindow {
             });
         if af != cfg.llm.answer_format {
             self.settings.answers_mut().answer_format = Some(af);
+            self.touch();
+        }
+        ui.add_space(8.0);
+        let mut at = cfg.llm.answer_tone;
+        let at_label = |a: AnswerTone| match a {
+            AnswerTone::Neutral => t("Нейтральный", "Neutral"),
+            AnswerTone::Lively => t("Живой", "Lively"),
+            AnswerTone::Dry => t("Сухой", "Dry"),
+            AnswerTone::Assertive => t("Напористый", "Assertive"),
+        };
+        ui.label(t("Тон ответа", "Answer tone"));
+        egui::ComboBox::from_id_salt("answer_tone")
+            .selected_text(at_label(at))
+            .width(320.0)
+            .show_ui(ui, |ui| {
+                for a in
+                    [AnswerTone::Neutral, AnswerTone::Lively, AnswerTone::Dry, AnswerTone::Assertive]
+                {
+                    ui.selectable_value(&mut at, a, at_label(a));
+                }
+            });
+        if at != cfg.llm.answer_tone {
+            self.settings.answers_mut().answer_tone = Some(at);
             self.touch();
         }
         ui.add_space(8.0);

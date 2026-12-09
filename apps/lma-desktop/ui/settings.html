@@ -269,6 +269,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Тип звонка<span class="help" data-tip="Настраивает ИИ под конкретный тип разговора: собеседование, продажи, рабочая встреча и так далее.">?</span></div></div><div class="ct"><select class="sel wide" data-set="preset"><option data-id="interview" selected>Техническое собеседование</option><option data-id="behavioural">Поведенческое и HR</option><option data-id="system-design">Системный дизайн</option><option data-id="live-coding">Лайвкодинг</option><option data-id="english">Собеседование на английском</option><option data-id="meeting">Рабочий созвон</option><option data-id="sales">Клиент и продажи</option></select></div></div>
           <div class="li"><div class="ld"><div class="t">Язык ответов</div></div><div class="ct"><select class="sel" data-set="answer_language"><option data-id="en">English</option><option data-id="ru">Русский</option><option data-id="auto" selected>Как в разговоре</option></select></div></div>
           <div class="li"><div class="ld"><div class="t">Длина ответа<span class="help" data-tip="Коротко: пара фраз, чтобы сказать вслух. Обычно: несколько предложений. Подробно: с разбором, краями и компромиссами.">?</span></div></div><div class="ct"><select class="sel" data-set="answer_format"><option data-id="brief" selected>Коротко</option><option data-id="natural">Обычно</option><option data-id="detailed">Подробно</option></select></div></div>
+          <div class="li"><div class="ld"><div class="t">Тон ответа<span class="help" data-tip="Нейтральный: как сейчас. Живой: теплее, как в живой речи. Сухой: только по делу, без смягчений. Напористый: уверенно, с позиции силы.">?</span></div></div><div class="ct"><select class="sel" data-set="answer_tone"><option data-id="neutral" selected>Нейтральный</option><option data-id="lively">Живой</option><option data-id="dry">Сухой</option><option data-id="assertive">Напористый</option></select></div></div>
         </div></div>
         <div class="grp"><div class="gcap">Контекст</div><div class="list eqw">
           <div class="li"><div class="ld"><div class="t">Резюме<span class="help" data-tip="Ваше резюме в PDF. Отсюда ИИ берет ваш опыт и проекты для ответов от вашего лица.">?</span></div></div><div class="ct"><span class="ic fstat no" data-docstatus="cv"></span><button class="btn" data-pickdoc="cv">Выбрать файл…</button></div></div>
@@ -477,7 +478,9 @@ var DICT={
   "2026-11-05 11:02 · 48 мин · без звука":"2026-11-05 11:02 · 48 min · no audio",
   "Сбросить":"Reset","О себе…":"About me…","Заметки…":"Notes…","Выбрать файл…":"Choose file…","Добавить":"Add",
   "Контекст":"Context","Как отвечать":"How to answer","Системный промпт":"System prompt",
-  "Кто вы и как отвечать":"Who you are & how to answer","Заметки к созвону":"Notes for the call","Длина ответа":"Answer length",
+  "Кто вы и как отвечать":"Who you are & how to answer","Заметки к созвону":"Notes for the call","Длина ответа":"Answer length","Тон ответа":"Answer tone",
+  "Нейтральный":"Neutral","Живой":"Lively","Сухой":"Dry","Напористый":"Assertive",
+  "Нейтральный: как сейчас. Живой: теплее, как в живой речи. Сухой: только по делу, без смягчений. Напористый: уверенно, с позиции силы.":"Neutral: as it is now. Lively: warmer, closer to real speech. Dry: just the point, no softening. Assertive: confident, from a position of strength.",
   "Заполнить…":"Fill in…","Открыть…":"Open…","Коротко":"Short","Обычно":"Normal","Подробно":"Detailed",
   "Обновить":"Refresh","Открыть папку":"Open folder",
   "Распознать заново":"Re-transcribe","Проверить обновления":"Check for updates","Открыть лог":"Open log",
@@ -682,7 +685,7 @@ renderKeys("linux");
     var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); if(wf.length&&d.wait_for!=null){var wi=WAIT_IDX[d.wait_for]!=null?WAIT_IDX[d.wait_for]:0; wf.forEach(function(r,i){r.checked=(i===wi);});}
     var dc=q('[data-set=dictionaries]'); if(dc&&d.dictionaries!=null){var set={}; d.dictionaries.forEach(function(x){set[x]=1;}); dc.querySelectorAll('input[data-dict]').forEach(function(c){c.checked=!!set[c.getAttribute('data-dict')];});}
     var wd=q('[data-set=words]'); if(wd&&d.words!=null){wd.value=d.words;}
-    ["preset","answer_language","answer_format"].forEach(function(k){var sel=q('[data-set='+k+']'); if(sel&&d[k]!=null)setDropId(sel,d[k]);});
+    ["preset","answer_language","answer_format","answer_tone"].forEach(function(k){var sel=q('[data-set='+k+']'); if(sel&&d[k]!=null)setDropId(sel,d[k]);});
     if(d.providers){
       provAll=d.providers.map(function(p){return p.name;});
       var provs={}; d.providers.forEach(function(p){provs[p.name]=p;});
@@ -779,7 +782,7 @@ renderKeys("linux");
     if(touched.wait_for){var wf=document.querySelectorAll('[data-set=wait_for] input[name=strat]'); var wi=-1; wf.forEach(function(r,i){if(r.checked)wi=i;}); if(wi>=0)o.wait_for=IDX_WAIT[wi];}
     if(touched.dictionaries){var dc=q('[data-set=dictionaries]'); if(dc){var arr=[]; dc.querySelectorAll('input[data-dict]').forEach(function(c){if(c.checked)arr.push(c.getAttribute('data-dict'));}); o.dictionaries=arr;}}
     if(touched.words){var wd=q('[data-set=words]'); if(wd)o.words=wd.value;}
-    ["preset","answer_language"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
+    ["preset","answer_language","answer_tone"].forEach(function(k){if(touched[k]){var sel=q('[data-set='+k+']'); var id=dropId(sel); if(id!=null)o[k]=id;}});
     if(touched.about){o.about=aboutVal;}
     if(touched.notes){o.notes=notesVal;}
     if(touched.prompt||touched.answer_format){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';if(touched.prompt){var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
@@ -985,7 +988,7 @@ renderKeys("linux");
   });
   ["screenshot","screenshot_on_hint","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
-  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
+  [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   var sdrEl=q('[data-set=show_drafts]'); if(sdrEl)sdrEl.addEventListener("change",function(){if(loading)return;touched.show_drafts=true;push();});
   var wdEl=q('[data-set=words]'); if(wdEl)wdEl.addEventListener("input",function(){if(loading)return;touched.words=true;push();});
   var wrEl=q('[data-range=overlay_width]'); if(wrEl)wrEl.addEventListener("input",function(){var wv=q('[data-wval]'); if(wv)wv.textContent=(parseInt(wrEl.value,10)||600)+" px"; if(loading)return;touched.overlay_width=true;push();});

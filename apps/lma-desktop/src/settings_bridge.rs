@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use lma_core::config::{
-    AnswerFormat, AnswerLanguage, AudioSource, CARD_MAX, CARD_MIN, Config, WaitFor,
+    AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, CARD_MAX, CARD_MIN, Config, WaitFor,
 };
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
@@ -234,6 +234,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "preset": cfg.llm.preset,
         "answer_language": cfg.llm.answer_language,
         "answer_format": cfg.llm.answer_format,
+        "answer_tone": cfg.llm.answer_tone,
         "about": cfg.llm.about,
         "notes": cfg.llm.notes,
         "system_prompt": cfg.llm.system_prompt,
@@ -348,6 +349,11 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
         && let Ok(af) = serde_json::from_value::<AnswerFormat>(Value::String(af.to_owned()))
     {
         s.answers_mut().answer_format = (af != base.llm.answer_format).then_some(af);
+    }
+    if let Some(at) = v.get("answer_tone").and_then(Value::as_str)
+        && let Ok(at) = serde_json::from_value::<AnswerTone>(Value::String(at.to_owned()))
+    {
+        s.answers_mut().answer_tone = (at != base.llm.answer_tone).then_some(at);
     }
     if let Some(a) = v.get("about").and_then(Value::as_str) {
         s.answers_mut().about = (a != base.llm.about).then(|| a.to_owned());
@@ -503,22 +509,22 @@ mod tests {
     fn answers_fields_round_trip_and_defaults_are_not_stored() {
         let base = Config::default();
         let path = tmp("answers");
-        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed", "about": "Go backend, 5 years", "notes": "Incident 03.12: fixed" })
+        let page = json!({ "preset": "sales", "answer_language": "ru", "answer_format": "detailed", "answer_tone": "assertive", "about": "Go backend, 5 years", "notes": "Incident 03.12: fixed" })
             .to_string();
         let s = save_general(&base, &path, &page).unwrap();
         assert_eq!(s.answers.preset.as_deref(), Some("sales"));
         assert_eq!(s.answers.answer_language, Some(AnswerLanguage::Ru));
         assert_eq!(s.answers.answer_format, Some(AnswerFormat::Detailed));
+        assert_eq!(s.answers.answer_tone, Some(AnswerTone::Assertive));
         assert_eq!(s.answers.about.as_deref(), Some("Go backend, 5 years"));
         assert_eq!(s.answers.notes.as_deref(), Some("Incident 03.12: fixed"));
 
-        let same =
-            json!({ "preset": base.llm.preset, "answer_format": "brief", "notes": base.llm.notes })
-                .to_string();
+        let same = json!({ "preset": base.llm.preset, "answer_format": "brief", "answer_tone": "neutral", "notes": base.llm.notes })
+            .to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!(
-            (s2.answers.preset, s2.answers.answer_format, s2.answers.notes),
-            (None, None, None)
+            (s2.answers.preset, s2.answers.answer_format, s2.answers.answer_tone, s2.answers.notes),
+            (None, None, None, None)
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
