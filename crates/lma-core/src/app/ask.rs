@@ -476,16 +476,12 @@ pub(super) fn render_history(history: &[Turn], budget: usize) -> String {
     let stubs: Vec<String> = kept.iter().map(|t| stub(t)).collect();
     let cost = |i: usize, body: &str| head(i, kept[i]).chars().count() + body.chars().count() + 2;
 
-    // Every past turn keeps at least its question and a one-line stub, so the
-    // model sees the whole arc of the call. Only the oldest whole turns drop,
-    // and only if even the stubbed thread overflows the budget.
     let mut start = 0;
     let mut used: usize = (0..n).map(|i| cost(i, &stubs[i])).sum();
     while start < n && used > budget {
         used -= cost(start, &stubs[start]);
         start += 1;
     }
-    // Spend the rest upgrading the most recent stubs to the full answer.
     let mut full = vec![false; n];
     for i in (start..n).rev() {
         let extra = kept[i].answer.trim().chars().count().saturating_sub(stubs[i].chars().count());
