@@ -207,7 +207,13 @@ impl Settings {
             None => llm.profile.clear(),
         }
         for c in &self.custom {
-            if c.name.is_empty() || llm.providers.iter().any(|p| p.name == c.name) {
+            if c.name.is_empty() {
+                continue;
+            }
+            if let Some(p) = llm.providers.iter_mut().find(|p| p.name == c.name) {
+                p.base_url = Some(c.base_url.clone());
+                p.model = c.model.clone();
+                p.api_key_env = c.key_env.clone();
                 continue;
             }
             llm.providers.push(crate::llm::ProviderConfig {
@@ -506,6 +512,27 @@ mod tests {
             cfg2.active_providers().unwrap().iter().all(|p| p.name != "local"),
             "a disabled custom provider is out of the chain"
         );
+    }
+
+    #[test]
+    fn a_custom_provider_with_an_existing_name_overrides_it_instead_of_dropping() {
+        let mut base = Config::default();
+        base.llm.providers = vec![provider("deepseek", "deepseek-chat")];
+        let s = Settings {
+            custom: vec![CustomProvider {
+                name: "deepseek".into(),
+                base_url: "https://api.deepseek.com".into(),
+                model: "deepseek-flash".into(),
+                key_env: Some("DEEPSEEK_API_KEY".into()),
+            }],
+            ..Settings::default()
+        };
+        let cfg = s.merged(&base).unwrap();
+        let ds: Vec<_> = cfg.llm.providers.iter().filter(|p| p.name == "deepseek").collect();
+        assert_eq!(ds.len(), 1, "override, not a duplicate row");
+        assert_eq!(ds[0].model, "deepseek-flash", "the custom model takes effect");
+        assert_eq!(ds[0].base_url.as_deref(), Some("https://api.deepseek.com"));
+        assert_eq!(ds[0].api_key_env.as_deref(), Some("DEEPSEEK_API_KEY"));
     }
 
     #[test]

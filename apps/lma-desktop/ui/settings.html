@@ -859,7 +859,7 @@ renderKeys("linux");
     });
   }
   document.querySelectorAll('.prov[data-provider] select.mdl').forEach(function(sel){var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){if(loading)return;touched.models=true;setTimeout(push,0);});});});
-  window.__lmaSettings.testResult=function(r){var row=document.querySelector('.prov[data-provider="'+escAttr(r.name)+'"]');if(!row)return;var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);};
+  window.__lmaSettings.testResult=function(r){document.querySelectorAll('.prov[data-provider="'+escAttr(r.name)+'"]').forEach(function(row){var tb=row.querySelector("[data-test]");if(!tb)return;setRes(tb,r.ok?"check":"x",r.ok?"ok":"bad");if(!r.ok&&r.msg)tb.title=r.msg;setTimeout(function(){setRes(tb,"plug");tb.title=(lang==="en"?"Test connection":"Проверить подключение");},2600);});};
   var hFolder=q('[data-histfolder]'); if(hFolder)hFolder.addEventListener("click",function(){if(post)post("open-sessions");});
   var hRefresh=q('[data-histrefresh]'); if(hRefresh)hRefresh.addEventListener("click",function(){if(!post||hRefresh.disabled)return;hRefresh.disabled=true;var ic=hRefresh.querySelector(".ic");if(ic)ic.replaceChildren(spinEl());post("hist-refresh");});
   function histBtnReset(){var hr=q('[data-histrefresh]');if(!hr)return;hr.disabled=false;var ic=hr.querySelector(".ic");if(ic)ic.replaceChildren(mk("retr"));}
