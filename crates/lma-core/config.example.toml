@@ -84,9 +84,8 @@ api_key_env = "GEMINI_API_KEY"
 name = "deepseek"
 kind = "openai"
 base_url = "https://api.deepseek.com"
-model = "deepseek-chat"
+model = "deepseek-flash"
 api_key_env = "DEEPSEEK_API_KEY"
-images = false        # text-only: gets the transcript without the screenshot
 
 [[llm.providers]]
 name = "ollama"

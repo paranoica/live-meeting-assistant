@@ -418,6 +418,16 @@ fn key_transport_ok(url: &str) -> bool {
     }
 }
 
+/// Cloud models whose thinking a request can turn down for hints and keep for Solve.
+/// DeepSeek switches on every model; local models report it themselves.
+pub const THINK_MODELS: &[&str] =
+    &["claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6.1-terra", "gpt-6-luna"];
+
+/// Whether the Solve thinking toggle changes what `p` is sent.
+pub fn think_switch(p: &ProviderConfig) -> bool {
+    openai::is_deepseek(p) || anthropic::lowest_thinking(p).is_some() || openai::skips_reasoning(p)
+}
+
 pub fn resolve_key(cfg: &ProviderConfig) -> Result<Option<String>, String> {
     let Some(var) = cfg.api_key_env.as_deref() else {
         return Ok(None);

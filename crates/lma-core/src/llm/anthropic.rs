@@ -2,7 +2,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use super::sse::SseEvent;
-use super::{Dialect, HttpRequest, Parsed, Prompt, ProviderConfig, merge_extra};
+use super::{Dialect, HttpRequest, Kind, Parsed, Prompt, ProviderConfig, merge_extra};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
@@ -48,6 +48,11 @@ impl Dialect for Anthropic {
         if let Some(key) = key {
             headers.push(("x-api-key".to_owned(), key.to_owned()));
         }
+        if let Some(off) = lowest_thinking(cfg)
+            && !(prompt.solve && cfg.think_on_solve)
+        {
+            body["thinking"] = json!({ "type": off });
+        }
         merge_extra(&mut body, cfg.extra_body.as_ref());
         HttpRequest { url: format!("{base}/v1/messages"), headers, body }
     }
@@ -83,6 +88,18 @@ impl Dialect for Anthropic {
             )),
             _ => Parsed::Ignore,
         }
+    }
+}
+
+/// The least thinking `cfg`'s model accepts, for requests that should not think.
+pub(crate) fn lowest_thinking(cfg: &ProviderConfig) -> Option<&'static str> {
+    if cfg.kind != Kind::Anthropic || matches!(cfg.effort.as_deref(), Some("xhigh" | "max")) {
+        return None;
+    }
+    match cfg.model.as_str() {
+        "claude-haiku-5-5" => Some("disabled"),
+        "claude-sonnet-5-5" => Some("between_tools"),
+        _ => None,
     }
 }
 
@@ -142,6 +159,54 @@ mod tests {
         assert_eq!(r.body["fallbacks"], "default");
         assert_eq!(r.body["output_config"]["effort"], "low");
         assert!(r.body.get("temperature").is_none());
+    }
+
+    fn ask(solve: bool) -> Prompt {
+        Prompt {
+            system: String::new(),
+            text: "q".into(),
+            images: Vec::new(),
+            max_tokens: None,
+            local: None,
+            solve,
+        }
+    }
+
+    fn claude(model: &str, think: bool) -> ProviderConfig {
+        ProviderConfig { model: model.into(), think_on_solve: think, ..cfg() }
+    }
+
+    #[test]
+    fn haiku_and_sonnet_answer_hints_with_the_least_thinking_their_api_allows() {
+        for (model, off) in
+            [("claude-haiku-5-5", "disabled"), ("claude-sonnet-5-5", "between_tools")]
+        {
+            for think in [false, true] {
+                let hint = Anthropic.build(&claude(model, think), Some("k"), &ask(false)).body;
+                assert_eq!(hint["thinking"], json!({"type": off}), "{model}");
+            }
+            let solve_off = Anthropic.build(&claude(model, false), Some("k"), &ask(true)).body;
+            assert_eq!(solve_off["thinking"], json!({"type": off}), "{model}");
+            let solve_on = Anthropic.build(&claude(model, true), Some("k"), &ask(true)).body;
+            assert!(solve_on.get("thinking").is_none(), "{model}: Solve keeps adaptive thinking");
+        }
+    }
+
+    #[test]
+    fn opus_and_high_effort_requests_get_no_thinking_field() {
+        let opus = Anthropic.build(&claude("claude-opus-5-5", false), Some("k"), &ask(false)).body;
+        assert!(opus.get("thinking").is_none(), "Opus cannot turn thinking off");
+        for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
+            for effort in ["xhigh", "max"] {
+                let c = ProviderConfig { effort: Some(effort.into()), ..claude(model, false) };
+                let body = Anthropic.build(&c, Some("k"), &ask(false)).body;
+                assert!(body.get("thinking").is_none(), "{model} at {effort}");
+            }
+        }
+        let high =
+            ProviderConfig { effort: Some("high".into()), ..claude("claude-haiku-5-5", false) };
+        let body = Anthropic.build(&high, Some("k"), &ask(false)).body;
+        assert_eq!(body["thinking"], json!({"type": "disabled"}), "high effort still allows it");
     }
 
     #[test]

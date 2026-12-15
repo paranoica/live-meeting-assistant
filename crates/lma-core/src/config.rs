@@ -759,17 +759,17 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             effort: Some("low".into()),
             ..cloud("claude", Anthropic, "claude-opus-5-5", "ANTHROPIC_API_KEY", None, true)
         },
-        cloud("openai", Openai, "gpt-5", "OPENAI_API_KEY", None, true),
-        cloud("gemini", Gemini, "gemini-2.5-pro", "GEMINI_API_KEY", None, true),
+        cloud("openai", Openai, "gpt-6.2-sol", "OPENAI_API_KEY", None, true),
+        cloud("gemini", Gemini, "gemini-3.8-flash", "GEMINI_API_KEY", None, true),
         cloud(
             "deepseek",
             Openai,
-            "deepseek-chat",
+            "deepseek-flash",
             "DEEPSEEK_API_KEY",
             Some("https://api.deepseek.com"),
-            false,
+            true,
         ),
-        cloud("grok", Openai, "grok-4", "XAI_API_KEY", Some("https://api.x.ai/v1"), false),
+        cloud("grok", Openai, "grok-4.3", "XAI_API_KEY", Some("https://api.x.ai/v1"), true),
         ProviderConfig {
             name: "ollama".into(),
             kind: Openai,
@@ -824,6 +824,56 @@ pub const EXAMPLE: &str = include_str!("../config.example.toml");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thinking_toggle_works_exactly_where_a_request_can_switch_it() {
+        let providers = builtin_providers();
+        let with = |name: &str, model: &str| {
+            let mut p = providers.iter().find(|p| p.name == name).unwrap().clone();
+            p.model = model.into();
+            crate::llm::think_switch(&p)
+        };
+        for (name, model) in [
+            ("claude", "claude-haiku-5-5"),
+            ("claude", "claude-sonnet-5-5"),
+            ("openai", "gpt-6.1-terra"),
+            ("openai", "gpt-6-luna"),
+            ("deepseek", "deepseek-flash"),
+            ("deepseek", "deepseek-v4-pro"),
+        ] {
+            assert!(with(name, model), "{model}");
+        }
+        for (name, model) in [
+            ("claude", "claude-opus-5-5"),
+            ("openai", "gpt-6.2-sol"),
+            ("openai", "gpt-6.3-astra"),
+            ("gemini", "gemini-3.8-flash"),
+            ("grok", "grok-4.3"),
+        ] {
+            assert!(!with(name, model), "{model}");
+        }
+        for model in crate::llm::THINK_MODELS {
+            assert!(
+                with("claude", model) || with("openai", model),
+                "{model} is switchable somewhere"
+            );
+        }
+    }
+
+    #[test]
+    fn default_cloud_models_are_the_ones_providers_serve_today() {
+        let providers = builtin_providers();
+        let model = |name: &str| {
+            providers.iter().find(|p| p.name == name).map(|p| p.model.clone()).unwrap()
+        };
+        assert_eq!(model("claude"), "claude-opus-5-5");
+        assert_eq!(model("openai"), "gpt-6.2-sol");
+        assert_eq!(model("gemini"), "gemini-3.8-flash");
+        assert_eq!(model("deepseek"), "deepseek-flash");
+        assert_eq!(model("grok"), "grok-4.3");
+        let images = |name: &str| providers.iter().find(|p| p.name == name).unwrap().images;
+        assert!(images("deepseek") && images("grok"), "both now take screenshots");
+    }
 
     fn parse(text: &str) -> anyhow::Result<Config> {
         let dir = std::env::temp_dir().join(format!("lma-cfg-{}", std::process::id()));

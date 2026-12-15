@@ -175,6 +175,7 @@ pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> Str
                 "size_gb": k.map(|k| k.size_gb),
                 "quality": k.map(|k| k.quality),
                 "vision": k.is_some_and(|k| k.images) || st.sees.iter().any(|s| s == n),
+                "thinking": st.thinks.iter().any(|s| s == n),
             })
         })
         .collect();
@@ -182,6 +183,8 @@ pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> Str
         "configured": true,
         "provider": p.name,
         "model": p.model,
+        "images": p.images,
+        "think_on_solve": p.think_on_solve,
         "up": st.up,
         "error": st.error,
         "pulling": st.pulling.as_ref().map(|(n, d)| json!({ "name": n, "pct": (d * 100.0).round() })),
@@ -276,6 +279,14 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "enabled": p.enabled,
             "think_on_solve": p.think_on_solve,
             "deepseek": lma_core::llm::openai::is_deepseek(p),
+            "think": lma_core::llm::think_switch(p),
+            "think_models": lma_core::llm::THINK_MODELS
+                .iter()
+                .filter(|m| lma_core::llm::think_switch(&lma_core::llm::ProviderConfig {
+                    model: (**m).to_owned(),
+                    ..p.clone()
+                }))
+                .collect::<Vec<_>>(),
             "local": lma_core::local::is_ollama(p),
             "custom": settings.custom.iter().any(|c| c.name == p.name),
             "base_url": p.base_url,
@@ -716,6 +727,7 @@ mod tests {
             pulling: None,
             error: None,
             sees: vec!["gemma3:4b".into()],
+            thinks: vec!["qwen3:4b".into()],
         };
         let v: Value = serde_json::from_str(&local_json(&base, Some(&st))).unwrap();
         assert_eq!(v["configured"], true);
@@ -727,7 +739,10 @@ mod tests {
         assert_eq!(gemma["installed"], true);
         assert_eq!(gemma["current"], true);
         assert_eq!(gemma["vision"], true);
+        assert_eq!(gemma["thinking"], false, "gemma3 declares no thinking");
         assert!(gemma["size_gb"].is_number());
+        assert_eq!(v["images"], true, "the local provider's own screenshot flag, on by default");
+        assert_eq!(v["think_on_solve"], false);
         let other = models.iter().find(|m| m["name"] == "qwen2.5:3b").unwrap();
         assert_eq!(
             other["installed"], false,
@@ -745,11 +760,13 @@ mod tests {
             pulling: Some(("qwen3:8b".into(), 0.4)),
             error: None,
             sees: vec![],
+            thinks: vec!["qwen3:8b".into()],
         };
         let v3: Value = serde_json::from_str(&local_json(&base, Some(&pulling))).unwrap();
         let row = v3["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3:8b");
         assert!(row.is_some(), "the pulling custom tag shows up");
         assert_eq!(row.unwrap()["installed"], false);
+        assert_eq!(row.unwrap()["thinking"], true);
     }
 
     #[test]
@@ -943,6 +960,40 @@ mod tests {
         }
         assert!(v["hotkeys"]["ask"].is_string(), "hotkeys carry a per-action accel");
         assert!(v["providers"][0]["images"].is_boolean(), "a provider carries its images flag");
+        assert_eq!(v["providers"][0]["think"], false, "a made-up model cannot switch thinking");
+        assert!(v["providers"][0]["think_models"].is_array());
+    }
+
+    #[test]
+    fn each_provider_lists_the_models_its_own_settings_can_switch() {
+        let mut base = Config::default();
+        let p = |v: Value| -> lma_core::llm::ProviderConfig { serde_json::from_value(v).unwrap() };
+        let sonnet = |name: &str, effort: &str| {
+            p(
+                json!({ "name": name, "kind": "anthropic", "model": "claude-sonnet-5-5", "effort": effort }),
+            )
+        };
+        let max = sonnet("claude-max", "max");
+        let proxied = p(json!({ "name": "proxy", "kind": "openai", "model": "gpt-6-luna",
+            "base_url": "https://openrouter.ai/api/v1" }));
+        let openai = p(json!({ "name": "openai", "kind": "openai", "model": "gpt-6.2-sol" }));
+        base.llm.providers = vec![sonnet("claude", "low"), max, proxied, openai];
+        let v: Value =
+            serde_json::from_str(&current_general_json(&base, &tmp("think-models"))).unwrap();
+        let list = |i: usize| -> Vec<String> {
+            v["providers"][i]["think_models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(list(0), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+        assert_eq!(v["providers"][0]["think"], true);
+        assert!(list(1).is_empty(), "max effort cannot lower thinking");
+        assert_eq!(v["providers"][1]["think"], false);
+        assert!(list(2).is_empty(), "a proxy is not api.openai.com");
+        assert_eq!(list(3), ["gpt-6.1-terra", "gpt-6-luna"]);
         assert!(v["docs"].get("cv").is_some() && v["docs"].get("client").is_some());
         assert!(v["system"]["version"].is_string());
     }

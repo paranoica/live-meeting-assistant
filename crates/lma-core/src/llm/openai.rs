@@ -42,9 +42,12 @@ impl Dialect for OpenAi {
         if let Some(seed) = cfg.seed {
             body["seed"] = json!(seed);
         }
+        let think = prompt.solve && cfg.think_on_solve;
         if is_deepseek(cfg) {
-            let think = prompt.solve && cfg.think_on_solve;
             body["thinking"] = json!({"type": if think { "enabled" } else { "disabled" }});
+        }
+        if !think && (skips_reasoning(cfg) || local.is_some()) {
+            body["reasoning_effort"] = json!("none");
         }
         merge_extra(&mut body, cfg.extra_body.as_ref());
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
@@ -101,6 +104,15 @@ pub fn is_deepseek(cfg: &ProviderConfig) -> bool {
         .as_deref()
         .and_then(|u| reqwest::Url::parse(u).ok())
         .is_some_and(|u| u.host_str() == Some("api.deepseek.com"))
+}
+
+/// OpenAI models that accept `reasoning_effort: "none"`.
+pub(crate) fn skips_reasoning(cfg: &ProviderConfig) -> bool {
+    let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL);
+    let host = reqwest::Url::parse(base).ok().and_then(|u| u.host_str().map(str::to_owned));
+    cfg.kind == super::Kind::Openai
+        && host.as_deref() == Some("api.openai.com")
+        && matches!(cfg.model.as_str(), "gpt-6.1-terra" | "gpt-6-luna")
 }
 
 #[cfg(test)]
@@ -304,6 +316,71 @@ mod tests {
                 assert!(body.get("thinking").is_none(), "{base} must not get a thinking field");
             }
         }
+    }
+
+    fn openai(model: &str, base: Option<&str>) -> ProviderConfig {
+        ProviderConfig {
+            name: "openai".into(),
+            model: model.into(),
+            base_url: base.map(str::to_owned),
+            ..cfg()
+        }
+    }
+
+    #[test]
+    fn openai_models_that_can_skip_reasoning_skip_it_on_hints() {
+        for model in ["gpt-6.1-terra", "gpt-6-luna"] {
+            for base in [None, Some("https://api.openai.com/v1/")] {
+                let c = openai(model, base);
+                assert_eq!(
+                    OpenAi.build(&c, Some("k"), &ask(false)).body["reasoning_effort"],
+                    "none"
+                );
+                assert_eq!(
+                    OpenAi.build(&c, Some("k"), &ask(true)).body["reasoning_effort"],
+                    "none"
+                );
+                let on = ProviderConfig { think_on_solve: true, ..c };
+                assert_eq!(
+                    OpenAi.build(&on, Some("k"), &ask(false)).body["reasoning_effort"],
+                    "none"
+                );
+                let solve = OpenAi.build(&on, Some("k"), &ask(true)).body;
+                assert!(solve.get("reasoning_effort").is_none(), "Solve keeps the default effort");
+            }
+        }
+    }
+
+    #[test]
+    fn models_that_cannot_skip_reasoning_get_no_effort_field() {
+        for c in [
+            openai("gpt-6.2-sol", None),
+            openai("gpt-6.3-astra", None),
+            openai("gpt-6.1-terra", Some("https://openrouter.ai/api/v1")),
+            openai("grok-4.3", Some("https://api.x.ai/v1")),
+            cfg(),
+        ] {
+            let body = OpenAi.build(&c, Some("k"), &ask(false)).body;
+            assert!(body.get("reasoning_effort").is_none(), "{} {:?}", c.model, c.base_url);
+        }
+    }
+
+    #[test]
+    fn a_local_model_never_thinks_on_hints_and_thinks_on_solve_only_when_asked() {
+        let local = |think| ProviderConfig {
+            name: "ollama".into(),
+            model: "qwen3:4b".into(),
+            base_url: Some("http://127.0.0.1:11434/v1".into()),
+            think_on_solve: think,
+            ..cfg()
+        };
+        for think in [false, true] {
+            let hint = OpenAi.build(&local(think), None, &ask(false)).body;
+            assert_eq!(hint["reasoning_effort"], "none");
+        }
+        assert_eq!(OpenAi.build(&local(false), None, &ask(true)).body["reasoning_effort"], "none");
+        let solve = OpenAi.build(&local(true), None, &ask(true)).body;
+        assert!(solve.get("reasoning_effort").is_none(), "the model's own default decides");
     }
 
     #[test]

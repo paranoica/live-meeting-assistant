@@ -44,6 +44,7 @@ pub struct Status {
     pub error: Option<String>,
 
     pub sees: Vec<String>,
+    pub thinks: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -95,18 +96,19 @@ impl Ollama {
             };
             let list = || {
                 let names = rt.block_on(installed(&client, &root))?;
-                let sees = rt.block_on(seeing(&client, &root, &names));
-                anyhow::Ok((names, sees))
+                let (sees, thinks) = rt.block_on(abilities(&client, &root, &names));
+                anyhow::Ok((names, sees, thinks))
             };
             while let Ok(op) = rx.recv() {
                 match op {
                     Op::Refresh => {
                         let got = list();
                         set(&|s| match &got {
-                            Ok((names, sees)) => {
+                            Ok((names, sees, thinks)) => {
                                 s.up = Some(true);
                                 s.installed.clone_from(names);
                                 s.sees.clone_from(sees);
+                                s.thinks.clone_from(thinks);
                             }
                             Err(_) => s.up = Some(false),
                         });
@@ -126,10 +128,11 @@ impl Ollama {
                         set(&|s| {
                             s.pulling = None;
                             s.error = result.as_ref().err().map(|e| format!("{name}: {e:#}"));
-                            if let Ok((names, sees)) = &got {
+                            if let Ok((names, sees, thinks)) = &got {
                                 s.up = Some(true);
                                 s.installed.clone_from(names);
                                 s.sees.clone_from(sees);
+                                s.thinks.clone_from(thinks);
                             }
                         });
                     }
@@ -162,8 +165,12 @@ async fn installed(client: &reqwest::Client, root: &str) -> anyhow::Result<Vec<S
         .unwrap_or_default())
 }
 
-async fn seeing(client: &reqwest::Client, root: &str, names: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
+async fn abilities(
+    client: &reqwest::Client,
+    root: &str,
+    names: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let (mut sees, mut thinks) = (Vec::new(), Vec::new());
     for name in names {
         let shown = client
             .post(format!("{root}/api/show"))
@@ -174,10 +181,13 @@ async fn seeing(client: &reqwest::Client, root: &str, names: &[String]) -> Vec<S
         let Ok(resp) = shown else { continue };
         let Ok(v) = resp.json::<serde_json::Value>().await else { continue };
         if capable(&v, "vision") {
-            out.push(name.clone());
+            sees.push(name.clone());
+        }
+        if capable(&v, "thinking") {
+            thinks.push(name.clone());
         }
     }
-    out
+    (sees, thinks)
 }
 
 fn capable(show: &serde_json::Value, what: &str) -> bool {
@@ -627,6 +637,10 @@ mod tests {
                 post(|body: String| async move {
                     if body.contains("big:14b") {
                         r#"{"parameters":"num_ctx 32768\nstop \"x\""}"#
+                    } else if body.contains("qwen3:4b") {
+                        r#"{"capabilities":["completion","thinking"]}"#
+                    } else if body.contains("broken") {
+                        "not json"
                     } else {
                         r#"{"capabilities":["completion","vision"]}"#
                     }
@@ -767,6 +781,18 @@ mod tests {
         assert_eq!(window(&root, "gemma3:4b").await, None, "zero is no answer");
         assert_eq!(window(&root, "old:1b").await, None, "an Ollama without the field");
         assert_eq!(window("http://127.0.0.1:9", "qwen2.5:3b").await, None, "no server");
+    }
+
+    #[tokio::test]
+    async fn vision_and_thinking_come_from_what_each_model_declares() {
+        let root = fake_ollama().await;
+        let names: Vec<String> =
+            ["gemma3:4b", "qwen3:4b", "broken:1b"].iter().map(|n| (*n).to_owned()).collect();
+        let (sees, thinks) = abilities(&reqwest::Client::new(), &root, &names).await;
+        assert_eq!(sees, ["gemma3:4b"]);
+        assert_eq!(thinks, ["qwen3:4b"]);
+        let (sees, thinks) = abilities(&reqwest::Client::new(), &root, &[]).await;
+        assert!(sees.is_empty() && thinks.is_empty());
     }
 
     #[tokio::test]

@@ -40,7 +40,7 @@ function page() {
   const load = (language) => w.__lmaSettings.load({
     language,
     providers: [
-      prov("claude", { model: "claude-opus-5-5" }),
+      prov("claude", { model: "claude-opus-5-5", think_models: ["claude-haiku-5-5", "claude-sonnet-5-5"] }),
       prov("deepseek", { deepseek: true, model: "deepseek-flash", has_key: false }),
       prov("ollama", { local: true, model: "gemma3:4b" }),
     ],
@@ -136,7 +136,7 @@ function russianLeft(doc, root) {
   const claudeThink = doc.querySelector('.prov[data-provider="claude"] [data-think]');
   assert.ok(claudeThink.classList.contains("na"), "other providers show the toggle, unavailable");
   assert.equal(claudeThink.getAttribute("aria-disabled"), "true");
-  assert.match(claudeThink.title, /DeepSeek/, "the tooltip says why it is off");
+  assert.match(claudeThink.title, /нельзя переключить/, "the tooltip says why it is off");
   posted.length = 0;
   claudeThink.click();
   await new Promise((r) => setTimeout(r, 300));
@@ -193,6 +193,84 @@ function russianLeft(doc, root) {
   w.__lmaSettings.benchResult({ name: "deepseek", done: 1, total: 7 });
   await tick();
   assert.match(line.textContent, /Замер: 1 из 7/, "an old timer does not hide a running measurement");
+}
+
+{
+  const { doc, posted, load } = page();
+  load("ru");
+  const wait = () => new Promise((r) => setTimeout(r, 300));
+  const pick = (model) => [...doc.querySelectorAll('.prov[data-provider="claude"] .dd-opt')]
+    .find((o) => o.textContent === model).click();
+  const think = doc.querySelector('.prov[data-provider="claude"] [data-think]');
+  assert.ok(think.classList.contains("na"), "Opus cannot switch thinking");
+  pick("claude-haiku-5-5");
+  await wait();
+  assert.ok(!think.classList.contains("na"), "Haiku can: the toggle follows the chosen model");
+  assert.equal(think.getAttribute("aria-disabled"), "false");
+  posted.length = 0;
+  think.click();
+  await wait();
+  const last = () => JSON.parse(posted.filter((m) => m.startsWith("settings ")).at(-1).slice(9));
+  assert.equal(last().think_on_solve.claude, true);
+  assert.equal(last().models.claude, "claude-haiku-5-5");
+  pick("claude-opus-5-5");
+  await wait();
+  assert.ok(think.classList.contains("na") && !think.classList.contains("on"), "back on Opus it is off again");
+  think.click();
+  await wait();
+  assert.equal(last().think_on_solve.claude, undefined, "an unavailable toggle is not saved");
+}
+
+{
+  const { doc, w } = page();
+  w.__lmaSettings.load({
+    language: "ru",
+    providers: [{ name: "claude", model: "claude-sonnet-5-5", env: "ANTHROPIC_API_KEY", images: true, enabled: true,
+      local: false, custom: false, base_url: null, has_key: true, think_on_solve: true, deepseek: false, think_models: [] }],
+    hotkeys: {},
+  });
+  const think = doc.querySelector('.prov[data-provider="claude"] [data-think]');
+  assert.ok(think.classList.contains("na") && !think.classList.contains("on"),
+    "a provider whose settings rule the model out keeps the toggle off, even with Sonnet chosen");
+}
+
+{
+  const { doc, posted, load, w } = page();
+  load("en");
+  const wait = () => new Promise((r) => setTimeout(r, 300));
+  const status = (model, extra) => w.__lmaSettings.local({
+    up: true, provider: "ollama", images: true, think_on_solve: false, ...extra,
+    models: [{ name: model.name, installed: true, current: true, vision: model.vision, thinking: model.thinking }],
+  });
+  const qwen = { name: "qwen3:4b", vision: false, thinking: true };
+  status(qwen);
+  const row = () => doc.querySelector('[data-locallist] .srow');
+  const eye = () => row().querySelector("[data-limg]");
+  const brain = () => row().querySelector("[data-lthink]");
+  assert.ok(row().querySelector("[data-bench]"), "the benchmark stays");
+  assert.ok(eye().classList.contains("na") && !eye().classList.contains("on"), "a blind model: no eye");
+  assert.match(eye().title, /cannot see/);
+  assert.ok(!brain().classList.contains("na") && !brain().classList.contains("on"), "a thinking model, off");
+  posted.length = 0;
+  brain().click();
+  await wait();
+  const last = () => JSON.parse(posted.filter((m) => m.startsWith("settings ")).at(-1).slice(9));
+  assert.equal(last().think_on_solve.ollama, true, "the local provider's toggle is saved");
+  status(qwen);
+  assert.ok(brain().classList.contains("on"), "a status update before the save lands keeps the click");
+  status(qwen, { think_on_solve: true });
+  status(qwen, { think_on_solve: false });
+  assert.ok(!brain().classList.contains("on"), "once saved, the stored value rules again");
+
+  const gemma = { name: "gemma3:4b", vision: true, thinking: false };
+  status(gemma);
+  assert.ok(eye().classList.contains("on") && !eye().classList.contains("na"), "a seeing model gets the screenshot");
+  assert.ok(brain().classList.contains("na"), "gemma3 cannot think");
+  assert.match(brain().title, /cannot think/);
+  posted.length = 0;
+  eye().click();
+  await wait();
+  assert.equal(last().images.ollama, false, "turning the eye off is saved for the local provider");
 }
 
 console.log("settings ui: ok");
