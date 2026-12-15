@@ -127,6 +127,7 @@ fn open_settings(
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
     anchor: &tao::window::Window,
+    cmd: mpsc::Sender<Command>,
 ) -> anyhow::Result<(tao::window::Window, wry::WebView)> {
     use tao::dpi::LogicalSize;
     let window = WindowBuilder::new()
@@ -235,6 +236,8 @@ fn open_settings(
                 proxy.send_event(UserEvent::SettingsRebind(id.to_owned(), accel.trim().to_owned()));
         } else if let Some(on) = body.strip_prefix("keys-capture ") {
             let _ = proxy.send_event(UserEvent::SettingsSuppress(on.trim() == "1"));
+        } else if let Some(c) = Command::parse(body) {
+            let _ = cmd.try_send(c);
         }
     };
     #[cfg(target_os = "linux")]
@@ -1125,7 +1128,7 @@ fn main() -> anyhow::Result<()> {
                         w.set_visible(true);
                         w.set_focus();
                     }
-                    None => match open_settings(target, proxy.clone(), &window) {
+                    None => match open_settings(target, proxy.clone(), &window, settings_cmd.clone()) {
                         Ok(pair) => {
                             let sz = pair.0.inner_size();
                             eprintln!(
