@@ -1174,6 +1174,7 @@ impl Core {
 }
 
 mod ask;
+pub mod llm_bench;
 mod lanes;
 mod shots;
 mod stealth;
