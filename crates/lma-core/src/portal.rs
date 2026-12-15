@@ -8,7 +8,7 @@ use ashpd::desktop::global_shortcuts::{
 use ashpd::desktop::screenshot::{ScreenshotOptions, ScreenshotProxy};
 use ashpd::zbus;
 use futures_util::StreamExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::control::Command;
 
@@ -74,13 +74,81 @@ fn desktop_entry(exe: &str) -> String {
     )
 }
 
-pub async fn connect() -> anyhow::Result<zbus::Connection> {
-    let conn = zbus::Connection::session().await?;
-    if let Err(e) = ashpd::register_host_app_with_connection(conn.clone(), APP_ID.try_into()?).await
-    {
+const PORTAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Registration {
+    Pending,
+    Stalled,
+    Done,
+}
+
+/// A session-bus connection that registers itself with xdg-desktop-portal in the
+/// background. The portal ties every later call on the connection to the app id it
+/// registered, so portal calls wait for the registration instead of racing it.
+#[derive(Clone)]
+pub struct Portal {
+    conn: zbus::Connection,
+    state: watch::Receiver<Registration>,
+}
+
+impl Portal {
+    fn start(conn: zbus::Connection, stall_after: std::time::Duration) -> Self {
+        let (tx, state) = watch::channel(Registration::Pending);
+        let registering = conn.clone();
+        tokio::spawn(async move {
+            let registration = register(&registering);
+            tokio::pin!(registration);
+            if tokio::time::timeout(stall_after, &mut registration).await.is_err() {
+                tracing::warn!(
+                    "xdg-desktop-portal has not answered in {}s; hotkeys and screenshots wait \
+                     for it. If it stays silent, run `systemctl --user restart \
+                     xdg-desktop-portal` and restart this app",
+                    stall_after.as_secs()
+                );
+                let _ = tx.send(Registration::Stalled);
+                registration.await;
+                tracing::info!("xdg-desktop-portal answered; registration done");
+            }
+            let _ = tx.send(Registration::Done);
+        });
+        Self { conn, state }
+    }
+
+    async fn registered(&self) -> anyhow::Result<()> {
+        let mut state = self.state.clone();
+        state
+            .wait_for(|s| *s == Registration::Done)
+            .await
+            .map(|_| ())
+            .map_err(|_| anyhow::anyhow!("portal registration task ended"))
+    }
+
+    pub(crate) async fn usable(&self) -> bool {
+        let mut state = self.state.clone();
+        matches!(
+            state.wait_for(|s| *s != Registration::Pending).await.map(|s| *s),
+            Ok(Registration::Done)
+        )
+    }
+}
+
+pub async fn connect() -> anyhow::Result<Portal> {
+    let conn =
+        tokio::time::timeout(PORTAL_WAIT, zbus::Connection::session()).await.map_err(|_| {
+            anyhow::anyhow!("the session bus did not answer in {}s", PORTAL_WAIT.as_secs())
+        })??;
+    Ok(Portal::start(conn, PORTAL_WAIT))
+}
+
+async fn register(conn: &zbus::Connection) {
+    let result = match APP_ID.try_into() {
+        Ok(id) => ashpd::register_host_app_with_connection(conn.clone(), id).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
         tracing::warn!("portal host registration failed (older portal?): {e}");
     }
-    Ok(conn)
 }
 
 pub struct Shortcut {
@@ -91,13 +159,14 @@ pub struct Shortcut {
 }
 
 pub async fn run_shortcuts(
-    conn: zbus::Connection,
+    connection: Portal,
     shortcuts: Vec<Shortcut>,
     bound_to: impl Fn(BTreeMap<String, String>),
     tx: mpsc::Sender<Command>,
     mut configure: mpsc::Receiver<()>,
 ) -> anyhow::Result<()> {
-    let portal = GlobalShortcuts::with_connection(conn).await?;
+    connection.registered().await?;
+    let portal = GlobalShortcuts::with_connection(connection.conn).await?;
     let session = portal.create_session(Default::default()).await?;
     let wanted: Vec<NewShortcut> = shortcuts
         .iter()
@@ -150,8 +219,11 @@ pub async fn run_shortcuts(
     Ok(())
 }
 
-pub async fn screenshot(conn: &zbus::Connection) -> anyhow::Result<Vec<u8>> {
-    match shoot(conn).await {
+pub async fn screenshot(portal: &Portal) -> anyhow::Result<Vec<u8>> {
+    if !portal.usable().await {
+        anyhow::bail!("xdg-desktop-portal is not answering");
+    }
+    match shoot(&portal.conn).await {
         Ok(bytes) => Ok(bytes),
         Err(first) => {
             tracing::debug!("registered screenshot failed: {first:#}");
@@ -291,6 +363,157 @@ mod tests {
         assert!(!path.exists());
         assert!(!drop_file(&path).unwrap(), "a second run finds nothing to remove");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const STALL: std::time::Duration = std::time::Duration::from_millis(300);
+
+    struct PrivateBus {
+        daemon: std::process::Child,
+        address: String,
+    }
+
+    impl PrivateBus {
+        fn start() -> Option<Self> {
+            use std::io::BufRead;
+            let daemon = std::process::Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address=1"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()?;
+            let mut bus = Self { daemon, address: String::new() };
+            let stdout = bus.daemon.stdout.take()?;
+            std::io::BufReader::new(stdout).read_line(&mut bus.address).ok()?;
+            bus.address = bus.address.trim().to_owned();
+            (!bus.address.is_empty()).then_some(bus)
+        }
+
+        async fn connect(&self) -> zbus::Connection {
+            zbus::connection::Builder::address(self.address.as_str())
+                .unwrap()
+                .build()
+                .await
+                .unwrap()
+        }
+
+        async fn fake_portal(
+            &self,
+            delay: impl Fn(&str) -> Option<std::time::Duration> + Send + 'static,
+        ) -> std::sync::Arc<Mutex<Vec<String>>> {
+            let conn = self.connect().await;
+            conn.request_name("org.freedesktop.portal.Desktop").await.unwrap();
+            let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let seen = calls.clone();
+            tokio::spawn(async move {
+                let mut stream = zbus::MessageStream::from(&conn);
+                while let Some(Ok(msg)) = stream.next().await {
+                    if msg.message_type() != zbus::message::Type::MethodCall {
+                        continue;
+                    }
+                    let header = msg.header();
+                    let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                    let interface = if member == "GetAll" {
+                        msg.body().deserialize::<String>().unwrap_or_default()
+                    } else {
+                        header.interface().map(|i| i.to_string()).unwrap_or_default()
+                    };
+                    seen.lock().unwrap().push(member);
+                    let Some(delay) = delay(&interface) else { continue };
+                    let conn = conn.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(delay).await;
+                        let _ = conn.reply(&msg.header(), &()).await;
+                    });
+                }
+            });
+            calls
+        }
+    }
+
+    impl Drop for PrivateBus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+        }
+    }
+
+    fn called(calls: &Mutex<Vec<String>>, member: &str) -> Option<usize> {
+        calls.lock().unwrap().iter().position(|m| m == member)
+    }
+
+    #[tokio::test]
+    async fn a_silent_portal_is_reported_as_stalled_and_screenshots_give_up() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let _calls = bus.fake_portal(|_| None).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+
+        let started = std::time::Instant::now();
+        let shot = tokio::time::timeout(STALL * 4, screenshot(&portal)).await;
+
+        assert!(shot.is_ok(), "a screenshot must not wait on a silent portal past the stall");
+        assert!(shot.unwrap().is_err());
+        assert!(started.elapsed() >= STALL, "gave up before the stall: {:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_slow_portal_still_gets_the_registration() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let calls = bus.fake_portal(|_| Some(STALL)).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+
+        assert!(!portal.usable().await, "first reported as stalled");
+        let done = tokio::time::timeout(STALL * 10, portal.registered()).await;
+
+        assert!(matches!(done, Ok(Ok(()))), "registration finishes once the portal answers");
+        assert!(called(&calls, "Register").is_some(), "got {:?}", calls.lock().unwrap());
+        assert!(portal.usable().await, "usable after a late answer");
+    }
+
+    #[tokio::test]
+    async fn an_answering_portal_registers_without_a_stall() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let calls = bus.fake_portal(|_| Some(std::time::Duration::ZERO)).await;
+        let portal = Portal::start(bus.connect().await, std::time::Duration::from_secs(30));
+
+        assert!(portal.usable().await);
+        assert!(called(&calls, "Register").is_some(), "got {:?}", calls.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn shortcuts_wait_for_the_registration() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let calls = bus
+            .fake_portal(|interface| {
+                let registry = interface == "org.freedesktop.host.portal.Registry";
+                Some(if registry { STALL } else { std::time::Duration::ZERO })
+            })
+            .await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let (tx, _rx) = mpsc::channel(1);
+        let (_configure_tx, configure_rx) = mpsc::channel(1);
+
+        let run = tokio::spawn(run_shortcuts(portal, Vec::new(), |_| {}, tx, configure_rx));
+        let deadline = std::time::Instant::now() + STALL * 20;
+        while called(&calls, "CreateSession").is_none() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        run.abort();
+
+        let register = called(&calls, "Register").expect("Register was sent");
+        let create = called(&calls, "CreateSession").expect("CreateSession was sent");
+        assert!(register < create, "shortcuts went first: {:?}", calls.lock().unwrap());
     }
 
     #[test]

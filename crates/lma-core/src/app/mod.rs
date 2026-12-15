@@ -58,7 +58,7 @@ struct Core {
     shell: Option<Shell>,
     router: Arc<Router>,
     transcript: Arc<Mutex<Transcript>>,
-    portal: Option<ashpd::zbus::Connection>,
+    portal: Option<portal::Portal>,
     url: Option<String>,
     asking: Option<JoinHandle<()>>,
 

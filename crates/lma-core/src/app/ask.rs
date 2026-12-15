@@ -394,11 +394,15 @@ impl Drop for ShowOnDrop<'_> {
 }
 
 pub(super) async fn grab_screen(
-    conn: &ashpd::zbus::Connection,
+    conn: &portal::Portal,
     ui: Option<&Shell>,
     max_edge: u32,
     hide_overlay: bool,
 ) -> Option<Vec<u8>> {
+    if !conn.usable().await {
+        tracing::warn!("screenshot skipped: xdg-desktop-portal is not answering");
+        return None;
+    }
     let ui = if hide_overlay { ui } else { None };
     let shown = ShowOnDrop(ui);
     if let Some(ui) = ui {
