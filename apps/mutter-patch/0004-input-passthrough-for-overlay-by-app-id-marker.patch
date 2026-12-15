@@ -1,5 +1,5 @@
 diff --git a/src/wayland/meta-wayland-actor-surface.c b/src/wayland/meta-wayland-actor-surface.c
-index d1e1d7709b..6281df399e 100644
+index fc59c39567..939854f2e0 100644
 --- a/src/wayland/meta-wayland-actor-surface.c
 +++ b/src/wayland/meta-wayland-actor-surface.c
 @@ -19,13 +19,19 @@
@@ -20,9 +20,9 @@ index d1e1d7709b..6281df399e 100644
 +#include "wayland/meta-wayland-pointer.h"
 +#include "wayland/meta-wayland-seat.h"
  #include "wayland/meta-wayland-surface-private.h"
+ #include "wayland/meta-wayland-transaction.h"
  #include "wayland/meta-window-wayland.h"
- 
-@@ -220,7 +226,71 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
+@@ -243,7 +249,71 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
    if (!META_IS_XWAYLAND_SURFACE (surface_role))
  #endif
    {
