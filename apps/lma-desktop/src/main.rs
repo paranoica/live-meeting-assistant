@@ -366,15 +366,7 @@ fn exit_now() -> ! {
 
 fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("gpus") {
-        let count = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|d| d.join("lma")))
-            .filter(|p| p.exists())
-            .and_then(|lma| std::process::Command::new(lma).arg("gpus").output().ok())
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_else(|| "0".to_owned());
-        println!("{count}");
+        println!("{}", lma_core::stt::gpu_count());
         return Ok(());
     }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()

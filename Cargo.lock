@@ -2795,6 +2795,7 @@ name = "lma-platform"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "oo7",
  "tokio",
  "tracing",

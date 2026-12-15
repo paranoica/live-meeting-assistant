@@ -1,0 +1,75 @@
+#![cfg(target_os = "linux")]
+
+use std::io::BufRead;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use lma_platform::process::{OnParentDeath, die_with_parent};
+
+const ROLE: &str = "LMA_TEST_PARENT_ROLE";
+
+fn alive(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat.rsplit(')').next().and_then(|r| r.split_whitespace().next()) != Some("Z"),
+        Err(_) => false,
+    }
+}
+
+#[test]
+#[ignore = "runs only as the parent spawned by children_die_with_parent"]
+fn parent_role() {
+    let Ok(how) = std::env::var(ROLE) else { return };
+    let mut cmd = Command::new("sleep");
+    cmd.arg("1000").stdin(Stdio::null()).stdout(Stdio::null());
+    match how.as_str() {
+        "kill" => die_with_parent(&mut cmd, OnParentDeath::Kill),
+        "term" => die_with_parent(&mut cmd, OnParentDeath::Term),
+        _ => {}
+    }
+    let mut child = cmd.spawn().expect("spawn sleep");
+    println!("child {}", child.id());
+    let _ = child.wait();
+}
+
+fn orphan_after_parent_killed(how: &str) -> (u32, bool) {
+    let mut parent = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "parent_role", "--ignored", "--nocapture", "--test-threads=1"])
+        .env(ROLE, how)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufReader::new(parent.stdout.take().unwrap()).lines();
+    let pid: u32 = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find_map(|l| {
+            let at = l.find("child ")?;
+            l[at + 6..].split_whitespace().next()?.parse().ok()
+        })
+        .expect("the parent reports its child");
+    let started = alive(pid);
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    let began = Instant::now();
+    while alive(pid) && began.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let survived = alive(pid);
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    assert!(started, "the child {pid} ran while its parent lived");
+    (pid, survived)
+}
+
+#[test]
+fn children_die_with_parent() {
+    for how in ["kill", "term"] {
+        let (pid, survived) = orphan_after_parent_killed(how);
+        assert!(!survived, "child {pid} ({how}) outlived its killed parent");
+    }
+    let (_, survived) = orphan_after_parent_killed("none");
+    assert!(
+        survived,
+        "without the guard the orphan keeps running, so the check above means something"
+    );
+}

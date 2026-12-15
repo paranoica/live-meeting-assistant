@@ -131,14 +131,17 @@ struct Row {
 
 impl Sidecar {
     pub fn spawn(bin: &Path, model: &Path) -> anyhow::Result<Self> {
-        let mut child = Command::new(bin)
-            .arg("--serve")
+        let mut cmd = Command::new(bin);
+        cmd.arg("--serve")
             .arg(model)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| anyhow::anyhow!("start {}: {e}", bin.display()))?;
+            .stderr(Stdio::null());
+        lma_platform::process::die_with_parent(
+            &mut cmd,
+            lma_platform::process::OnParentDeath::Kill,
+        );
+        let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("start {}: {e}", bin.display()))?;
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
         Ok(Self { child, stdin, stdout })

@@ -520,19 +520,7 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
         .stdin(std::process::Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
+    lma_platform::process::die_with_parent(&mut cmd, lma_platform::process::OnParentDeath::Term);
     let mut served = Served(cmd.spawn()?);
     let began = std::time::Instant::now();
     while began.elapsed() < limit {

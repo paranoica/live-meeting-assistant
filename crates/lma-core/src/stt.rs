@@ -286,6 +286,13 @@ pub fn dbfs(samples: &[f32]) -> f32 {
     10.0 * mean_sq.log10()
 }
 
+pub fn gpu_count() -> usize {
+    #[cfg(feature = "whisper")]
+    return whisper::gpus().len();
+    #[cfg(not(feature = "whisper"))]
+    0
+}
+
 #[cfg(feature = "whisper")]
 pub mod whisper {
     use std::path::Path;
@@ -600,19 +607,10 @@ pub mod worker {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit());
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::process::CommandExt;
-
-                unsafe {
-                    cmd.pre_exec(|| {
-                        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        Ok(())
-                    });
-                }
-            }
+            lma_platform::process::die_with_parent(
+                &mut cmd,
+                lma_platform::process::OnParentDeath::Kill,
+            );
             let mut child = cmd.spawn().context("start the Whisper worker")?;
             let stdin = child.stdin.take().context("worker stdin")?;
             let stdout = child.stdout.take().context("worker stdout")?;
