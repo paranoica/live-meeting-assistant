@@ -42,6 +42,10 @@ impl Dialect for OpenAi {
         if let Some(seed) = cfg.seed {
             body["seed"] = json!(seed);
         }
+        if is_deepseek(cfg) {
+            let think = prompt.solve && cfg.think_on_solve;
+            body["thinking"] = json!({"type": if think { "enabled" } else { "disabled" }});
+        }
         merge_extra(&mut body, cfg.extra_body.as_ref());
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
         if let Some(key) = key {
@@ -90,6 +94,15 @@ impl Dialect for OpenAi {
     }
 }
 
+/// DeepSeek reasons before it answers unless told not to; other OpenAI-compatible servers
+/// may reject the field, so it goes to DeepSeek alone.
+pub(crate) fn is_deepseek(cfg: &ProviderConfig) -> bool {
+    cfg.base_url
+        .as_deref()
+        .and_then(|u| reqwest::Url::parse(u).ok())
+        .is_some_and(|u| u.host_str() == Some("api.deepseek.com"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +123,7 @@ mod tests {
             fallbacks: true,
             enabled: true,
             extra_body: None,
+            think_on_solve: false,
         }
     }
 
@@ -125,6 +139,7 @@ mod tests {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = OpenAi.build(&cfg(), Some("k"), &p);
         assert_eq!(r.url, "https://api.deepseek.com/chat/completions");
@@ -142,6 +157,7 @@ mod tests {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = OpenAi.build(
             &ProviderConfig { temperature: Some(0.5), seed: Some(7), ..cfg() },
@@ -163,6 +179,7 @@ mod tests {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let ollama = ProviderConfig {
             base_url: Some("http://127.0.0.1:11434/v1".into()),
@@ -183,6 +200,7 @@ mod tests {
             images: vec![vec![0xff]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r =
             OpenAi.build(&ProviderConfig { base_url: None, max_tokens: None, ..cfg() }, None, &p);
@@ -202,6 +220,7 @@ mod tests {
             images: vec![vec![0xff], vec![0x00]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = OpenAi.build(&cfg(), Some("k"), &p);
         let content = &r.body["messages"][0]["content"];
@@ -243,5 +262,55 @@ mod tests {
             Parsed::Error("Insufficient Balance".into())
         );
         assert_eq!(OpenAi.parse(&ev(r#"{"choices":[]}"#)), Parsed::Ignore);
+    }
+
+    fn ask(solve: bool) -> Prompt {
+        Prompt {
+            system: "s".into(),
+            text: "q".into(),
+            images: Vec::new(),
+            max_tokens: None,
+            local: None,
+            solve,
+        }
+    }
+
+    #[test]
+    fn deepseek_answers_hints_without_thinking_even_with_the_toggle_on() {
+        let on = ProviderConfig { think_on_solve: true, ..cfg() };
+        for c in [cfg(), on] {
+            let body = OpenAi.build(&c, Some("k"), &ask(false)).body;
+            assert_eq!(body["thinking"], serde_json::json!({"type": "disabled"}));
+        }
+    }
+
+    #[test]
+    fn deepseek_thinks_on_a_solve_only_when_the_toggle_is_on() {
+        let off = OpenAi.build(&cfg(), Some("k"), &ask(true)).body;
+        assert_eq!(off["thinking"], serde_json::json!({"type": "disabled"}));
+        let on = ProviderConfig { think_on_solve: true, ..cfg() };
+        let body = OpenAi.build(&on, Some("k"), &ask(true)).body;
+        assert_eq!(body["thinking"], serde_json::json!({"type": "enabled"}));
+    }
+
+    #[test]
+    fn other_openai_compatible_providers_get_no_thinking_field() {
+        for base in
+            ["https://api.openai.com/v1", "http://127.0.0.1:11434/v1", "https://api.x.ai/v1"]
+        {
+            let c = ProviderConfig { base_url: Some(base.into()), think_on_solve: true, ..cfg() };
+            for solve in [false, true] {
+                let body = OpenAi.build(&c, Some("k"), &ask(solve)).body;
+                assert!(body.get("thinking").is_none(), "{base} must not get a thinking field");
+            }
+        }
+    }
+
+    #[test]
+    fn extra_body_still_overrides_the_thinking_field() {
+        let mut extra = toml::Table::new();
+        extra.insert("thinking".into(), toml::Value::String("custom".into()));
+        let c = ProviderConfig { extra_body: Some(extra), ..cfg() };
+        assert_eq!(OpenAi.build(&c, Some("k"), &ask(true)).body["thinking"], "custom");
     }
 }

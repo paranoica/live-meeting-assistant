@@ -106,6 +106,7 @@ mod tests {
             fallbacks: true,
             enabled: true,
             extra_body: None,
+            think_on_solve: false,
         }
     }
 
@@ -125,6 +126,7 @@ mod tests {
             images: vec![vec![1, 2, 3]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Anthropic.build(&cfg(), Some("k"), &p);
         assert_eq!(r.url, "https://api.anthropic.com/v1/messages");
@@ -150,6 +152,7 @@ mod tests {
             images: vec![vec![1, 2, 3], vec![4, 5, 6]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Anthropic.build(&cfg(), Some("k"), &p);
         let content = &r.body["messages"][0]["content"];
@@ -173,6 +176,7 @@ mod tests {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Anthropic.build(&c, None, &p);
         assert_eq!(r.url, "http://proxy.local/v1/messages");
@@ -191,6 +195,7 @@ mod tests {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Anthropic.build(
             &ProviderConfig { temperature: Some(0.5), seed: Some(7), ..cfg() },

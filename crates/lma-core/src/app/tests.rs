@@ -563,6 +563,7 @@ fn a_detailed_answer_gets_more_room_than_a_brief_one_on_a_local_model() {
         fallbacks: false,
         enabled: true,
         extra_body: None,
+        think_on_solve: false,
     };
     let transcript = Arc::new(Mutex::new(Transcript::default()));
     let cap = |format: AnswerFormat, budget: Budget| {
@@ -1088,6 +1089,7 @@ async fn bench_hints() {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let (tx, mut rx) = mpsc::channel(64);
         let drain = async { while rx.recv().await.is_some() {} };
@@ -1184,6 +1186,7 @@ async fn llm_server(delay_ms: u64) -> (Router, Arc<Mutex<Vec<String>>>) {
         fallbacks: true,
         enabled: true,
         extra_body: None,
+        think_on_solve: false,
     };
     (Router::new(vec![provider], Timeouts::default()).unwrap(), got)
 }
@@ -1357,6 +1360,7 @@ async fn a_typed_hint_question_respects_the_screenshot_setting() {
         fallbacks: true,
         enabled: true,
         extra_body: None,
+        think_on_solve: false,
     }];
     let mut c = core(cfg);
     assert!(c.router.wants_image(), "precondition: an image-capable provider is configured");
@@ -1991,3 +1995,30 @@ fn prompt_marks_empty_transcript_and_image() {
     assert_eq!(q.system, "sys");
 }
 
+
+#[test]
+fn only_a_solve_prompt_is_marked_as_a_solve() {
+    let transcript = Arc::new(Mutex::new(Transcript::default()));
+    let llm = crate::config::LlmConfig::default();
+    let local = Budget::local(crate::local::DEFAULT_WINDOW);
+    for (kind, want) in [(AskKind::Hint, false), (AskKind::Solve, true)] {
+        let job = AskJob {
+            kind,
+            find_question: false,
+            llm: &llm,
+            started: Instant::now(),
+            upto: 1,
+            began: Instant::now(),
+            budget: Budget::CLOUD,
+            fallback: Some(local),
+            image: false,
+            typed: None,
+            from: Duration::ZERO,
+            whole: false,
+            cut: Arc::default(),
+        };
+        let (prompt, _) = job.prompt(&transcript, None, &[], Vec::new());
+        assert_eq!(prompt.solve, want, "{kind:?}");
+        assert_eq!(prompt.local.expect("fallback prompt").solve, want, "{kind:?} fallback");
+    }
+}

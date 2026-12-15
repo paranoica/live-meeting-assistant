@@ -183,14 +183,17 @@ impl AskJob<'_> {
         let cap = Some(answer_budget(self.kind, format, self.budget.total.is_some()));
         let tail = self.reply_tail(transcript, asked);
         let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier, n_images);
+        let solve = self.kind == AskKind::Solve;
         let mut prompt = build_prompt(&system, &task, &said.text, &earlier, images.clone(), cap, &tail);
+        prompt.solve = solve;
         if let Some(b) = self.fallback {
             let earlier = render_history(history, b.history);
             let fcap = Some(answer_budget(self.kind, format, b.total.is_some()));
             let (system, task, local) = self.compose(b, transcript, asked, &earlier, n_images);
-            prompt.local = Some(Box::new(build_prompt(
-                &system, &task, &local.text, &earlier, images, fcap, &tail,
-            )));
+            let mut local =
+                build_prompt(&system, &task, &local.text, &earlier, images, fcap, &tail);
+            local.solve = solve;
+            prompt.local = Some(Box::new(local));
         }
         (prompt, said)
     }
@@ -649,5 +652,5 @@ pub fn build_prompt(
     if !tail.is_empty() {
         text.push_str(&format!("\n{tail}\n"));
     }
-    Prompt { system: system.to_owned(), text, images, max_tokens, local: None }
+    Prompt { system: system.to_owned(), text, images, max_tokens, local: None, solve: false }
 }

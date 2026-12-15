@@ -751,6 +751,7 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             fallbacks: true,
             enabled: false,
             extra_body: None,
+            think_on_solve: false,
         };
     use crate::llm::Kind::{Anthropic, Gemini, Openai};
     vec![
@@ -783,6 +784,7 @@ fn builtin_providers() -> Vec<ProviderConfig> {
             fallbacks: true,
             enabled: false,
             extra_body: None,
+            think_on_solve: false,
         },
     ]
 }

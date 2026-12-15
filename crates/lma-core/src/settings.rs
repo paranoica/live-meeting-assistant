@@ -236,6 +236,7 @@ impl Settings {
                 fallbacks: true,
                 enabled: true,
                 extra_body: None,
+                think_on_solve: false,
             });
         }
         set(&mut llm.order, self.order.as_ref());

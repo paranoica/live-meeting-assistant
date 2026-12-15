@@ -109,6 +109,7 @@ mod tests {
             fallbacks: true,
             enabled: true,
             extra_body: None,
+            think_on_solve: false,
         }
     }
 
@@ -124,6 +125,7 @@ mod tests {
             images: vec![vec![1]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Gemini.build(&cfg(), Some("secret"), &p);
         assert_eq!(
@@ -149,6 +151,7 @@ mod tests {
             images: vec![vec![1], vec![2]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Gemini.build(&cfg(), Some("secret"), &p);
         let parts = &r.body["contents"][0]["parts"];
@@ -166,6 +169,7 @@ mod tests {
             images: Vec::new(),
             max_tokens: None,
             local: None,
+            solve: false,
         };
         let r = Gemini.build(
             &ProviderConfig { temperature: Some(0.5), seed: Some(7), ..cfg() },

@@ -21,6 +21,8 @@ pub struct Prompt {
     pub max_tokens: Option<u32>,
 
     pub local: Option<Box<Prompt>>,
+
+    pub solve: bool,
 }
 
 pub const SCREENSHOT_NOTE: &str =
@@ -82,6 +84,10 @@ pub struct ProviderConfig {
 
     #[serde(default)]
     pub extra_body: Option<toml::Table>,
+
+    /// Let the model reason before answering a Solve. Hints never do: it only delays them.
+    #[serde(default)]
+    pub think_on_solve: bool,
 }
 
 fn default_true() -> bool {
@@ -482,6 +488,7 @@ mod tests {
             images: vec![vec![1, 2, 3]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         p.strip_image();
         assert!(p.images.is_empty());
@@ -500,6 +507,7 @@ mod tests {
             images: vec![vec![1], vec![2]],
             max_tokens: None,
             local: None,
+            solve: false,
         };
         p.strip_image();
         assert!(p.images.is_empty());
@@ -590,6 +598,7 @@ mod tests {
             fallbacks: true,
             enabled: true,
             extra_body: None,
+            think_on_solve: false,
         };
         assert!(resolve_key(&cfg).unwrap_err().contains("no key is saved"));
         crate::keys::remember_for_test("LMA_TEST_SAVED_KEY_ONLY", Some(" sk-saved "));
@@ -619,6 +628,7 @@ mod tests {
             fallbacks: true,
             enabled: true,
             extra_body: None,
+            think_on_solve: false,
         };
         assert!(resolve_key(&cfg).unwrap_err().contains("LMA_TEST_SURELY_UNSET_VAR"));
         let local = ProviderConfig { api_key_env: None, ..cfg };
@@ -676,6 +686,7 @@ mod tests {
                 fallbacks: true,
                 enabled: true,
                 extra_body: None,
+                think_on_solve: false,
             }
         }
 
@@ -719,6 +730,7 @@ mod tests {
                 images: Vec::new(),
                 max_tokens: None,
                 local: None,
+                solve: false,
             };
             let result = router.ask(&prompt, false, tx).await;
             let mut events = Vec::new();
@@ -754,6 +766,7 @@ mod tests {
                 images: Vec::new(),
                 max_tokens: None,
                 local: None,
+                solve: false,
             };
             let prompt = Prompt {
                 system: "s".into(),
@@ -761,6 +774,7 @@ mod tests {
                 images: Vec::new(),
                 max_tokens: None,
                 local: Some(Box::new(small)),
+                solve: false,
             };
             let ask = |providers| {
                 let prompt = prompt.clone();
@@ -949,6 +963,7 @@ mod tests {
                 images: vec![vec![1]],
                 max_tokens: None,
                 local: None,
+                solve: false,
             };
             router.ask(&prompt, false, tx).await.unwrap();
             assert_eq!(
