@@ -46,6 +46,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub enabled: BTreeMap<String, bool>,
 
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub think_on_solve: BTreeMap<String, bool>,
+
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub custom: Vec<CustomProvider>,
 
@@ -251,6 +254,7 @@ impl Settings {
             set(&mut p.model, self.models.get(&p.name));
             set(&mut p.images, self.images.get(&p.name));
             set(&mut p.enabled, self.enabled.get(&p.name));
+            set(&mut p.think_on_solve, self.think_on_solve.get(&p.name));
         }
         for (id, accel) in &self.hotkeys {
             cfg.hotkeys.set(id, accel.clone());

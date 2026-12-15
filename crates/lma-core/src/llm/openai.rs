@@ -96,7 +96,7 @@ impl Dialect for OpenAi {
 
 /// DeepSeek reasons before it answers unless told not to; other OpenAI-compatible servers
 /// may reject the field, so it goes to DeepSeek alone.
-pub(crate) fn is_deepseek(cfg: &ProviderConfig) -> bool {
+pub fn is_deepseek(cfg: &ProviderConfig) -> bool {
     cfg.base_url
         .as_deref()
         .and_then(|u| reqwest::Url::parse(u).ok())

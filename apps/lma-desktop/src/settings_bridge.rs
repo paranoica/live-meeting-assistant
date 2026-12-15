@@ -259,6 +259,8 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
             "env": p.api_key_env,
             "images": p.images,
             "enabled": p.enabled,
+            "think_on_solve": p.think_on_solve,
+            "deepseek": lma_core::llm::openai::is_deepseek(p),
             "local": lma_core::local::is_ollama(p),
             "custom": settings.custom.iter().any(|c| c.name == p.name),
             "base_url": p.base_url,
@@ -408,6 +410,18 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
                 s.images.remove(name);
             } else {
                 s.images.insert(name.clone(), on);
+            }
+        }
+    }
+    if let Some(think) = v.get("think_on_solve").and_then(Value::as_object) {
+        for (name, tv) in think {
+            let Some(on) = tv.as_bool() else { continue };
+            let base_on =
+                base.llm.providers.iter().find(|p| &p.name == name).map(|p| p.think_on_solve);
+            if base_on == Some(on) {
+                s.think_on_solve.remove(name);
+            } else {
+                s.think_on_solve.insert(name.clone(), on);
             }
         }
     }
@@ -572,6 +586,37 @@ mod tests {
         let same = json!({ "models": { "claude": "opus" } }).to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!(s2.models.get("claude"), None, "a model equal to the config is not an override");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn thinking_on_solve_round_trips_applies_and_defaults_off() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("deepseek", "deepseek-flash"), prov("claude", "opus")];
+        assert!(!base.llm.providers[0].think_on_solve, "thinking starts off");
+        let path = tmp("think");
+        let page = json!({ "think_on_solve": { "deepseek": true, "claude": false } }).to_string();
+        let s = save_general(&base, &path, &page).unwrap();
+        assert_eq!(s.think_on_solve.get("deepseek"), Some(&true));
+        assert_eq!(
+            s.think_on_solve.get("claude"),
+            None,
+            "a value equal to the config is not stored"
+        );
+        let mut cfg = base.clone();
+        s.apply(&mut cfg);
+        assert!(cfg.llm.providers[0].think_on_solve);
+        assert!(!cfg.llm.providers[1].think_on_solve);
+        let v: Value = serde_json::from_str(&current_general_json(&base, &path)).unwrap();
+        assert_eq!(v["providers"][0]["think_on_solve"], true, "the page reads the stored value");
+        assert_eq!(v["providers"][0]["deepseek"], false, "no DeepSeek base url in this test");
+        let off = json!({ "think_on_solve": { "deepseek": false } }).to_string();
+        let s2 = save_general(&base, &path, &off).unwrap();
+        assert_eq!(
+            s2.think_on_solve.get("deepseek"),
+            None,
+            "turning it off again drops the override"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
