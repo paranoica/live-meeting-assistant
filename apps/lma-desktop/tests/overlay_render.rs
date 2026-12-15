@@ -54,3 +54,30 @@ fn overlay_notice_banner_matches_spec() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+#[test]
+fn settings_page_tooltips_hotkey_slots_and_provider_rows_match_spec() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    if !ui.join("node_modules").join("jsdom").exists() {
+        eprintln!(
+            "SKIP settings_page_tooltips_hotkey_slots_and_provider_rows_match_spec: jsdom not installed"
+        );
+        return;
+    }
+    let out = match Command::new("node").arg("settings_ui.test.mjs").current_dir(&ui).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "SKIP settings_page_tooltips_hotkey_slots_and_provider_rows_match_spec: no node"
+            );
+            return;
+        }
+        Err(e) => panic!("failed to launch node: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "settings ui test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}

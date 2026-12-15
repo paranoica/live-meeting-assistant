@@ -1,0 +1,149 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const html = readFileSync(join(here, "settings.html"), "utf8");
+const cyr = /[а-яё]/i;
+
+function page() {
+  const posted = [];
+  const dom = new JSDOM(html, {
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+    beforeParse(w) {
+      w.ipc = { postMessage: (m) => posted.push(m) };
+      w.Element.prototype.animate = function () {
+        return { finished: Promise.resolve(), cancel() {}, onfinish: null };
+      };
+      w.CSS = { escape: (s) => String(s).replace(/["\\]/g, "\\$&") };
+      w.ResizeObserver = class { observe() {} disconnect() {} };
+    },
+  });
+  const w = dom.window;
+  const prov = (name, extra) => ({
+    name, model: "x", env: name.toUpperCase() + "_API_KEY", images: true, enabled: true,
+    local: false, custom: false, base_url: null, has_key: true, think_on_solve: false,
+    deepseek: false, ...extra,
+  });
+  const load = (language) => w.__lmaSettings.load({
+    language,
+    providers: [
+      prov("claude", { model: "claude-opus-5-5" }),
+      prov("deepseek", { deepseek: true, model: "deepseek-flash", has_key: false }),
+      prov("ollama", { local: true, model: "gemma3:4b" }),
+    ],
+    hotkeys: { ask: "<Control><Alt>space", zoom_in: "<Control><Alt>equal" },
+  });
+  return { w, doc: w.document, posted, load };
+}
+
+function russianLeft(doc, root) {
+  const out = [];
+  root.querySelectorAll("[title]").forEach((el) => {
+    if (cyr.test(el.getAttribute("title"))) out.push("title: " + el.getAttribute("title"));
+  });
+  root.querySelectorAll("[data-tip]").forEach((el) => {
+    if (cyr.test(el.getAttribute("data-tip"))) out.push("tip: " + el.getAttribute("data-tip"));
+  });
+  return out;
+}
+
+{
+  const { w, doc, load } = page();
+  load("en");
+  w.__lmaSettings.local({ up: true, models: [{ name: "gemma3:4b", installed: true, current: true, vision: true }] });
+  w.__lmaSettings.benchResult({
+    name: "deepseek",
+    report: { provider: "deepseek", model: "deepseek-flash", cases: 7, answered: 7, first_ms: 400, total_ms: 1300, passed: 27, checks: 27, failed: [] },
+  });
+  assert.deepEqual(russianLeft(doc, doc.body), [], "an English page has no Russian tooltip left");
+  const line = doc.querySelector('[data-bres="deepseek"]');
+  assert.match(line.textContent, /^0\.4 s to first text/);
+
+  load("ru");
+  const plug = doc.querySelector('.prov[data-provider="claude"] [data-test]');
+  assert.equal(plug.title, "Проверить подключение", "switching back restores Russian titles");
+  assert.match(doc.querySelector('[data-bres="deepseek"]').textContent, /^0,4 с до текста/);
+}
+
+{
+  const { w, doc, posted, load } = page();
+  load("ru");
+  const row = (ids) => doc.querySelector(`[data-keyids="${ids}"]`);
+  const slots = (ids) => [...row(ids).querySelectorAll(".keygrp")];
+
+  const clear = slots("clear_shots");
+  assert.equal(clear.length, 1);
+  assert.ok(clear[0].classList.contains("empty"), "an unbound action shows an empty slot");
+  assert.match(clear[0].textContent, /Назначить/);
+  clear[0].dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
+  assert.ok(clear[0].classList.contains("capturing"), "clicking the empty slot starts capture");
+  doc.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+  const width = slots("wider|narrower");
+  assert.equal(width.length, 2, "both width directions get a slot");
+  assert.deepEqual(width.map((g) => g.getAttribute("data-dir")), ["шире", "уже"]);
+  const move = slots("move_left|move_right|move_up|move_down");
+  assert.deepEqual(move.map((g) => g.getAttribute("data-dir")), ["←", "→", "↑", "↓"]);
+  assert.equal(slots("ask")[0].getAttribute("data-dir"), null, "a single action has no direction label");
+
+  const zoom = slots("zoom_in|zoom_out");
+  assert.ok(!zoom[0].classList.contains("empty"), "a bound slot is not empty");
+  zoom[0].dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
+  doc.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", bubbles: true }));
+  assert.ok(posted.includes("rebind zoom_in "), "Backspace clears the binding: " + posted.join(" | "));
+  assert.ok(slots("zoom_in|zoom_out")[0].classList.contains("empty"));
+
+  posted.length = 0;
+  slots("ask")[0].dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
+  doc.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", ctrlKey: true, bubbles: true }));
+  assert.ok(posted.includes("rebind ask <Control>BackSpace"), "Ctrl+Backspace is a binding, not a clear: " + posted.join(" | "));
+}
+
+{
+  const { w, doc, posted, load } = page();
+  load("ru");
+  const row = doc.querySelector('.prov[data-provider="deepseek"]');
+  const kinds = [...row.querySelector(".ct").children]
+    .filter((el) => !el.hidden && el.style.display !== "none")
+    .map((el) => el.classList.contains("ddwrap") ? "model"
+      : el.hasAttribute("data-keybtn") ? "key"
+      : el.hasAttribute("data-test") ? "test"
+      : el.hasAttribute("data-bench") ? "bench"
+      : el.hasAttribute("data-think") ? "think"
+      : el.hasAttribute("data-img") ? "img" : el.className);
+  assert.deepEqual(kinds, ["model", "key", "test", "bench", "img", "think"]);
+
+  assert.ok(!row.querySelector("[data-think]").classList.contains("ghost"), "DeepSeek shows the thinking toggle");
+  const claudeThink = doc.querySelector('.prov[data-provider="claude"] [data-think]');
+  assert.ok(claudeThink.classList.contains("ghost"), "other rows keep its slot empty so the columns line up");
+
+  const keyBtn = row.querySelector("[data-keybtn]");
+  const keyBox = row.querySelector("[data-keybox]");
+  assert.ok(keyBox.hidden, "the key field starts folded");
+  assert.ok(!keyBtn.classList.contains("ok"), "no key saved: the key button is not green");
+  keyBtn.click();
+  assert.ok(!keyBox.hidden, "clicking the key button opens the field");
+  assert.ok(keyBox.querySelector("input.key") && keyBox.querySelector("[data-save]"));
+
+  const input = keyBox.querySelector("input.key");
+  posted.length = 0;
+  input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  assert.ok(!posted.some((m) => m.startsWith("save-key")), "Enter on an empty field does not wipe the key");
+  input.value = "sk-test";
+  input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  assert.ok(posted.includes("save-key DEEPSEEK_API_KEY sk-test"));
+  assert.ok(keyBox.hidden && keyBtn.classList.contains("ok"), "saving folds the field and greens the button");
+  assert.match(keyBtn.title, /сохран/, "the tooltip says the key is saved");
+
+  const claudeKey = doc.querySelector('.prov[data-provider="claude"] [data-keybtn]');
+  assert.ok(claudeKey.classList.contains("ok"), "a saved key shows a green key button");
+
+  const line = row.querySelector('[data-bres="deepseek"]');
+  assert.equal(line.parentElement, row, "the benchmark line sits under the whole row, not in the name column");
+}
+
+console.log("settings ui: ok");
