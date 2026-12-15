@@ -17,7 +17,7 @@ const run = new Function(
   "st",
   "win",
   `var GW_MIN = ${GW_MIN}, GW_MAX = ${GW_MAX};
-   var gX = st.gX, gY = st.gY, gW = st.gW;
+   var gX = st.gX, gY = st.gY, gW = st.gW, curZoom = st.zoom || 1;
    var window = win;
 ${body[1]}
    return { gX: gX, gY: gY, gW: gW };`,
@@ -50,6 +50,11 @@ eq("x-narrow-window", clamp({ gX: 5, gY: 14, gW: 700 }, 500, 400).gX, 5);
 eq("y-clamped-to-bottom", clamp({ gX: -1, gY: 2000, gW: 700 }, 1920, 1080).gY, 1040);
 eq("y-floors-at-zero", clamp({ gX: -1, gY: -50, gW: 700 }, 1920, 1080).gY, 0);
 eq("y-tiny-window", clamp({ gX: -1, gY: 14, gW: 700 }, 1920, 30).gY, 0);
+
+eq("zoom2-x-keeps-whole-panel-on-screen", clamp({ gX: 1800, gY: 14, gW: 700, zoom: 2 }, 1920, 1080).gX, 520);
+eq("zoom05-x-reaches-right-edge", clamp({ gX: 1800, gY: 14, gW: 700, zoom: 0.5 }, 1920, 1080).gX, 1570);
+eq("zoom2-width-fits-screen", clamp({ gX: 0, gY: 14, gW: 1500, zoom: 2 }, 1920, 1080).gW, 956);
+eq("zoom05-width-max-unchanged", clamp({ gX: 0, gY: 14, gW: 1700, zoom: 0.5 }, 1920, 1080).gW, 1700);
 
 if (fails) {
   console.error(`\n${fails} geometry assertion(s) failed`);

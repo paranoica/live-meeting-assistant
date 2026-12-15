@@ -362,7 +362,7 @@
   }
   function collapseRemove(c) {
     if (reduceMotion || !c.animate || wiping) { c.remove(); return; }
-    var h = c.getBoundingClientRect().height;
+    var h = c.offsetHeight;
     c.style.overflow = "hidden";
     var a = c.animate(
       [{ height: h + "px", opacity: 1, marginTop: "0px" },
@@ -383,7 +383,7 @@
     };
     if (reduceMotion || !c.animate) { done(); return; }
     if (am("sub") === "height") {
-      var h0 = c.getBoundingClientRect().height;
+      var h0 = c.offsetHeight;
       c.style.overflow = "hidden";
       col = c.animate([{ height: h0 + "px", marginTop: "0px" }, { height: "0px", marginTop: "-9px" }],
         { duration: 220, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" });
@@ -394,7 +394,7 @@
     fade.oncancel = done;
     fade.onfinish = function () {
       if (dead) return;
-      var h = c.getBoundingClientRect().height;
+      var h = c.offsetHeight;
       c.style.overflow = "hidden";
       col = c.animate([{ height: h + "px", marginTop: "0px" }, { height: "0px", marginTop: "-9px" }],
         { duration: 190, easing: "cubic-bezier(.4,0,.58,1)", fill: "forwards" });
@@ -692,7 +692,7 @@
     }
     var kf, dur = parseInt(am("dur"), 10) || 120;
     if (mode === "height") {
-      var h = ov.getBoundingClientRect().height;
+      var h = ov.offsetHeight;
       ov.style.overflow = "hidden";
       kf = [{ height: h + "px" }, { height: "0px" }]; if (!am("dur")) dur = 200;
     } else if (mode === "slide") kf = [{ transform: "none" }, { transform: "translateY(-6px)" }];
@@ -797,7 +797,7 @@
   function clearAnswersOut() {
     var el2 = $("answers");
     if (reduceMotion || !el2.animate || !el2.childElementCount) { fullRender(); return; }
-    var cur = el2.getBoundingClientRect().height, ov = el2.style.overflow, done = false;
+    var cur = el2.offsetHeight, ov = el2.style.overflow, done = false;
     el2.style.overflow = "hidden";
     var a = el2.animate(
       [{ height: cur + "px", marginTop: "0px", opacity: 1 },
@@ -886,19 +886,19 @@
   var GW_MIN = 600, GW_MAX = 2000, gX = -1, gY = 14, gW = 700, dragging = false;
   function clampGeom() {
     var vw = window.innerWidth, vh = window.innerHeight;
-    gW = Math.min(vw - 8, Math.max(GW_MIN, Math.min(gW, GW_MAX)));
-    if (gX >= 0) gX = Math.max(0, Math.min(gX, vw - gW));
+    gW = Math.min((vw - 8) / curZoom, Math.max(GW_MIN, Math.min(gW, GW_MAX)));
+    if (gX >= 0) gX = Math.max(0, Math.min(gX, vw - gW * curZoom));
     gY = Math.max(0, Math.min(gY, vh - 40));
   }
   function applyGeom() {
     var a = $("app");
     clampGeom();
     var centered = gX < 0;
-    a.style.left = centered ? "50%" : gX + "px";
-    a.style.top = gY + "px";
+    a.style.zoom = curZoom;
+    a.style.left = centered ? "50%" : gX / curZoom + "px";
+    a.style.top = gY / curZoom + "px";
     a.style.width = gW + "px";
-    a.style.transformOrigin = centered ? "50% 0" : "0 0";
-    a.style.transform = (centered ? "translateX(-50%) " : "") + "scale(" + curZoom + ")";
+    a.style.transform = centered ? "translateX(-50%)" : "none";
     scheduleRects();
   }
   function geom(o) {
@@ -938,17 +938,17 @@
     a.classList.remove("animating");
     dragging = true;
     var sx = e.clientX, sy = e.clientY, ow = gW, dx = 0, dy = 0, raf = 0;
-    if (mode === "move") anchorX();
+    if (mode === "move" && gX < 0) { anchorX(); applyGeom(); }
     var baseX = gX, baseY = gY;
-    function destX() { return Math.max(0, Math.min(baseX + dx, window.innerWidth - gW)); }
+    function destX() { return Math.max(0, Math.min(baseX + dx, window.innerWidth - gW * curZoom)); }
     function destY() { return Math.max(0, Math.min(baseY + dy, window.innerHeight - 40)); }
     function frame() {
       raf = 0;
       if (mode === "move") {
         a.style.transform =
-          "translate(" + (destX() - baseX) + "px," + (destY() - baseY) + "px) scale(" + curZoom + ")";
+          "translate(" + (destX() - baseX) / curZoom + "px," + (destY() - baseY) / curZoom + "px)";
       } else {
-        gW = ow + dx;
+        gW = ow + dx / curZoom;
         applyGeom();
       }
     }
@@ -973,7 +973,7 @@
   function view(o, z) {
     var a = $("app");
     if (o != null) a.style.opacity = o;
-    if (z != null) { curZoom = z; a.style.zoom = ""; }
+    if (z != null && z !== curZoom) { curZoom = z; a.classList.remove("animating"); }
     applyGeom();
     capAnswers();
   }
@@ -1074,9 +1074,10 @@
     } else { sp.style.display = "none"; }
     app.style.display = "";
     if (!reduceMotion && app.animate) {
-      var b = app.animate([{ opacity: 0, transform: "translateX(-50%) translateY(-6px)" }, { opacity: 1, transform: "translateX(-50%) translateY(0)" }],
+      var base = gX < 0 ? "translateX(-50%) " : "";
+      var b = app.animate([{ opacity: 0, transform: base + "translateY(-6px)" }, { opacity: 1, transform: base + "translateY(0)" }],
         { duration: 300, easing: "cubic-bezier(0,0,.2,1)" });
-      b.onfinish = b.oncancel = function () { app.style.opacity = ""; app.style.transform = ""; };
+      b.onfinish = b.oncancel = function () { applyGeom(); };
     }
     updateEmpty();
     scheduleRects();
