@@ -156,7 +156,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov .imgbtn{color:var(--faint)}.prov .imgbtn.on{color:var(--accent);background:var(--accent-weak)}
 .bres{font-size:11.5px;color:var(--faint);margin-top:2px;line-height:1.4;font-variant-numeric:tabular-nums;cursor:default}.bres.bad{color:var(--rec)}.bres:empty{display:none}
 .srow .bres{flex-basis:100%;margin:-4px 0 0 20px}.srow{flex-wrap:wrap}
-.prov .thinkbtn{color:var(--faint)}.prov .thinkbtn.on{color:var(--accent);background:var(--accent-weak)}.prov .thinkbtn.ghost{visibility:hidden;pointer-events:none}
+.prov .thinkbtn{color:var(--faint)}.prov .thinkbtn.on{color:var(--accent);background:var(--accent-weak)}.prov .iconbtn.thinkbtn.na,.prov .iconbtn.thinkbtn.na:hover{opacity:.35;cursor:default;background:transparent;color:var(--faint)}
 .iconbtn:disabled{opacity:.3;pointer-events:none}
 .inp.apbase{width:300px;max-width:100%}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{filter:brightness(1.1);background:var(--accent)}
@@ -749,7 +749,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
         var tb=row.querySelector('[data-test]'); if(tb)setRes(tb,'plug');
         var ms=row.querySelector('select.mdl'); if(ms&&p.model){for(var mi=0;mi<ms.options.length;mi++){if(ms.options[mi].textContent.trim()===p.model){setDrop(ms,mi);break;}}}
         var it=row.querySelector('[data-img]'); if(it)it.classList.toggle('on',!!p.images);
-        var th=row.querySelector('[data-think]'); if(th){th.classList.toggle('ghost',!p.deepseek);th.classList.toggle('on',!!p.think_on_solve);}
+        var th=row.querySelector('[data-think]'); if(th){th.classList.toggle('na',!p.deepseek);th.setAttribute('aria-disabled',p.deepseek?'false':'true');th.classList.toggle('on',!!p.deepseek&&!!p.think_on_solve);if(p.deepseek)tt(th,THINK_RU,THINK_EN);else tt(th,THINK_NA_RU,THINK_NA_EN);}
         var en=row.querySelector('[data-en]'); if(en)en.checked=!!p.enabled; row.classList.toggle('off',!p.enabled);
       });
       var customs=d.providers.filter(function(p){return p.custom;});
@@ -843,7 +843,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     if(touched.prompt||touched.answer_format){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';if(touched.prompt){var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
     if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cm=row.querySelector('.cmodel');var cust=row.querySelector('.custbox .cust');var m=null;if(cm){m=cm.value.trim();}else if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;Object.keys(mm).forEach(function(n){benchModel[n]=mm[n];paintBench(n);});}
     if(touched.order){o.order=provOrder();}
-    if(touched.think){var tk={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){var b=row.querySelector('[data-think]');if(b&&!b.classList.contains('ghost'))tk[row.getAttribute('data-provider')]=b.classList.contains('on');});o.think_on_solve=tk;}
+    if(touched.think){var tk={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){var b=row.querySelector('[data-think]');if(b&&!b.classList.contains('na'))tk[row.getAttribute('data-provider')]=b.classList.contains('on');});o.think_on_solve=tk;}
     if(touched.images){var im={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-img]');if(t)im[row.getAttribute('data-provider')]=t.classList.contains('on');});o.images=im;}
     if(touched.enabled){var en={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-en]');if(t)en[row.getAttribute('data-provider')]=!!t.checked;});o.enabled=en;}
     return o;
@@ -856,23 +856,28 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
   var provList=q('[data-provlist]'); var provDragRow=null;
   function provClearOver(){if(provList)provList.querySelectorAll('.over').forEach(function(x){x.classList.remove('over');});}
   var benchState={}, benchModel={}, localProv=null;
+  var THINK_RU='Размышления в «Решить»: модель думает перед ответом на задачу со скриншотом. Ответ начнётся на 1–2 с позже. Подсказки всегда идут без размышлений';
+  var THINK_EN='Thinking in Solve: the model reasons before answering a screenshot task. The answer starts 1–2 s later. Hints never think';
+  var THINK_NA_RU='Размышления в «Решить»: пока переключаются только у DeepSeek';
+  var THINK_NA_EN='Thinking in Solve: only DeepSeek can switch it for now';
   var BENCH_TIP_RU='Замерить скорость и качество ответов: 7 вопросов собеседования про вымышленного кандидата, как в «Подсказке». Ваше резюме не отправляется';
   var BENCH_TIP_EN='Measure answer speed and quality: 7 interview questions about a made-up candidate, asked like a Hint. Your CV is not sent';
-  function secs(ms){var v=(ms/1000).toFixed(1);return lang==='en'?v+' s':v.replace('.',',')+' с';}
-  function benchText(st){
+  function secs(ms,l){var v=(ms/1000).toFixed(1);return l==='en'?v+' s':v.replace('.',',')+' с';}
+  function benchSummary(st,l){
     if(!st)return '';
-    if(st.busy)return st.total?(lang==='en'?'Measuring: '+st.done+' of '+st.total+'…':'Замер: '+st.done+' из '+st.total+'…'):(lang==='en'?'Measuring…':'Замер…');
-    if(st.error)return (lang==='en'?'Measurement failed: ':'Замер не удался: ')+st.error;
+    if(st.busy)return st.total?(l==='en'?'Measuring: '+st.done+' of '+st.total+'…':'Замер: '+st.done+' из '+st.total+'…'):(l==='en'?'Measuring…':'Замер…');
+    if(st.error)return (l==='en'?'Measurement failed: ':'Замер не удался: ')+st.error;
     var r=st.report; if(!r)return '';
     if(benchModel[r.provider]&&r.model&&benchModel[r.provider]!==r.model)return '';
-    if(!r.answered)return lang==='en'?'No answers: '+(r.failed[0]||''):'Ответов нет: '+(r.failed[0]||'');
+    if(!r.answered)return l==='en'?'No answers: '+(r.failed[0]||''):'Ответов нет: '+(r.failed[0]||'');
     var parts=[];
-    if(r.first_ms!=null)parts.push(secs(r.first_ms)+(lang==='en'?' to first text':' до текста'));
-    if(r.total_ms!=null)parts.push(secs(r.total_ms)+(lang==='en'?' full answer':' ответ'));
-    parts.push((lang==='en'?'quality ':'качество ')+r.passed+'/'+r.checks);
-    if(r.answered<r.cases)parts.push((lang==='en'?'unanswered ':'без ответа ')+(r.cases-r.answered)+(lang==='en'?' of ':' из ')+r.cases);
+    if(r.first_ms!=null)parts.push(secs(r.first_ms,l)+(l==='en'?' to first text':' до текста'));
+    if(r.total_ms!=null)parts.push(secs(r.total_ms,l)+(l==='en'?' full answer':' ответ'));
+    parts.push((l==='en'?'quality ':'качество ')+r.passed+'/'+r.checks);
+    if(r.answered<r.cases)parts.push((l==='en'?'unanswered ':'без ответа ')+(r.cases-r.answered)+(l==='en'?' of ':' из ')+r.cases);
     return parts.join(' · ');
   }
+  function benchText(st){return st&&!st.busy&&st.hidden?'':benchSummary(st,lang);}
   function benchTip(st){
     if(!st||st.busy||!st.report)return st&&st.error?st.error:'';
     if(!benchText(st))return '';
@@ -885,7 +890,8 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     document.querySelectorAll('[data-bench="'+escAttr(name)+'"]').forEach(function(btn){
       if(st&&st.busy){if(!btn.disabled)setBusy(btn);}
       else if(btn.disabled||!btn.querySelector('.ic')){setRes(btn,'gauge');}
-      tt(btn,BENCH_TIP_RU,BENCH_TIP_EN);
+      var last=st&&!st.busy?[benchSummary(st,'ru'),benchSummary(st,'en')]:['',''];
+      tt(btn,BENCH_TIP_RU+(last[0]?'\n\nПоследний замер: '+last[0]:''),BENCH_TIP_EN+(last[1]?'\n\nLast run: '+last[1]:''));
     });
     document.querySelectorAll('[data-bres="'+escAttr(name)+'"]').forEach(function(el){
       el.textContent=benchText(st); el.title=benchTip(st);
@@ -903,11 +909,22 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     });
     return b;
   }
+  var BENCH_SHOW_MS=15000;
+  function hideLater(name,st,ms){
+    setTimeout(function(){
+      if(benchState[name]!==st)return;
+      if(document.querySelector('[data-bres="'+escAttr(name)+'"]:hover')){hideLater(name,st,3000);return;}
+      var els=[].slice.call(document.querySelectorAll('[data-bres="'+escAttr(name)+'"]'));
+      var done=function(){if(benchState[name]!==st)return;st.hidden=true;paintBench(name);els.forEach(function(el){el.style.opacity='';});};
+      if(!els.length||!els[0].animate){done();return;}
+      Promise.all(els.map(function(el){var a=el.animate([{opacity:1},{opacity:0}],{duration:450,easing:'ease',fill:'forwards'});return a.finished.then(function(){el.style.opacity='0';a.cancel();});})).then(done,done);
+    },ms);
+  }
   function benchLine(name){var el=document.createElement('div');el.className='bres';el.setAttribute('data-bres',name);return el;}
   RELABEL.push(function(){Object.keys(benchState).forEach(paintBench);});
   window.__lmaSettings.benchResult=function(r){
     if(!r||!r.name)return;
-    if(r.report||r.error)benchState[r.name]={report:r.report||null,error:r.error||null};
+    if(r.report||r.error){var fin=benchState[r.name]={report:r.report||null,error:r.error||null};hideLater(r.name,fin,BENCH_SHOW_MS);}
     else {var cur=benchState[r.name]; if(!cur||!cur.busy)cur=benchState[r.name]={busy:true}; cur.done=r.done; cur.total=r.total;}
     paintBench(r.name);
   };
@@ -920,7 +937,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
       var ld=row.querySelector('.ld');
       if(ld&&!row.querySelector('[data-en]')){var elab=document.createElement('label');elab.className='sw ensw';tt(elab,'Использовать этого провайдера','Use this provider');var ecb=document.createElement('input');ecb.type='checkbox';ecb.setAttribute('data-en','');var etr=document.createElement('span');etr.className='tr';var ekn=document.createElement('span');ekn.className='kn';elab.append(ecb,etr,ekn);ld.insertBefore(elab,ld.firstChild);ecb.addEventListener('change',function(){row.classList.toggle('off',!ecb.checked);if(loading)return;touched.enabled=true;push();});}
       var ct=row.querySelector('.ct');
-      if(ct&&!row.classList.contains('custom')&&!row.querySelector('[data-think]')){var th=document.createElement('button');th.className='iconbtn thinkbtn';th.setAttribute('data-think','');th.classList.add('ghost');tt(th,'Размышления в «Решить»: модель думает перед ответом на задачу со скриншотом. Ответ начнётся на 1–2 с позже. Подсказки всегда идут без размышлений','Thinking in Solve: the model reasons before answering a screenshot task. The answer starts 1–2 s later. Hints never think');th.appendChild(iconEl('brain'));var bnb=ct.querySelector(':scope > [data-bench]');ct.insertBefore(th,bnb?bnb.nextSibling:null);th.addEventListener('click',function(){th.classList.toggle('on');if(loading)return;touched.think=true;push();});}
+      if(ct&&!row.classList.contains('custom')&&!row.querySelector('[data-think]')){var th=document.createElement('button');th.className='iconbtn thinkbtn';th.setAttribute('data-think','');th.classList.add('na');th.setAttribute('aria-disabled','true');tt(th,THINK_NA_RU,THINK_NA_EN);th.appendChild(iconEl('brain'));var bnb=ct.querySelector(':scope > [data-bench]');ct.insertBefore(th,bnb?bnb.nextSibling:null);th.addEventListener('click',function(){if(th.classList.contains('na'))return;th.classList.toggle('on');if(loading)return;touched.think=true;push();});}
       var tbn=row.querySelector('[data-test]'), pname=row.getAttribute('data-provider');
       var kin=ct&&ct.querySelector(':scope > input.key');
       if(kin&&!row.querySelector('[data-keybtn]')){

@@ -15,6 +15,15 @@ function page() {
     pretendToBeVisual: true,
     beforeParse(w) {
       w.ipc = { postMessage: (m) => posted.push(m) };
+      const realTimeout = w.setTimeout.bind(w);
+      w.__late = [];
+      w.setTimeout = (fn, ms, ...a) => {
+        if (ms >= 5000) {
+          w.__late.push({ fn, ms });
+          return -1;
+        }
+        return realTimeout(fn, ms, ...a);
+      };
       w.Element.prototype.animate = function () {
         return { finished: Promise.resolve(), cancel() {}, onfinish: null };
       };
@@ -37,7 +46,12 @@ function page() {
     ],
     hotkeys: { ask: "<Control><Alt>space", zoom_in: "<Control><Alt>equal" },
   });
-  return { w, doc: w.document, posted, load };
+  const tick = async () => {
+    const due = w.__late.splice(0);
+    due.forEach((t) => t.fn());
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  return { w, doc: w.document, posted, load, tick };
 }
 
 function russianLeft(doc, root) {
@@ -104,7 +118,7 @@ function russianLeft(doc, root) {
 }
 
 {
-  const { w, doc, posted, load } = page();
+  const { w, doc, posted, load, tick } = page();
   load("ru");
   const row = doc.querySelector('.prov[data-provider="deepseek"]');
   const kinds = [...row.querySelector(".ct").children]
@@ -117,9 +131,21 @@ function russianLeft(doc, root) {
       : el.hasAttribute("data-img") ? "img" : el.className);
   assert.deepEqual(kinds, ["model", "key", "test", "bench", "img", "think"]);
 
-  assert.ok(!row.querySelector("[data-think]").classList.contains("ghost"), "DeepSeek shows the thinking toggle");
+  const dsThink = row.querySelector("[data-think]");
+  assert.ok(!dsThink.classList.contains("na"), "DeepSeek's thinking toggle works");
   const claudeThink = doc.querySelector('.prov[data-provider="claude"] [data-think]');
-  assert.ok(claudeThink.classList.contains("ghost"), "other rows keep its slot empty so the columns line up");
+  assert.ok(claudeThink.classList.contains("na"), "other providers show the toggle, unavailable");
+  assert.equal(claudeThink.getAttribute("aria-disabled"), "true");
+  assert.match(claudeThink.title, /DeepSeek/, "the tooltip says why it is off");
+  posted.length = 0;
+  claudeThink.click();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!posted.some((m) => m.startsWith("settings ")), "clicking an unavailable toggle saves nothing");
+  assert.ok(!claudeThink.classList.contains("on"), "an unavailable toggle does not switch on");
+  dsThink.click();
+  await new Promise((r) => setTimeout(r, 300));
+  const sent = posted.filter((m) => m.startsWith("settings ")).map((m) => JSON.parse(m.slice(9)).think_on_solve);
+  assert.deepEqual(sent.at(-1), { deepseek: true }, "only providers with the mode are sent");
 
   const keyBtn = row.querySelector("[data-keybtn]");
   const keyBox = row.querySelector("[data-keybox]");
@@ -144,6 +170,29 @@ function russianLeft(doc, root) {
 
   const line = row.querySelector('[data-bres="deepseek"]');
   assert.equal(line.parentElement, row, "the benchmark line sits under the whole row, not in the name column");
+}
+
+{
+  const { w, doc, load, tick } = page();
+  load("ru");
+  const report = { provider: "deepseek", model: "deepseek-flash", cases: 7, answered: 7, first_ms: 400, total_ms: 1300, passed: 26, checks: 27, failed: ["java: x"] };
+  w.__lmaSettings.benchResult({ name: "deepseek", done: 3, total: 7 });
+  const line = doc.querySelector('[data-bres="deepseek"]');
+  assert.equal(w.__late.length, 0, "progress does not start the hide timer");
+  w.__lmaSettings.benchResult({ name: "deepseek", report });
+  assert.match(line.textContent, /качество 26\/27/);
+  const hide = w.__late.find((t) => t.ms >= 10000 && t.ms <= 30000);
+  assert.ok(hide, "a finished result schedules hiding in 10-30 s: " + JSON.stringify(w.__late.map((t) => t.ms)));
+  await tick();
+  assert.equal(line.textContent, "", "the result line goes away");
+  const btn = doc.querySelector('.prov[data-provider="deepseek"] [data-bench]');
+  assert.match(btn.title, /качество 26\/27/, "the last result stays in the bench button tooltip");
+
+  w.__lmaSettings.benchResult({ name: "deepseek", error: "no key" });
+  assert.match(line.textContent, /no key/, "a new result shows again");
+  w.__lmaSettings.benchResult({ name: "deepseek", done: 1, total: 7 });
+  await tick();
+  assert.match(line.textContent, /Замер: 1 из 7/, "an old timer does not hide a running measurement");
 }
 
 console.log("settings ui: ok");
