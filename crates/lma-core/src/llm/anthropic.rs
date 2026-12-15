@@ -69,6 +69,7 @@ impl Dialect for Anthropic {
             "content_block_delta" if v["delta"]["type"] == "text_delta" => {
                 Parsed::Delta(v["delta"]["text"].as_str().unwrap_or_default().to_owned())
             }
+            "content_block_delta" if v["delta"]["type"] == "thinking_delta" => Parsed::Thinking,
             "message_delta" if v["delta"]["stop_reason"] == "refusal" => {
                 let category =
                     v["delta"]["stop_details"]["category"].as_str().unwrap_or("unspecified");
@@ -218,7 +219,7 @@ mod tests {
             vec![
                 Parsed::Ignore,
                 Parsed::Ignore,
-                Parsed::Ignore,
+                Parsed::Thinking,
                 Parsed::Delta("Hello".into()),
                 Parsed::Ignore,
                 Parsed::Ignore,

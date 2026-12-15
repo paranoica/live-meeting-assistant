@@ -68,18 +68,17 @@ impl Dialect for Gemini {
             return Parsed::Error(format!("the prompt was blocked ({reason})"));
         }
         let candidate = &v["candidates"][0];
-        let text: String = candidate["content"]["parts"]
-            .as_array()
-            .map(|parts| {
-                parts
-                    .iter()
-                    .filter(|p| p["thought"] != true)
-                    .filter_map(|p| p["text"].as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let parts = candidate["content"]["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let text: String = parts
+            .iter()
+            .filter(|p| p["thought"] != true)
+            .filter_map(|p| p["text"].as_str())
+            .collect();
         if !text.is_empty() {
             return Parsed::Delta(text);
+        }
+        if parts.iter().any(|p| p["thought"] == true) {
+            return Parsed::Thinking;
         }
         match candidate["finishReason"].as_str() {
             Some("SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST") => {
@@ -188,6 +187,12 @@ mod tests {
                 r#"{"candidates":[{"content":{"parts":[{"text":"plan","thought":true},{"text":"Hi"},{"text":"!"}]}}]}"#
             )),
             Parsed::Delta("Hi!".into())
+        );
+        assert_eq!(
+            Gemini.parse(&ev(
+                r#"{"candidates":[{"content":{"parts":[{"text":"plan","thought":true}]}}]}"#
+            )),
+            Parsed::Thinking
         );
         assert_eq!(
             Gemini.parse(&ev(r#"{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}"#)),

@@ -98,6 +98,7 @@ pub struct HttpRequest {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Parsed {
     Delta(String),
+    Thinking,
     Done,
     Ignore,
     Error(String),
@@ -160,6 +161,7 @@ pub enum LlmEvent {
 pub struct Timeouts {
     pub connect: Duration,
     pub first_byte: Duration,
+    pub first_text: Duration,
     pub idle: Duration,
     pub total: Duration,
 }
@@ -169,6 +171,7 @@ impl Default for Timeouts {
         Self {
             connect: Duration::from_secs(10),
             first_byte: Duration::from_secs(90),
+            first_text: Duration::from_secs(10),
             idle: Duration::from_secs(60),
             total: Duration::from_secs(300),
         }
@@ -212,14 +215,18 @@ impl Router {
     ) -> Result<(), LlmError> {
         let mut reasons = Vec::new();
         let mut tried = false;
-        for cfg in self.order(prefer_image) {
-            let key = match resolve_key(cfg) {
-                Ok(key) => key,
+        let order = self.order(prefer_image);
+        let keys: Vec<_> = order.iter().map(|cfg| resolve_key(cfg)).collect();
+        for (i, cfg) in order.into_iter().enumerate() {
+            let key = match &keys[i] {
+                Ok(key) => key.clone(),
                 Err(reason) => {
                     reasons.push(format!("{}: {reason}", cfg.name));
                     continue;
                 }
             };
+            let first_text =
+                keys[i + 1..].iter().any(Result::is_ok).then_some(self.timeouts.first_text);
             let fallback = tried && crate::local::is_ollama(cfg);
             tried = true;
             let mut prompt = match &prompt.local {
@@ -229,7 +236,7 @@ impl Router {
             if !cfg.images {
                 prompt.strip_image();
             }
-            match self.stream_one(cfg, key.as_deref(), &prompt, &tx).await {
+            match self.stream_one(cfg, key.as_deref(), &prompt, &tx, first_text).await {
                 Ok(()) => return Ok(()),
                 Err(Failure::BeforeText(reason)) => {
                     tracing::warn!(provider = %cfg.name, %reason, "provider failed, trying next");
@@ -259,6 +266,7 @@ impl Router {
         key: Option<&str>,
         prompt: &Prompt,
         tx: &mpsc::Sender<LlmEvent>,
+        first_text: Option<Duration>,
     ) -> Result<(), Failure> {
         let d = dialect(cfg.kind);
         let req = d.build(cfg, key, prompt);
@@ -275,9 +283,20 @@ impl Router {
             builder = builder.header(k, v);
         }
         let started = tokio::time::Instant::now();
-        let response = tokio::time::timeout(self.timeouts.first_byte, builder.send())
+        let text_deadline = first_text.map(|d| started + d);
+        let no_text = || {
+            let secs = first_text.unwrap_or_default().as_secs_f32();
+            Failure::BeforeText(format!("no answer within {secs}s"))
+        };
+        let headers_by = text_deadline.map_or(started + self.timeouts.first_byte, |t| {
+            t.min(started + self.timeouts.first_byte)
+        });
+        let response = tokio::time::timeout_at(headers_by, builder.send())
             .await
-            .map_err(|_| Failure::BeforeText("timed out waiting for the response".into()))?
+            .map_err(|_| match text_deadline {
+                Some(t) if t <= headers_by => no_text(),
+                _ => Failure::BeforeText("timed out waiting for the response".into()),
+            })?
             .map_err(|e| Failure::BeforeText(redact(&e.to_string())))?;
         let status = response.status();
         if !status.is_success() {
@@ -298,28 +317,36 @@ impl Router {
         let mut parser = SseParser::new();
         let mut body = response.bytes_stream();
         let mut got_text = false;
+        let mut alive = false;
         let fail = |got_text: bool, msg: String| {
             if got_text { Failure::AfterText(msg) } else { Failure::BeforeText(msg) }
         };
         let deadline = started + self.timeouts.total;
         loop {
             let idle_deadline = tokio::time::Instant::now() + self.timeouts.idle;
-            let next = tokio::time::timeout_at(idle_deadline.min(deadline), body.next())
-                .await
-                .map_err(|_| {
-                    if tokio::time::Instant::now() >= deadline {
-                        fail(got_text, "answer took longer than the total timeout".into())
-                    } else {
-                        fail(got_text, "stream went silent".into())
-                    }
-                })?;
+            let mut wait = idle_deadline.min(deadline);
+            if let (false, Some(t)) = (alive, text_deadline) {
+                wait = wait.min(t);
+            }
+            let next = tokio::time::timeout_at(wait, body.next()).await.map_err(|_| {
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    fail(got_text, "answer took longer than the total timeout".into())
+                } else if !alive && text_deadline.is_some_and(|t| now >= t) {
+                    no_text()
+                } else {
+                    fail(got_text, "stream went silent".into())
+                }
+            })?;
             let events = match next {
                 Some(Ok(chunk)) => parser.push(&chunk).map_err(|e| fail(got_text, e))?,
                 Some(Err(e)) => return Err(fail(got_text, redact(&e.to_string()))),
                 None => {
                     let last: Vec<SseEvent> = parser.finish().into_iter().collect();
                     for ev in &last {
-                        if let Some(done) = self.handle(d, ev, tx, &mut got_text).await? {
+                        if let Some(done) =
+                            self.handle(d, ev, tx, &mut got_text, &mut alive).await?
+                        {
                             return done;
                         }
                     }
@@ -331,7 +358,7 @@ impl Router {
                 }
             };
             for ev in &events {
-                if let Some(done) = self.handle(d, ev, tx, &mut got_text).await? {
+                if let Some(done) = self.handle(d, ev, tx, &mut got_text, &mut alive).await? {
                     return done;
                 }
             }
@@ -344,10 +371,16 @@ impl Router {
         ev: &SseEvent,
         tx: &mpsc::Sender<LlmEvent>,
         got_text: &mut bool,
+        alive: &mut bool,
     ) -> Result<Option<Result<(), Failure>>, Failure> {
         match d.parse(ev) {
+            Parsed::Thinking => {
+                *alive = true;
+                Ok(None)
+            }
             Parsed::Delta(text) if !text.is_empty() => {
                 *got_text = true;
+                *alive = true;
                 let _ = tx.send(LlmEvent::Delta(text)).await;
                 Ok(None)
             }
@@ -671,7 +704,14 @@ mod tests {
         }
 
         async fn run(providers: Vec<ProviderConfig>) -> (Result<(), LlmError>, Vec<LlmEvent>) {
-            let router = Router::new(providers, Timeouts::default()).unwrap();
+            run_with(providers, Timeouts::default()).await
+        }
+
+        async fn run_with(
+            providers: Vec<ProviderConfig>,
+            timeouts: Timeouts,
+        ) -> (Result<(), LlmError>, Vec<LlmEvent>) {
+            let router = Router::new(providers, timeouts).unwrap();
             let (tx, mut rx) = mpsc::channel(64);
             let prompt = Prompt {
                 system: "s".into(),
@@ -749,6 +789,116 @@ mod tests {
             );
             assert_eq!(ev[1], LlmEvent::Started { provider: "b".into(), image_sent: false });
             assert_eq!(ev[2..], [LlmEvent::Delta("Hel".into()), LlmEvent::Delta("lo".into())]);
+        }
+
+        async fn slow_server() -> String {
+            use axum::response::IntoResponse;
+            use futures_util::StreamExt;
+            fn drip(steps: Vec<(u64, &'static str)>) -> axum::response::Response {
+                let body = futures_util::stream::iter(steps).then(|(ms, chunk)| async move {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    Ok::<_, std::convert::Infallible>(chunk)
+                });
+                ([("content-type", "text/event-stream")], axum::body::Body::from_stream(body))
+                    .into_response()
+            }
+            let app = axum::Router::new()
+                .route(
+                    "/stall/chat/completions",
+                    post(|| async {
+                        drip(vec![
+                            (0, ": keep-alive\n\n"),
+                            (1500, "data: {\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\n"),
+                            (0, "data: [DONE]\n\n"),
+                        ])
+                    }),
+                )
+                .route(
+                    "/think/chat/completions",
+                    post(|| async {
+                        drip(vec![
+                            (0, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\n\n"),
+                            (1500, "data: {\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\n"),
+                            (0, "data: [DONE]\n\n"),
+                        ])
+                    }),
+                )
+                .route(
+                    "/drip/chat/completions",
+                    post(|| async {
+                        drip(vec![
+                            (0, "data: {\"choices\":[{\"delta\":{\"content\":\"go\"}}]}\n\n"),
+                            (800, "data: {\"choices\":[{\"delta\":{\"content\":\" on\"}}]}\n\n"),
+                            (0, "data: [DONE]\n\n"),
+                        ])
+                    }),
+                );
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = l.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+            format!("http://{addr}")
+        }
+
+        fn quick() -> Timeouts {
+            Timeouts { first_text: Duration::from_millis(300), ..Timeouts::default() }
+        }
+
+        #[tokio::test]
+        async fn no_text_by_the_deadline_hands_over_to_the_next() {
+            let (slow, base) = (slow_server().await, server().await);
+            let (r, ev) =
+                run_with(vec![p("a", &slow, "stall"), p("b", &base, "ok")], quick()).await;
+            assert!(r.is_ok(), "{r:?}");
+            assert!(
+                ev.iter()
+                    .any(|e| matches!(e, LlmEvent::Skipped { provider, .. } if provider == "a")),
+                "{ev:?}"
+            );
+            assert!(!ev.contains(&LlmEvent::Delta("late".into())), "{ev:?}");
+            assert!(ev.contains(&LlmEvent::Delta("Hel".into())), "{ev:?}");
+        }
+
+        #[tokio::test]
+        async fn the_last_provider_in_line_is_waited_for_past_the_deadline() {
+            let slow = slow_server().await;
+            let (r, ev) = run_with(vec![p("a", &slow, "stall")], quick()).await;
+            assert!(r.is_ok(), "{r:?}");
+            assert!(ev.contains(&LlmEvent::Delta("late".into())), "{ev:?}");
+        }
+
+        #[tokio::test]
+        async fn a_keyless_provider_behind_does_not_count_as_a_fallback() {
+            let slow = slow_server().await;
+            let mut keyless = p("k", &slow, "stall");
+            keyless.api_key_env = Some("LMA_TEST_SURELY_UNSET_VAR".into());
+            let (r, ev) = run_with(vec![p("a", &slow, "stall"), keyless], quick()).await;
+            assert!(r.is_ok(), "{r:?}");
+            assert!(ev.contains(&LlmEvent::Delta("late".into())), "{ev:?}");
+        }
+
+        #[tokio::test]
+        async fn a_model_still_reasoning_at_the_deadline_is_waited_for() {
+            let (slow, base) = (slow_server().await, server().await);
+            let (r, ev) =
+                run_with(vec![p("a", &slow, "think"), p("b", &base, "ok")], quick()).await;
+            assert!(r.is_ok(), "{r:?}");
+            assert!(ev.contains(&LlmEvent::Delta("late".into())), "{ev:?}");
+            assert!(
+                !ev.iter()
+                    .any(|e| matches!(e, LlmEvent::Started { provider, .. } if provider == "b")),
+                "{ev:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_pause_after_the_first_text_does_not_hand_over() {
+            let (slow, base) = (slow_server().await, server().await);
+            let (r, ev) = run_with(vec![p("a", &slow, "drip"), p("b", &base, "ok")], quick()).await;
+            assert!(r.is_ok(), "{r:?}");
+            assert_eq!(
+                ev.iter().filter(|e| matches!(e, LlmEvent::Delta(_))).cloned().collect::<Vec<_>>(),
+                [LlmEvent::Delta("go".into()), LlmEvent::Delta(" on".into())]
+            );
         }
 
         #[tokio::test]

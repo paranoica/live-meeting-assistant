@@ -74,7 +74,16 @@ impl Dialect for OpenAi {
         if choice["finish_reason"] == "content_filter" {
             return Parsed::Error("the provider filtered the answer".into());
         }
-        match choice["delta"]["content"].as_str() {
+        let delta = &choice["delta"];
+        let content = delta["content"].as_str();
+        if let Some(text) = content.filter(|t| !t.is_empty()) {
+            return Parsed::Delta(text.to_owned());
+        }
+        let thinking = ["reasoning_content", "reasoning"]
+            .iter()
+            .any(|k| delta[k].as_str().is_some_and(|t| !t.is_empty()));
+        match content {
+            _ if thinking => Parsed::Thinking,
             Some(text) => Parsed::Delta(text.to_owned()),
             None => Parsed::Ignore,
         }
@@ -214,7 +223,19 @@ mod tests {
         );
         assert_eq!(
             OpenAi.parse(&ev(r#"{"choices":[{"delta":{"reasoning_content":"..."}}]}"#)),
-            Parsed::Ignore
+            Parsed::Thinking
+        );
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"choices":[{"delta":{"reasoning":"..."}}]}"#)),
+            Parsed::Thinking
+        );
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"choices":[{"delta":{"content":"","reasoning":"..."}}]}"#)),
+            Parsed::Thinking
+        );
+        assert_eq!(
+            OpenAi.parse(&ev(r#"{"choices":[{"delta":{"content":"","reasoning_content":""}}]}"#)),
+            Parsed::Delta(String::new())
         );
         assert_eq!(OpenAi.parse(&ev("[DONE]")), Parsed::Done);
         assert_eq!(
