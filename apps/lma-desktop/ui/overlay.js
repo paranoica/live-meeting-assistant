@@ -43,6 +43,7 @@
     lang = code === "en" ? "en" : "ru";
     applyI18n();
     retranslateCards();
+    if (s) renderNotice(s.hotkeys_note || s.notice);
     if (typeof moveQThumb === "function") moveQThumb();
   }
 
@@ -748,10 +749,34 @@
     if (stealthTimer) clearTimeout(stealthTimer);
     stealthTimer = setTimeout(function () { b.style.display = "none"; }, 6000);
   }
+  function renderNotice(text) {
+    var n = $("notice");
+    if (!n) return;
+    var want = text ? t(text) : "";
+    if (want === (n._text || "")) return;
+    n._text = want;
+    if (!want) {
+      if (n.hidden) return;
+      if (reduceMotion || !n.animate) { n.hidden = true; capAnswers(); return; }
+      var out = n.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }],
+        { duration: 180, easing: "cubic-bezier(.4,0,1,1)" });
+      out.onfinish = out.oncancel = function () { if (!n._text) { n.hidden = true; capAnswers(); } };
+      return;
+    }
+    n.textContent = want;
+    if (!n.hidden) return;
+    n.hidden = false;
+    capAnswers();
+    if (!reduceMotion && n.animate) {
+      n.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }],
+        { duration: 220, easing: "cubic-bezier(0,0,.2,1)" });
+    }
+  }
   function fullRender() {
     if (!s) return;
     document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
     applyHotkeys(s.hotkeys);
+    renderNotice(s.hotkeys_note || s.notice);
     renderSubs(); renderAnswers(); renderShots(); updateEmpty(); tick();
   }
 

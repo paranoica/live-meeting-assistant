@@ -60,6 +60,8 @@ pub struct ViewState {
 
     pub notice: Option<String>,
 
+    pub hotkeys_note: Option<String>,
+
     pub asked_ms: u64,
 
     pub ask_seq: u64,
@@ -356,6 +358,23 @@ impl Hub {
 
     pub fn notice(&self, text: Option<&str>) {
         self.apply_snapshot(|s| s.notice = text.map(str::to_owned));
+    }
+
+    /// Clear the notice only while it is one `stale` accepts, so a later notice survives.
+    pub fn clear_notice_if(&self, stale: impl FnOnce(&str) -> bool) {
+        let mut s = self.inner.state.lock().expect("hub state lock");
+        if !s.notice.as_deref().is_some_and(stale) {
+            return;
+        }
+        s.notice = None;
+        let state = s.stamped();
+        let _ = self.inner.updates.send(Update::Snapshot { state: Box::new(state.clone()) });
+        drop(s);
+        self.notify(&state);
+    }
+
+    pub fn hotkeys_note(&self, text: Option<&str>) {
+        self.apply_snapshot(|s| s.hotkeys_note = text.map(str::to_owned));
     }
 
     pub fn status(&self, text: &str) {
@@ -794,6 +813,30 @@ mod tests {
         let turns = hub.snapshot().turns;
         assert_eq!((turns[0].answer.as_str(), turns[0].cut), ("whole", false));
         assert_eq!((turns[1].answer.as_str(), turns[1].cut), ("half", true));
+    }
+
+    #[test]
+    fn clearing_a_notice_by_test_leaves_a_different_one() {
+        let hub = Hub::new(1);
+        hub.notice(Some("first"));
+        hub.clear_notice_if(|n| n == "first");
+        assert_eq!(hub.snapshot().notice, None);
+        hub.notice(Some("second"));
+        hub.clear_notice_if(|n| n == "first");
+        assert_eq!(hub.snapshot().notice.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn the_hotkeys_note_survives_clearing_the_notice() {
+        let hub = Hub::new(1);
+        hub.notice(Some("speech models are missing"));
+        hub.hotkeys_note(Some("waiting"));
+        hub.notice(None);
+        assert_eq!(hub.snapshot().hotkeys_note.as_deref(), Some("waiting"));
+        hub.hotkeys_note(None);
+        hub.notice(Some("audio stopped"));
+        assert_eq!(hub.snapshot().notice.as_deref(), Some("audio stopped"));
+        assert_eq!(hub.snapshot().hotkeys_note, None);
     }
 
     #[test]

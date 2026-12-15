@@ -183,11 +183,18 @@ pub async fn core(
         let (configure_tx, configure_rx) = mpsc::channel(1);
         keys_tx = Some(configure_tx);
         tokio::spawn(async move {
+            let notes = labels.clone();
+            let failed = labels.clone();
             let bound = move |map| labels.set_hotkeys(map);
-            if let Err(e) = portal::run_shortcuts(conn, shortcuts, bound, tx, configure_rx).await {
+            let waiting = move |on: bool| notes.hotkeys_note(on.then_some(HOTKEYS_WAITING));
+            if let Err(e) =
+                portal::run_shortcuts(conn, shortcuts, bound, waiting, tx, configure_rx).await
+            {
                 tracing::warn!(
                     "global shortcuts unavailable ({e:#}); bind a GNOME custom shortcut to `lma ask`"
                 );
+                let note = if portal::denied(&e) { HOTKEYS_DENIED } else { HOTKEYS_FAILED };
+                failed.hotkeys_note(Some(note));
             }
         });
     }
@@ -471,6 +478,14 @@ fn configured_labels(h: &crate::config::HotkeyConfig) -> BTreeMap<String, String
         .collect()
 }
 
+const HOTKEYS_WAITING: &str =
+    "Хоткеи ждут подтверждения: найдите окно GNOME «Добавить сочетания клавиш» через Super";
+const HOTKEYS_DENIED: &str =
+    "Хоткеи не привязаны: окно GNOME отклонено, перезапустите приложение и нажмите «Добавить»";
+const HOTKEYS_FAILED: &str = "Хоткеи не работают: портал GNOME их не держит, подробности в журнале";
+const NOTHING_SAID: &str = "nothing was said yet: no summary";
+const LOCAL_UNAVAILABLE: &str = "local model unavailable";
+
 pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     let s = |id, description, trigger: &String, command| portal::Shortcut {
         id,
@@ -687,9 +702,8 @@ impl Core {
                     .expect("transcript lock")
                     .render_since(64, self.session_from);
                 if said.trim().is_empty() {
-                    let note = "nothing was said yet: no summary";
-                    self.hub.notice(Some(note));
-                    return format!("err {note}");
+                    self.hub.notice(Some(NOTHING_SAID));
+                    return format!("err {NOTHING_SAID}");
                 }
                 let words = self.transcript.lock().expect("transcript lock").last_words(30);
                 let ask =
@@ -856,11 +870,14 @@ impl Core {
             }
             loop {
                 match server.ensure(&root).await {
-                    Ok(true) => tracing::info!(%root, "started ollama serve"),
-                    Ok(false) => {}
+                    Ok(true) => {
+                        tracing::info!(%root, "started ollama serve");
+                        hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE));
+                    }
+                    Ok(false) => hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE)),
                     Err(e) => {
-                        tracing::warn!("local model unavailable: {e:#}");
-                        hub.notice(Some(&format!("local model unavailable: {e:#}")));
+                        tracing::warn!("{LOCAL_UNAVAILABLE}: {e:#}");
+                        hub.notice(Some(&format!("{LOCAL_UNAVAILABLE}: {e:#}")));
                         tokio::time::sleep(AGAIN).await;
                         continue;
                     }
@@ -1038,6 +1055,7 @@ impl Core {
     }
 
     fn ask_typed(&mut self, kind: AskKind, typed: Option<String>, may_shoot: bool) {
+        self.hub.clear_notice_if(|n| n == NOTHING_SAID);
         if let Some(h) = self.asking.take() {
             h.abort();
         }

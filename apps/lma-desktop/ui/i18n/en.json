@@ -25,5 +25,8 @@
   "Подготовка модели ответов": "Preparing the answer model",
   "Проверка облачных моделей": "Checking cloud models",
   "Готово": "Done",
-  "Читаю экран": "Reading screen"
+  "Читаю экран": "Reading screen",
+  "Хоткеи ждут подтверждения: найдите окно GNOME «Добавить сочетания клавиш» через Super": "Hotkeys are waiting for approval: find the GNOME “Add Keyboard Shortcuts” window with Super",
+  "Хоткеи не привязаны: окно GNOME отклонено, перезапустите приложение и нажмите «Добавить»": "Hotkeys are not bound: the GNOME window was declined; restart the app and press Add",
+  "Хоткеи не работают: портал GNOME их не держит, подробности в журнале": "Hotkeys do not work: the GNOME portal does not hold them; see the log"
 }

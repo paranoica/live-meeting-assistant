@@ -158,24 +158,64 @@ pub struct Shortcut {
     pub command: Command,
 }
 
+/// Whether `e` is the user turning down GNOME's shortcut dialog.
+pub fn denied(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref::<ashpd::Error>(),
+        Some(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled))
+    )
+}
+
+const APPROVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Bind `shortcuts` and forward their activations to `tx`. `waiting(true)` fires when
+/// GNOME has not answered the binding within a few seconds, which in practice means its
+/// approval dialog is open; `waiting(false)` follows once the binding settles either way.
 pub async fn run_shortcuts(
     connection: Portal,
     shortcuts: Vec<Shortcut>,
     bound_to: impl Fn(BTreeMap<String, String>),
+    waiting: impl Fn(bool),
+    tx: mpsc::Sender<Command>,
+    configure: mpsc::Receiver<()>,
+) -> anyhow::Result<()> {
+    shortcuts_loop(connection, shortcuts, bound_to, waiting, APPROVAL_WAIT, tx, configure).await
+}
+
+async fn shortcuts_loop(
+    connection: Portal,
+    shortcuts: Vec<Shortcut>,
+    bound_to: impl Fn(BTreeMap<String, String>),
+    waiting: impl Fn(bool),
+    approval_wait: std::time::Duration,
     tx: mpsc::Sender<Command>,
     mut configure: mpsc::Receiver<()>,
 ) -> anyhow::Result<()> {
     connection.registered().await?;
     let portal = GlobalShortcuts::with_connection(connection.conn).await?;
-    let session = portal.create_session(Default::default()).await?;
     let wanted: Vec<NewShortcut> = shortcuts
         .iter()
         .map(|s| NewShortcut::new(s.id, s.description).preferred_trigger(s.trigger.as_str()))
         .collect();
-    let bound = portal
-        .bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default())
-        .await?
-        .response()?;
+    let bind = async {
+        let session = portal.create_session(Default::default()).await?;
+        let bound = portal
+            .bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default())
+            .await?
+            .response()?;
+        anyhow::Ok((session, bound))
+    };
+    tokio::pin!(bind);
+    let (session, bound) = match tokio::time::timeout(approval_wait, &mut bind).await {
+        Ok(result) => result?,
+        Err(_) => {
+            tracing::info!("waiting for GNOME to approve the shortcuts");
+            waiting(true);
+            let result = bind.await;
+            waiting(false);
+            result?
+        }
+    };
     let labels = |list: &[ashpd::desktop::global_shortcuts::Shortcut]| {
         let mut labels = BTreeMap::new();
         for s in list {
@@ -216,7 +256,7 @@ pub async fn run_shortcuts(
         }
     }
     drop(session);
-    Ok(())
+    anyhow::bail!("the portal stopped sending shortcut events")
 }
 
 pub async fn screenshot(portal: &Portal) -> anyhow::Result<Vec<u8>> {
@@ -366,6 +406,13 @@ mod tests {
     }
 
     const STALL: std::time::Duration = std::time::Duration::from_millis(300);
+    const NOW: Answer = Answer::After(std::time::Duration::ZERO);
+
+    enum Answer {
+        After(std::time::Duration),
+        Never,
+        Fail(std::time::Duration),
+    }
 
     struct PrivateBus {
         daemon: std::process::Child,
@@ -398,7 +445,7 @@ mod tests {
 
         async fn fake_portal(
             &self,
-            delay: impl Fn(&str) -> Option<std::time::Duration> + Send + 'static,
+            answer: impl Fn(&str, &str) -> Answer + Send + 'static,
         ) -> std::sync::Arc<Mutex<Vec<String>>> {
             let conn = self.connect().await;
             conn.request_name("org.freedesktop.portal.Desktop").await.unwrap();
@@ -417,13 +464,25 @@ mod tests {
                     } else {
                         header.interface().map(|i| i.to_string()).unwrap_or_default()
                     };
+                    let answer = answer(&member, &interface);
                     seen.lock().unwrap().push(member);
-                    let Some(delay) = delay(&interface) else { continue };
                     let conn = conn.clone();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(delay).await;
-                        let _ = conn.reply(&msg.header(), &()).await;
-                    });
+                    match answer {
+                        Answer::Never => {}
+                        Answer::After(delay) => {
+                            tokio::spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                let _ = conn.reply(&msg.header(), &()).await;
+                            });
+                        }
+                        Answer::Fail(delay) => {
+                            tokio::spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                let name = "org.freedesktop.DBus.Error.Failed";
+                                let _ = conn.reply_error(&msg.header(), name, &"refused").await;
+                            });
+                        }
+                    }
                 }
             });
             calls
@@ -447,7 +506,7 @@ mod tests {
             eprintln!("skipped: dbus-daemon is not installed");
             return;
         };
-        let _calls = bus.fake_portal(|_| None).await;
+        let _calls = bus.fake_portal(|_, _| Answer::Never).await;
         let portal = Portal::start(bus.connect().await, STALL);
 
         let started = std::time::Instant::now();
@@ -464,7 +523,7 @@ mod tests {
             eprintln!("skipped: dbus-daemon is not installed");
             return;
         };
-        let calls = bus.fake_portal(|_| Some(STALL)).await;
+        let calls = bus.fake_portal(|_, _| Answer::After(STALL)).await;
         let portal = Portal::start(bus.connect().await, STALL);
 
         assert!(!portal.usable().await, "first reported as stalled");
@@ -481,7 +540,7 @@ mod tests {
             eprintln!("skipped: dbus-daemon is not installed");
             return;
         };
-        let calls = bus.fake_portal(|_| Some(std::time::Duration::ZERO)).await;
+        let calls = bus.fake_portal(|_, _| NOW).await;
         let portal = Portal::start(bus.connect().await, std::time::Duration::from_secs(30));
 
         assert!(portal.usable().await);
@@ -495,16 +554,16 @@ mod tests {
             return;
         };
         let calls = bus
-            .fake_portal(|interface| {
+            .fake_portal(|_, interface| {
                 let registry = interface == "org.freedesktop.host.portal.Registry";
-                Some(if registry { STALL } else { std::time::Duration::ZERO })
+                if registry { Answer::After(STALL) } else { NOW }
             })
             .await;
         let portal = Portal::start(bus.connect().await, STALL);
         let (tx, _rx) = mpsc::channel(1);
         let (_configure_tx, configure_rx) = mpsc::channel(1);
 
-        let run = tokio::spawn(run_shortcuts(portal, Vec::new(), |_| {}, tx, configure_rx));
+        let run = tokio::spawn(run_shortcuts(portal, Vec::new(), |_| {}, |_| {}, tx, configure_rx));
         let deadline = std::time::Instant::now() + STALL * 20;
         while called(&calls, "CreateSession").is_none() && std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -514,6 +573,64 @@ mod tests {
         let register = called(&calls, "Register").expect("Register was sent");
         let create = called(&calls, "CreateSession").expect("CreateSession was sent");
         assert!(register < create, "shortcuts went first: {:?}", calls.lock().unwrap());
+    }
+
+    async fn waiting_signals(
+        answer: impl Fn(&str, &str) -> Answer + Send + 'static,
+    ) -> Option<Vec<bool>> {
+        let bus = PrivateBus::start()?;
+        let _calls = bus.fake_portal(answer).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let (tx, _rx) = mpsc::channel(1);
+        let (_configure_tx, configure_rx) = mpsc::channel(1);
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let waiting = move |on| record.lock().unwrap().push(on);
+        let run = shortcuts_loop(portal, Vec::new(), |_| {}, waiting, STALL, tx, configure_rx);
+        let _ = tokio::time::timeout(STALL * 4, run).await;
+        let signals = seen.lock().unwrap().clone();
+        Some(signals)
+    }
+
+    #[tokio::test]
+    async fn a_binding_gnome_has_not_answered_is_reported_as_waiting() {
+        let Some(signals) =
+            waiting_signals(
+                |member, _| if member == "CreateSession" { Answer::Never } else { NOW },
+            )
+            .await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(signals, [true]);
+    }
+
+    #[tokio::test]
+    async fn a_binding_that_settles_at_once_is_never_reported_as_waiting() {
+        let Some(signals) = waiting_signals(|member, _| {
+            if member == "CreateSession" { Answer::Fail(std::time::Duration::ZERO) } else { NOW }
+        })
+        .await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(signals, Vec::<bool>::new());
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_ends_the_waiting() {
+        let Some(signals) = waiting_signals(|member, _| match member {
+            "CreateSession" => Answer::Fail(STALL * 2),
+            _ => NOW,
+        })
+        .await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(signals, [true, false]);
     }
 
     #[test]

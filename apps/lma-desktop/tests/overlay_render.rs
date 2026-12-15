@@ -31,3 +31,26 @@ fn overlay_answer_render_matches_spec() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+#[test]
+fn overlay_notice_banner_matches_spec() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    if !ui.join("node_modules").join("jsdom").exists() {
+        eprintln!("SKIP overlay_notice_banner_matches_spec: jsdom not installed");
+        return;
+    }
+    let out = match Command::new("node").arg("notice_render.test.mjs").current_dir(&ui).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("SKIP overlay_notice_banner_matches_spec: node not found on PATH");
+            return;
+        }
+        Err(e) => panic!("failed to launch node: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "notice render test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
