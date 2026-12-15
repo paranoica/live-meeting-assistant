@@ -215,7 +215,7 @@ lma ask                  # Hint: answer the question just asked, or sum up
 lma solve                # Solve the task on the screen (code, a test question, an error)
 lma summary              # sum up the meeting so far, also into the session's summary.md
 lma retranscribe DIR     # re-recognise a session's recording into a cleaner transcript
-lma question [TEXT]      # ask the model TEXT, or open a window to type it (Ctrl+Alt+Enter);
+lma question [TEXT]      # ask the model TEXT, or open a window to type it (Ctrl+Alt+I);
                          # the phone page has the same field. The meeting goes along as context
 lma toggle               # hide/show the overlay
 lma focus                # make the overlay clickable and draggable, or click-through again
@@ -233,10 +233,10 @@ lma quit                 # or Ctrl+C
 |---|---|
 | Ctrl+Alt+Space | Hint |
 | Ctrl+Alt+S | Solve |
-| Ctrl+Alt+H | Show/Hide |
-| Ctrl+Alt+F | Focus: clickable and draggable panel |
-| Ctrl+Alt+R | Pause/resume recording |
-| Ctrl+Alt+C | New conversation |
+| Ctrl+Alt+V | Show/Hide |
+| Ctrl+Alt+G | Focus: clickable and draggable panel |
+| Ctrl+Alt+O | Pause/resume recording |
+| Ctrl+Alt+N | New conversation |
 | Ctrl+Alt+= / Ctrl+Alt+- | Overlay bigger / smaller |
 | Ctrl+Alt+] / Ctrl+Alt+[ | More opaque / more transparent |
 | Ctrl+Alt+, | Settings |

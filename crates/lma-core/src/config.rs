@@ -561,12 +561,12 @@ impl Default for HotkeyConfig {
             watch_gnome: false,
             ask: "<Control><Alt>space".into(),
             solve: "<Control><Alt>s".into(),
-            add_shot: "<Control><Alt>a".into(),
+            add_shot: "<Control><Alt>d".into(),
             clear_shots: String::new(),
-            toggle: "<Control><Alt>h".into(),
-            focus: "<Control><Alt>f".into(),
-            record: "<Control><Alt>r".into(),
-            clear: "<Control><Alt>c".into(),
+            toggle: "<Control><Alt>v".into(),
+            focus: "<Control><Alt>g".into(),
+            record: "<Control><Alt>o".into(),
+            clear: "<Control><Alt>n".into(),
             zoom_in: "<Control><Alt>equal".into(),
             zoom_out: "<Control><Alt>minus".into(),
             opacity_up: "<Control><Alt>bracketright".into(),
@@ -579,7 +579,7 @@ impl Default for HotkeyConfig {
             wider: String::new(),
             narrower: String::new(),
             monitor_next: String::new(),
-            question: "<Control><Alt>Return".into(),
+            question: "<Control><Alt>i".into(),
         }
     }
 }

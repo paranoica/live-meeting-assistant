@@ -1879,6 +1879,35 @@ fn gnome_gets_every_action_even_unbound_ones() {
 }
 
 #[test]
+fn no_default_hotkey_takes_a_key_from_call_apps_or_gnome() {
+    let taken = [
+        ("Google Meet", ["c", "h"].as_slice()),
+        (
+            "Microsoft Teams",
+            ["a", "b", "c", "e", "f", "k", "l", "m", "p", "r", "t", "u", "x", "z", "Return"]
+                .as_slice(),
+        ),
+        ("Slack", ["q", "r", "t"].as_slice()),
+        (
+            "GNOME",
+            ["Left", "Right", "Up", "Down", "Tab", "Escape", "Delete", "BackSpace"].as_slice(),
+        ),
+    ];
+    let h = crate::config::HotkeyConfig::default();
+    let bound = shortcuts(&h);
+    assert!(bound.len() >= 12, "every default action keeps a key");
+    for s in &bound {
+        let key = s
+            .trigger
+            .strip_prefix("<Control><Alt>")
+            .unwrap_or_else(|| panic!("{} is not Ctrl+Alt", s.id));
+        for (app, keys) in taken {
+            assert!(!keys.contains(&key), "{} uses Ctrl+Alt+{key}, which {app} already uses", s.id);
+        }
+    }
+}
+
+#[test]
 fn every_configured_hotkey_is_a_shortcut() {
     let h = crate::config::HotkeyConfig::default();
     let list = shortcuts(&h);
@@ -1892,7 +1921,7 @@ fn every_configured_hotkey_is_a_shortcut() {
         ("opacity_up", Command::OpacityUp, "<Control><Alt>bracketright"),
         ("opacity_down", Command::OpacityDown, "<Control><Alt>bracketleft"),
         ("settings", Command::Settings, "<Control><Alt>comma"),
-        ("question", Command::OpenQuestion, "<Control><Alt>Return"),
+        ("question", Command::OpenQuestion, "<Control><Alt>i"),
     ] {
         let s = list.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("{id} missing"));
         assert_eq!((s.command.clone(), s.trigger.as_str()), (cmd, trigger));

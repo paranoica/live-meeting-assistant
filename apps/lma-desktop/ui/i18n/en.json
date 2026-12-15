@@ -11,7 +11,7 @@
   "Закрыть": "Close",
   "Ширина панели (в фокусе)": "Panel width (in focus)",
   "Спросить модель…": "Ask the model…",
-  "Очистить ответы (Ctrl+Alt+C) — эфир остаётся": "Clear answers (Ctrl+Alt+C) — the stream stays",
+  "Очистить ответы (Ctrl+Alt+N) — эфир остаётся": "Clear answers (Ctrl+Alt+N) — the stream stays",
   "Полный сброс: эфир, ответы и контекст": "Full reset: stream, answers and context",
   "Задача на экране": "Task on screen",
   "Подсказка по разговору": "Hint on the conversation",
