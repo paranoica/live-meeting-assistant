@@ -27,6 +27,27 @@ const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
 const I18N_RU: &str = include_str!("../ui/i18n/ru.json");
 const I18N_EN: &str = include_str!("../ui/i18n/en.json");
 
+/// Frees a provider's bench slot even when the run panics, and then tells the page it stopped.
+struct BenchGuard {
+    set: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    name: String,
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+    done: bool,
+}
+
+impl Drop for BenchGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.set.lock() {
+            set.remove(&self.name);
+        }
+        if !self.done {
+            let err = Err(anyhow::anyhow!("the benchmark stopped unexpectedly"));
+            let json = settings_bridge::bench_result_json(&self.name, &err);
+            let _ = self.proxy.send_event(UserEvent::SettingsBenchResult(json));
+        }
+    }
+}
+
 enum UserEvent {
     Ready,
     Backend(String),
@@ -41,6 +62,8 @@ enum UserEvent {
     SettingsResetAll,
     SettingsTest(String),
     SettingsTestResult(String),
+    SettingsBench(String),
+    SettingsBenchResult(String),
     SettingsProfile(String),
     SettingsPickDoc(String),
     SettingsConfigureKeys,
@@ -183,6 +206,8 @@ fn open_settings(
             lma_core::save_key(var.to_owned(), (!key.is_empty()).then(|| key.to_owned()));
         } else if let Some(name) = body.strip_prefix("test-provider ") {
             let _ = proxy.send_event(UserEvent::SettingsTest(name.trim().to_owned()));
+        } else if let Some(name) = body.strip_prefix("bench-provider ") {
+            let _ = proxy.send_event(UserEvent::SettingsBench(name.trim().to_owned()));
         } else if body == "open-sessions" {
             let root = settings_bridge::sessions_root();
             let _ = std::fs::create_dir_all(&root);
@@ -596,6 +621,8 @@ fn main() -> anyhow::Result<()> {
     let mut ollama: Option<lma_core::local::Ollama> = None;
     let main_id = window.id();
 
+    let benching =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -752,6 +779,46 @@ fn main() -> anyhow::Result<()> {
                     })
                     .to_string();
                     let _ = proxy.send_event(UserEvent::SettingsTestResult(payload));
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsBench(name)) => {
+                let cfg = Settings::load(&settings_path)
+                    .merged(&base_ui)
+                    .unwrap_or_else(|_| base_ui.clone());
+                let found = cfg.llm.providers.iter().find(|p| p.name == name).cloned();
+                let fresh = benching.lock().expect("bench set").insert(name.clone());
+                let proxy = proxy.clone();
+                let benching = benching.clone();
+                if fresh {
+                    rt.spawn(async move {
+                        let mut guard = BenchGuard {
+                            set: benching,
+                            name: name.clone(),
+                            proxy: proxy.clone(),
+                            done: false,
+                        };
+                        let result = match found {
+                            Some(p) => {
+                                lma_core::app::llm_bench::run(&cfg, &p, |done, total| {
+                                    let json =
+                                        settings_bridge::bench_progress_json(&name, done, total);
+                                    let _ = proxy.send_event(UserEvent::SettingsBenchResult(json));
+                                })
+                                .await
+                            }
+                            None => Err(anyhow::anyhow!("provider not found")),
+                        };
+                        guard.done = true;
+                        drop(guard);
+                        let json = settings_bridge::bench_result_json(&name, &result);
+                        let _ = proxy.send_event(UserEvent::SettingsBenchResult(json));
+                    });
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsBenchResult(json)) => {
+                if let Some((_, wv)) = &settings {
+                    let _ =
+                        wv.evaluate_script(&format!("window.__lmaSettings.benchResult({json})"));
                 }
             }
             Event::UserEvent(UserEvent::SettingsTestResult(json)) => {

@@ -150,6 +150,8 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .prov{cursor:default}.prov .grip{display:inline-grid;place-items:center;width:18px;height:22px;color:var(--faint);cursor:grab;flex:none;margin-right:-4px}.prov .grip:active{cursor:grabbing}.prov .grip .ic{width:16px;height:16px}
 .prov.drag{opacity:.45}.prov.over{box-shadow:inset 0 2px 0 var(--accent)}
 .prov .imgbtn{color:var(--faint)}.prov .imgbtn.on{color:var(--accent);background:var(--accent-weak)}
+.bres{font-size:11.5px;color:var(--faint);margin-top:2px;line-height:1.4;font-variant-numeric:tabular-nums;cursor:default}.bres.bad{color:var(--rec)}.bres:empty{display:none}
+.srow .bres{flex-basis:100%;margin:-4px 0 0 20px}.srow{flex-wrap:wrap}
 .prov .thinkbtn{color:var(--faint)}.prov .thinkbtn.on{color:var(--accent);background:var(--accent-weak)}.prov .thinkbtn[hidden]{display:none}
 .iconbtn:disabled{opacity:.3;pointer-events:none}
 .inp.apbase{width:300px;max-width:100%}
@@ -427,6 +429,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
   <g id="i-ext"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18V8a1.5 1.5 0 0 1 1.5-1.5H10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-user"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 20a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></g>
   <g id="i-bulb"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.6.6 1 1.3 1 2.1V16h6v-.4c0-.8.4-1.5 1-2.1A6 6 0 0 0 12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="i-gauge"><path d="M4.5 17a8.5 8.5 0 1 1 15 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M12 15.5l3.5-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor"/></g>
   <g id="i-eye"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.7" fill="none" stroke="currentColor" stroke-width="1.6"/></g>
   <g id="i-save"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h9L19 7.5V18.5A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 4v4h6V4" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="8" y="12" width="8" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></g>
   <g id="i-plug"><path d="M9 3v4M15 3v4M7 7h10v3a5 5 0 0 1-10 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 15v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></g>
@@ -714,6 +717,7 @@ renderKeys("linux");
     ["preset","answer_language","answer_format","answer_tone"].forEach(function(k){var sel=q('[data-set='+k+']'); if(sel&&d[k]!=null)setDropId(sel,d[k]);});
     if(d.providers){
       provAll=d.providers.map(function(p){return p.name;});
+      localProv=null; d.providers.forEach(function(p){if(p.local&&!localProv)localProv=p.name;benchModel[p.name]=p.model;paintBench(p.name);});
       var provs={}; d.providers.forEach(function(p){provs[p.name]=p;});
       document.querySelectorAll('.prov[data-provider]:not(.custom)').forEach(function(row){
         var nm=row.getAttribute('data-provider'), p=provs[nm];
@@ -817,7 +821,7 @@ renderKeys("linux");
     if(touched.about){o.about=aboutVal;}
     if(touched.notes){o.notes=notesVal;}
     if(touched.prompt||touched.answer_format){var seg=q('[data-prompt]');var btns=seg?[].slice.call(seg.querySelectorAll('button')):[];var ci=btns.findIndex(function(b){return b.getAttribute('aria-pressed')==='true';});if(ci===1){o.answer_format='prompt';if(touched.prompt){var pb=q('[data-promptbox]');o.system_prompt=pb?pb.value:'';}}else{var fs=q('[data-set=answer_format]');var id=dropId(fs);if(id)o.answer_format=id;}}
-    if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cm=row.querySelector('.cmodel');var cust=row.querySelector('.custbox .cust');var m=null;if(cm){m=cm.value.trim();}else if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;}
+    if(touched.models){var mm={};document.querySelectorAll('.prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var nm=row.getAttribute('data-provider');var cm=row.querySelector('.cmodel');var cust=row.querySelector('.custbox .cust');var m=null;if(cm){m=cm.value.trim();}else if(cust){m=cust.value.trim();}else{var s=row.querySelector('select.mdl');if(s&&s.selectedIndex>=0){var t=s.options[s.selectedIndex].textContent.trim();if(t.indexOf('Своя модель')!==0)m=t;}}if(m)mm[nm]=m;});o.models=mm;Object.keys(mm).forEach(function(n){benchModel[n]=mm[n];paintBench(n);});}
     if(touched.order){o.order=provOrder();}
     if(touched.think){var tk={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){var b=row.querySelector('[data-think]');if(b&&!b.hidden)tk[row.getAttribute('data-provider')]=b.classList.contains('on');});o.think_on_solve=tk;}
     if(touched.images){var im={};document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){if(row.style.display==='none')return;var t=row.querySelector('[data-img]');if(t)im[row.getAttribute('data-provider')]=t.classList.contains('on');});o.images=im;}
@@ -831,6 +835,61 @@ renderKeys("linux");
   document.querySelectorAll('.prov[data-provider] [data-test]').forEach(function(btn){btn.addEventListener("click",function(){if(!post)return;var row=btn.closest(".prov");setBusy(btn);post("test-provider "+row.getAttribute("data-provider"));});});
   var provList=q('[data-provlist]'); var provDragRow=null;
   function provClearOver(){if(provList)provList.querySelectorAll('.over').forEach(function(x){x.classList.remove('over');});}
+  var benchState={}, benchModel={}, localProv=null;
+  var BENCH_TIP_RU='Замерить скорость и качество ответов: 7 вопросов собеседования про вымышленного кандидата, как в «Подсказке». Ваше резюме не отправляется';
+  var BENCH_TIP_EN='Measure answer speed and quality: 7 interview questions about a made-up candidate, asked like a Hint. Your CV is not sent';
+  function secs(ms){var v=(ms/1000).toFixed(1);return lang==='en'?v+' s':v.replace('.',',')+' с';}
+  function benchText(st){
+    if(!st)return '';
+    if(st.busy)return st.total?(lang==='en'?'Measuring: '+st.done+' of '+st.total+'…':'Замер: '+st.done+' из '+st.total+'…'):(lang==='en'?'Measuring…':'Замер…');
+    if(st.error)return (lang==='en'?'Measurement failed: ':'Замер не удался: ')+st.error;
+    var r=st.report; if(!r)return '';
+    if(benchModel[r.provider]&&r.model&&benchModel[r.provider]!==r.model)return '';
+    if(!r.answered)return lang==='en'?'No answers: '+(r.failed[0]||''):'Ответов нет: '+(r.failed[0]||'');
+    var parts=[];
+    if(r.first_ms!=null)parts.push(secs(r.first_ms)+(lang==='en'?' to first text':' до текста'));
+    if(r.total_ms!=null)parts.push(secs(r.total_ms)+(lang==='en'?' full answer':' ответ'));
+    parts.push((lang==='en'?'quality ':'качество ')+r.passed+'/'+r.checks);
+    if(r.answered<r.cases)parts.push((lang==='en'?'unanswered ':'без ответа ')+(r.cases-r.answered)+(lang==='en'?' of ':' из ')+r.cases);
+    return parts.join(' · ');
+  }
+  function benchTip(st){
+    if(!st||st.busy||!st.report)return st&&st.error?st.error:'';
+    if(!benchText(st))return '';
+    var f=st.report.failed||[];
+    if(!f.length)return lang==='en'?'All checks passed':'Все проверки пройдены';
+    return (lang==='en'?'Failed:\n':'Не прошло:\n')+f.join('\n');
+  }
+  function paintBench(name){
+    var st=benchState[name];
+    document.querySelectorAll('[data-bench="'+escAttr(name)+'"]').forEach(function(btn){
+      if(st&&st.busy){if(!btn.disabled)setBusy(btn);}
+      else if(btn.disabled||!btn.querySelector('.ic')){setRes(btn,'gauge');}
+      btn.title=lang==='en'?BENCH_TIP_EN:BENCH_TIP_RU;
+    });
+    document.querySelectorAll('[data-bres="'+escAttr(name)+'"]').forEach(function(el){
+      el.textContent=benchText(st); el.title=benchTip(st);
+      el.classList.toggle('bad',!!(st&&!st.busy&&(st.error||(st.report&&!st.report.answered))));
+    });
+  }
+  function benchButton(name){
+    var b=document.createElement('button');b.className='iconbtn benchbtn';b.setAttribute('data-bench',name);
+    b.appendChild(iconEl('gauge'));
+    b.addEventListener('click',function(){
+      if(!post||(benchState[name]&&benchState[name].busy))return;
+      benchState[name]={busy:true,done:0,total:0};
+      paintBench(name);
+      post('bench-provider '+name);
+    });
+    return b;
+  }
+  function benchLine(name){var el=document.createElement('div');el.className='bres';el.setAttribute('data-bres',name);return el;}
+  window.__lmaSettings.benchResult=function(r){
+    if(!r||!r.name)return;
+    if(r.report||r.error)benchState[r.name]={report:r.report||null,error:r.error||null};
+    else {var cur=benchState[r.name]; if(!cur||!cur.busy)cur=benchState[r.name]={busy:true}; cur.done=r.done; cur.total=r.total;}
+    paintBench(r.name);
+  };
   function enhanceProvRows(){
     if(!provList)return;
     document.querySelectorAll('[data-provlist] .prov[data-provider]').forEach(function(row){
@@ -841,6 +900,8 @@ renderKeys("linux");
       if(ld&&!row.querySelector('[data-en]')){var elab=document.createElement('label');elab.className='sw ensw';elab.title=lang==='en'?'Use this provider':'Использовать этого провайдера';var ecb=document.createElement('input');ecb.type='checkbox';ecb.setAttribute('data-en','');var etr=document.createElement('span');etr.className='tr';var ekn=document.createElement('span');ekn.className='kn';elab.append(ecb,etr,ekn);ld.insertBefore(elab,ld.firstChild);ecb.addEventListener('change',function(){row.classList.toggle('off',!ecb.checked);if(loading)return;touched.enabled=true;push();});}
       var ct=row.querySelector('.ct');
       if(ct&&!row.classList.contains('custom')&&!row.querySelector('[data-think]')){var th=document.createElement('button');th.className='iconbtn thinkbtn';th.setAttribute('data-think','');th.hidden=true;th.title=lang==='en'?'Thinking in Solve: the model reasons before answering a screenshot task. The answer starts 1–2 s later. Hints never think':'Размышления в «Решить»: модель думает перед ответом на задачу со скриншотом. Ответ начнётся на 1–2 с позже. Подсказки всегда идут без размышлений';th.appendChild(iconEl('bulb'));var mdl=ct.querySelector('.ddwrap')||ct.querySelector('select.mdl');ct.insertBefore(th,mdl&&mdl.parentNode===ct?mdl:ct.firstChild);th.addEventListener('click',function(){th.classList.toggle('on');if(loading)return;touched.think=true;push();});}
+      var tbn=row.querySelector('[data-test]'), pname=row.getAttribute('data-provider');
+      if(tbn&&!row.querySelector('[data-bench]')){tbn.parentNode.insertBefore(benchButton(pname),tbn.nextSibling);if(ld)ld.appendChild(benchLine(pname));paintBench(pname);}
       if(ct&&!row.querySelector('[data-img]')){var ib=document.createElement('button');ib.className='iconbtn imgbtn';ib.setAttribute('data-img','');ib.title=lang==='en'?'Send the screen capture to this provider':'Отправлять этому провайдеру скриншот экрана';ib.appendChild(iconEl('eye'));ct.appendChild(ib);ib.addEventListener('click',function(){ib.classList.toggle('on');if(loading)return;touched.images=true;push();});}
       if(!row.__dragWired){row.__dragWired=1;
         row.addEventListener('dragover',function(e){if(!provDragRow)return;e.preventDefault();e.dataTransfer.dropEffect='move';if(provDragRow!==row)row.classList.add('over');});
@@ -997,11 +1058,12 @@ renderKeys("linux");
       if(m.vision){var vb=document.createElement('span');vb.className='vbadge';vb.title=lang==="en"?"Sees the screen capture":"Видит скриншот";vb.textContent=lang==="en"?"vision":"видит";nm.appendChild(vb);}
       row.append(dot,nm);
       if(d.pulling&&d.pulling.name===m.name){var pr=mkBar();row.appendChild(pr);pr.querySelector('.bar i').style.width=d.pulling.pct+'%';pr.querySelector('.pct').textContent=d.pulling.pct+'%';}
-      else if(m.current){var cur=document.createElement('span');cur.className='size';cur.textContent=lang==="en"?"current":"текущая";row.appendChild(cur);}
+      else if(m.current){var cur=document.createElement('span');cur.className='size';cur.textContent=lang==="en"?"current":"текущая";row.appendChild(cur);if(localProv)row.append(benchButton(localProv),benchLine(localProv));}
       else if(m.installed){if(m.size_gb!=null){var sz=document.createElement('span');sz.className='size';sz.textContent=fmtGb(m.size_gb);row.appendChild(sz);}var use=document.createElement('button');use.className='btn use';use.textContent=lang==="en"?"Use":"Выбрать";use.addEventListener('click',function(){if(post)post('local-use '+m.name);});row.appendChild(use);}
       else{if(m.size_gb!=null){var sz2=document.createElement('span');sz2.className='size';sz2.textContent=fmtGb(m.size_gb);row.appendChild(sz2);}var dl=document.createElement('button');dl.className='dl';dl.title=lang==="en"?"Download":"Скачать";dl.disabled=!!d.pulling;dl.appendChild(iconEl('download'));dl.addEventListener('click',function(){if(post)post('local-pull '+m.name);});row.appendChild(dl);}
       list.appendChild(row);
     });
+    if(localProv){models.forEach(function(m){if(m.current)benchModel[localProv]=m.name;});paintBench(localProv);}
   }
   window.__lmaSettings.local=renderLocal;
   var modelsTab=document.querySelector('.nav button[data-s="models"]');

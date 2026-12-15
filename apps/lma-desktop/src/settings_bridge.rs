@@ -198,6 +198,21 @@ fn js_safe(json: String) -> String {
     }
 }
 
+pub fn bench_progress_json(name: &str, done: usize, total: usize) -> String {
+    js_safe(json!({ "name": name, "done": done, "total": total }).to_string())
+}
+
+pub fn bench_result_json(
+    name: &str,
+    result: &anyhow::Result<lma_core::app::llm_bench::Report>,
+) -> String {
+    let v = match result {
+        Ok(report) => json!({ "name": name, "report": report }),
+        Err(e) => json!({ "name": name, "error": e.to_string() }),
+    };
+    js_safe(v.to_string())
+}
+
 pub fn system_preview_json(base: &Config, path: &Path) -> String {
     let settings = Settings::load(path);
     let mut cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
@@ -587,6 +602,37 @@ mod tests {
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!(s2.models.get("claude"), None, "a model equal to the config is not an override");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn bench_payloads_carry_what_the_page_reads() {
+        let p: Value = serde_json::from_str(&bench_progress_json("deepseek", 3, 7)).unwrap();
+        assert_eq!(p, json!({ "name": "deepseek", "done": 3, "total": 7 }));
+
+        let report = lma_core::app::llm_bench::Report {
+            provider: "deepseek".into(),
+            model: "deepseek-flash".into(),
+            cases: 7,
+            answered: 6,
+            first_ms: Some(400),
+            total_ms: Some(1300),
+            passed: 20,
+            checks: 22,
+            failed: vec!["java: \u{2028}x".into()],
+        };
+        let raw = bench_result_json("deepseek", &Ok(report));
+        assert!(!raw.contains('\u{2028}'), "line separators are escaped for evaluate_script");
+        let r: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(r["name"], "deepseek");
+        assert_eq!(r["report"]["first_ms"], 400);
+        assert_eq!(r["report"]["answered"], 6);
+        assert_eq!(r["report"]["model"], "deepseek-flash");
+        assert_eq!(r["report"]["failed"][0], "java: \u{2028}x");
+        assert!(r.get("error").is_none());
+
+        let e: Value =
+            serde_json::from_str(&bench_result_json("x", &Err(anyhow::anyhow!("no key")))).unwrap();
+        assert_eq!(e, json!({ "name": "x", "error": "no key" }));
     }
 
     #[test]
