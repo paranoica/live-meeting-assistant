@@ -269,6 +269,9 @@ impl Router {
         }
         let mut builder = self.client.post(&req.url).json(&req.body);
         for (k, v) in &req.headers {
+            if k.eq_ignore_ascii_case("content-type") {
+                continue;
+            }
             builder = builder.header(k, v);
         }
         let started = tokio::time::Instant::now();
