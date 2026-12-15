@@ -1436,6 +1436,7 @@ async fn the_local_model_leaves_the_gpu_before_whisper_reloads_and_comes_back_af
     base.stt.engine = "placeholder".into();
     base.llm.order = vec!["ollama".into()];
     let ollama = base.llm.providers.iter_mut().find(|p| p.name == "ollama").unwrap();
+    ollama.enabled = true;
     ollama.base_url = Some(format!("http://127.0.0.1:{port}/v1"));
     let mut core = core(base);
     let wait = |n: usize| {
@@ -2038,4 +2039,99 @@ fn only_a_solve_prompt_is_marked_as_a_solve() {
         assert_eq!(prompt.solve, want, "{kind:?}");
         assert_eq!(prompt.local.expect("fallback prompt").solve, want, "{kind:?} fallback");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fallback_ollama_is_kept_serving_without_loading_its_model() {
+    use axum::routing::{get, post};
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (asked, warmed) = (calls.clone(), calls.clone());
+    let app = axum::Router::new()
+        .route(
+            "/api/version",
+            get(move || async move {
+                asked.lock().unwrap().push("version".into());
+                "{}"
+            }),
+        )
+        .route(
+            "/api/generate",
+            post(move || async move {
+                warmed.lock().unwrap().push("generate".into());
+                "{}"
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let mut base = Config::load(std::path::Path::new("/nonexistent/lma/config.toml")).unwrap();
+    base.stt.engine = "placeholder".into();
+    base.llm.order = vec!["openai".into(), "ollama".into()];
+    for p in base.llm.providers.iter_mut() {
+        p.enabled = p.name == "openai" || p.name == "ollama";
+        if p.name == "openai" {
+            p.api_key_env = None;
+        }
+        if p.name == "ollama" {
+            p.base_url = Some(format!("http://127.0.0.1:{port}/v1"));
+        }
+    }
+    let mut app = core(base);
+    assert_eq!(local_model(&app.cfg), None, "the cloud provider answers first");
+    app.warm_local();
+    for _ in 0..300 {
+        if !calls.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*calls.lock().unwrap(), ["version"], "served, but the model stays off the GPU");
+    app.apply_settings(&Settings {
+        order: Some(vec!["ollama".into(), "openai".into()]),
+        ..Settings::default()
+    });
+    for _ in 0..300 {
+        if calls.lock().unwrap().iter().any(|c| c == "generate") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        calls.lock().unwrap().iter().any(|c| c == "generate"),
+        "moved to the top, the model is loaded"
+    );
+
+    let mut none = app.cfg.clone();
+    for p in none.llm.providers.iter_mut() {
+        p.enabled = p.name == "openai";
+    }
+    calls.lock().unwrap().clear();
+    let mut bare = core(none);
+    bare.warm_local();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(calls.lock().unwrap().is_empty(), "no local provider, no server");
+}
+
+#[test]
+fn a_disabled_ollama_at_the_top_is_neither_warmed_nor_budgeted_for() {
+    let mut cfg = Config::load(std::path::Path::new("/nonexistent/lma/config.toml")).unwrap();
+    assert!(cfg.llm.providers.iter().any(|p| p.name == "ollama"));
+    cfg.llm.order = vec!["ollama".into(), "openai".into()];
+    for p in cfg.llm.providers.iter_mut() {
+        p.enabled = p.name == "openai";
+        if p.name == "openai" {
+            p.api_key_env = None;
+        }
+    }
+    let windows = std::collections::HashMap::new();
+    assert_eq!(local_model(&cfg), None, "the router never asks a disabled Ollama");
+    assert_eq!(budgets(&cfg, &windows), (Budget::CLOUD, None));
+    for p in cfg.llm.providers.iter_mut() {
+        p.enabled = p.name == "ollama" || p.name == "openai";
+    }
+    assert_eq!(local_model(&cfg).map(|(_, m)| m), Some("gemma3:4b".to_owned()));
+    let (first, after) = budgets(&cfg, &windows);
+    assert_eq!(first, Budget::local(crate::local::DEFAULT_WINDOW));
+    assert_eq!(after, None);
 }

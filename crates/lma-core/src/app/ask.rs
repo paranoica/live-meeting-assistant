@@ -6,7 +6,7 @@ pub(super) fn budgets(
 ) -> (Budget, Option<Budget>) {
     let window = |m: &str| windows.get(m).copied().unwrap_or(crate::local::DEFAULT_WINDOW);
     let chain: Vec<_> = cfg
-        .ordered_providers()
+        .active_providers()
         .unwrap_or_default()
         .into_iter()
         .filter(|p| crate::llm::resolve_key(p).is_ok())
@@ -26,7 +26,7 @@ pub(super) fn budgets(
 
 pub fn local_model(cfg: &Config) -> Option<(String, String)> {
     let usable = cfg
-        .ordered_providers()
+        .active_providers()
         .ok()
         .and_then(|p| p.into_iter().find(|p| crate::llm::resolve_key(p).is_ok()))?;
     crate::local::is_ollama(&usable)

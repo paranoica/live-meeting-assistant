@@ -877,8 +877,21 @@ impl Core {
         } else if let Some(h) = self.warming.take() {
             h.abort();
         }
-        let Some((root, model)) = next else { return };
-        self.warmed = Some((root.clone(), model.clone()));
+        let standby = || {
+            let p = self.cfg.active_providers().ok()?.into_iter().find(crate::local::is_ollama)?;
+            crate::local::api_root(&p)
+        };
+        let (root, model) = match next {
+            Some((root, model)) => (root, Some(model)),
+            None => match standby() {
+                Some(root) => (root, None),
+                None => {
+                    self.hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE));
+                    return;
+                }
+            },
+        };
+        self.warmed = model.as_ref().map(|m| (root.clone(), m.clone()));
         let loaded = self.feed.lanes.left.loaded.clone();
         let windows = self.windows.clone();
         let server = self.ollama.clone();
@@ -896,14 +909,22 @@ impl Core {
                     Ok(false) => hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE)),
                     Err(e) => {
                         tracing::warn!("{LOCAL_UNAVAILABLE}: {e:#}");
-                        hub.notice(Some(&format!("{LOCAL_UNAVAILABLE}: {e:#}")));
+                        if model.is_some() {
+                            hub.notice(Some(&format!("{LOCAL_UNAVAILABLE}: {e:#}")));
+                        } else {
+                            hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE));
+                        }
                         tokio::time::sleep(AGAIN).await;
                         continue;
                     }
                 }
-                match crate::local::warm(&root, &model).await {
+                let Some(model) = &model else {
+                    tokio::time::sleep(AGAIN).await;
+                    continue;
+                };
+                match crate::local::warm(&root, model).await {
                     Ok(()) => {
-                        let tokens = crate::local::window(&root, &model).await;
+                        let tokens = crate::local::window(&root, model).await;
                         tracing::info!(%model, ?tokens, "local model loaded");
                         if let Some(t) = tokens {
                             windows.lock().expect("windows lock").insert(model.clone(), t);
