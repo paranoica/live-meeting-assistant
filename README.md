@@ -244,8 +244,21 @@ lma quit                 # or Ctrl+C
 Hotkeys come from the GlobalShortcuts portal: on the first `lma run` GNOME shows an
 **Add Keyboard Shortcuts** dialog; press **Add** (you can change the keys there, and the panel
 shows the keys GNOME actually bound). GNOME remembers the choice and asks again only when the
-list changes. If the portal is not available, bind GNOME custom shortcuts (Settings → Keyboard)
-to the commands above.
+list changes. While that dialog waits, the panel says so. If the portal is not available, bind
+GNOME custom shortcuts (Settings → Keyboard) to the commands above.
+
+To start with the desktop session instead of by hand, install the user units from
+`apps/lma-desktop/systemd/` (they assume the repository in `~/projects/live-meeting-assistant`):
+
+```sh
+cp apps/lma-desktop/systemd/sidepanel.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now sidepanel.service
+journalctl --user -u sidepanel -f      # the app's log
+```
+
+The app restarts after a crash but not after you quit it. It starts `ollama serve` by itself
+when the local model needs it, so Ollama needs no unit of its own.
 
 The panel: a bar with Show/Hide, Scale, Focus, Opacity, RU/EN and Reset; the recording clock;
 Hint (with Auto), Solve; the question being answered; the answer card with headings, lists and
