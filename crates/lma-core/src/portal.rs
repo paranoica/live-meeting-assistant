@@ -31,10 +31,12 @@ pub fn take_activation_token() -> Option<String> {
 }
 
 fn applications_dir() -> anyhow::Result<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    applications_dir_in(&lma_platform::paths::Paths::current())
+}
+
+pub(crate) fn applications_dir_in(paths: &lma_platform::paths::Paths) -> anyhow::Result<PathBuf> {
+    let base = paths
+        .data_home()
         .ok_or_else(|| anyhow::anyhow!("neither XDG_DATA_HOME nor HOME is set"))?;
     Ok(base.join("applications"))
 }

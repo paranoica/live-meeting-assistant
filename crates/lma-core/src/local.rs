@@ -489,19 +489,19 @@ async fn keep_up(
     Ok(true)
 }
 
+pub(crate) fn ollama_log_in(paths: &lma_platform::paths::Paths) -> std::path::PathBuf {
+    paths
+        .state_home()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(crate::config::BRAND)
+        .join("ollama.log")
+}
+
 async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Served> {
     let addr = local_addr(root).ok_or_else(|| {
         anyhow::anyhow!("Ollama at {root} does not answer and is not on this computer")
     })?;
-    let log = std::env::var_os("XDG_STATE_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
-        })
-        .unwrap_or_else(std::env::temp_dir)
-        .join(crate::config::BRAND)
-        .join("ollama.log");
+    let log = ollama_log_in(&lma_platform::paths::Paths::current());
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -569,9 +569,7 @@ fn local_addr(root: &str) -> Option<String> {
 fn find_ollama() -> Option<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(std::path::PathBuf::from(home).join(".local/bin"));
-    }
+    dirs.extend(lma_platform::paths::Paths::current().user_bin());
     dirs.extend(["/usr/local/bin", "/usr/bin"].map(std::path::PathBuf::from));
     dirs.into_iter().map(|d| d.join("ollama")).find(|p| p.is_file())
 }

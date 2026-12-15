@@ -361,8 +361,7 @@ fn on_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
         .unwrap_or(false)
-        || std::env::var_os("HOME")
-            .is_some_and(|h| Path::new(&h).join(".local/bin").join(name).is_file())
+        || lma_platform::paths::Paths::current().user_bin().is_some_and(|d| d.join(name).is_file())
 }
 
 fn gpu_count() -> Option<usize> {

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use lma_platform::paths::Paths;
 use serde::Deserialize;
 
 use crate::llm::ProviderConfig;
@@ -590,21 +591,19 @@ impl Default for HotkeyConfig {
 
 impl Config {
     pub fn data_dir() -> PathBuf {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(BRAND)
+        Self::data_dir_in(&Paths::current())
+    }
+
+    pub fn data_dir_in(paths: &Paths) -> PathBuf {
+        paths.data_home().unwrap_or_else(|| PathBuf::from(".")).join(BRAND)
     }
 
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .unwrap_or_else(|| PathBuf::from("."));
-        base.join(BRAND).join("config.toml")
+        Self::default_path_in(&Paths::current())
+    }
+
+    pub fn default_path_in(paths: &Paths) -> PathBuf {
+        paths.config_home().unwrap_or_else(|| PathBuf::from(".")).join(BRAND).join("config.toml")
     }
 
     pub fn load(path: &Path) -> anyhow::Result<Self> {
@@ -797,18 +796,8 @@ fn builtin_providers() -> Vec<ProviderConfig> {
 /// (config, data, state). A no-op when the new directory already exists or the old
 /// one is absent; a rename failure is logged and skipped so startup still proceeds.
 pub fn migrate_brand_dirs() {
-    for (var, fallback) in [
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_STATE_HOME", ".local/state"),
-    ] {
-        let base = std::env::var_os(var)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)));
-        if let Some(base) = base {
-            migrate_one_dir(&base);
-        }
+    for base in Paths::current().brand_bases() {
+        migrate_one_dir(&base);
     }
 }
 
@@ -828,6 +817,122 @@ pub const EXAMPLE: &str = include_str!("../config.example.toml");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env_of(pairs: &[(&str, &str)]) -> Paths {
+        let map: std::collections::HashMap<String, std::ffi::OsString> =
+            pairs.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect();
+        Paths::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn paths_linux_byte_identical() {
+        let home = env_of(&[("HOME", "/home/u"), ("XDG_RUNTIME_DIR", "/run/user/1000")]);
+        assert_eq!(Config::data_dir_in(&home), PathBuf::from("/home/u/.local/share/sidepanel"));
+        assert_eq!(
+            Config::default_path_in(&home),
+            PathBuf::from("/home/u/.config/sidepanel/config.toml")
+        );
+        assert_eq!(
+            crate::local::ollama_log_in(&home),
+            PathBuf::from("/home/u/.local/state/sidepanel/ollama.log")
+        );
+        assert_eq!(
+            crate::portal::applications_dir_in(&home).unwrap(),
+            PathBuf::from("/home/u/.local/share/applications")
+        );
+        assert_eq!(
+            crate::control::socket_path_in(&home).unwrap(),
+            PathBuf::from("/run/user/1000/lma/control.sock")
+        );
+        assert_eq!(home.user_bin(), Some(PathBuf::from("/home/u/.local/bin")));
+        assert_eq!(
+            home.brand_bases(),
+            vec![
+                PathBuf::from("/home/u/.config"),
+                PathBuf::from("/home/u/.local/share"),
+                PathBuf::from("/home/u/.local/state"),
+            ]
+        );
+
+        let xdg = env_of(&[
+            ("HOME", "/home/u"),
+            ("XDG_CONFIG_HOME", "/cfg"),
+            ("XDG_DATA_HOME", "/data"),
+            ("XDG_STATE_HOME", "/state"),
+            ("XDG_RUNTIME_DIR", "/rt"),
+        ]);
+        assert_eq!(Config::data_dir_in(&xdg), PathBuf::from("/data/sidepanel"));
+        assert_eq!(Config::default_path_in(&xdg), PathBuf::from("/cfg/sidepanel/config.toml"));
+        assert_eq!(crate::local::ollama_log_in(&xdg), PathBuf::from("/state/sidepanel/ollama.log"));
+        assert_eq!(
+            crate::portal::applications_dir_in(&xdg).unwrap(),
+            PathBuf::from("/data/applications")
+        );
+        assert_eq!(
+            crate::control::socket_path_in(&xdg).unwrap(),
+            PathBuf::from("/rt/lma/control.sock")
+        );
+        assert_eq!(
+            xdg.brand_bases(),
+            vec![PathBuf::from("/cfg"), PathBuf::from("/data"), PathBuf::from("/state")]
+        );
+
+        let relative = env_of(&[
+            ("HOME", "/home/u"),
+            ("XDG_CONFIG_HOME", "cfg"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_STATE_HOME", "state"),
+            ("XDG_RUNTIME_DIR", "rt"),
+        ]);
+        assert_eq!(Config::data_dir_in(&relative), PathBuf::from("/home/u/.local/share/sidepanel"));
+        assert_eq!(
+            Config::default_path_in(&relative),
+            PathBuf::from("/home/u/.config/sidepanel/config.toml")
+        );
+        assert_eq!(
+            crate::local::ollama_log_in(&relative),
+            PathBuf::from("/home/u/.local/state/sidepanel/ollama.log")
+        );
+        assert!(crate::control::socket_path_in(&relative).is_err());
+        assert_eq!(
+            crate::portal::applications_dir_in(&relative).unwrap(),
+            PathBuf::from("/home/u/.local/share/applications")
+        );
+        assert_eq!(relative.brand_bases(), home.brand_bases());
+        assert_eq!(relative.user_bin(), Some(PathBuf::from("/home/u/.local/bin")));
+
+        let empty = env_of(&[
+            ("HOME", ""),
+            ("XDG_CONFIG_HOME", ""),
+            ("XDG_DATA_HOME", ""),
+            ("XDG_STATE_HOME", ""),
+            ("XDG_RUNTIME_DIR", ""),
+        ]);
+        assert_eq!(Config::data_dir_in(&empty), PathBuf::from(".local/share/sidepanel"));
+        assert_eq!(Config::default_path_in(&empty), PathBuf::from(".config/sidepanel/config.toml"));
+        assert_eq!(
+            crate::local::ollama_log_in(&empty),
+            PathBuf::from(".local/state/sidepanel/ollama.log")
+        );
+        assert_eq!(
+            crate::portal::applications_dir_in(&empty).unwrap(),
+            PathBuf::from(".local/share/applications")
+        );
+        assert!(crate::control::socket_path_in(&empty).is_err());
+        assert_eq!(empty.user_bin(), Some(PathBuf::from(".local/bin")));
+
+        let bare = env_of(&[]);
+        assert_eq!(Config::data_dir_in(&bare), PathBuf::from("./sidepanel"));
+        assert_eq!(Config::default_path_in(&bare), PathBuf::from("./sidepanel/config.toml"));
+        assert_eq!(
+            crate::local::ollama_log_in(&bare),
+            std::env::temp_dir().join("sidepanel/ollama.log")
+        );
+        assert!(crate::portal::applications_dir_in(&bare).is_err());
+        assert!(crate::control::socket_path_in(&bare).is_err());
+        assert_eq!(bare.user_bin(), None);
+        assert!(bare.brand_bases().is_empty());
+    }
 
     #[test]
     fn the_thinking_toggle_works_exactly_where_a_request_can_switch_it() {

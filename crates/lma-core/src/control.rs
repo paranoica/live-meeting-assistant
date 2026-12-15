@@ -177,10 +177,11 @@ impl Command {
 pub type Request = (Command, oneshot::Sender<String>);
 
 pub fn socket_path() -> anyhow::Result<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| {
+    socket_path_in(&lma_platform::paths::Paths::current())
+}
+
+pub(crate) fn socket_path_in(paths: &lma_platform::paths::Paths) -> anyhow::Result<PathBuf> {
+    let base = paths.runtime_dir().ok_or_else(|| {
         anyhow::anyhow!("XDG_RUNTIME_DIR is not set; run LMA inside a desktop session")
     })?;
     Ok(base.join("lma").join("control.sock"))
