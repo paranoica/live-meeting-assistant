@@ -151,6 +151,7 @@ async fn register(conn: &zbus::Connection) {
     }
 }
 
+#[derive(Clone)]
 pub struct Shortcut {
     pub id: &'static str,
     pub description: &'static str,
@@ -168,33 +169,108 @@ pub fn denied(e: &anyhow::Error) -> bool {
 
 const APPROVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// Bind `shortcuts` and forward their activations to `tx`. `waiting(true)` fires when
-/// GNOME has not answered the binding within a few seconds, which in practice means its
-/// approval dialog is open; `waiting(false)` follows once the binding settles either way.
+/// The keys the running shortcut loop should hold. Only the latest wish matters, so it
+/// travels over a `watch` channel and a burst of changes cannot overflow anything.
+#[derive(Clone, Default)]
+pub struct Wish {
+    /// Every action, unbound ones with an empty trigger.
+    pub shortcuts: Vec<Shortcut>,
+    /// The settings window is capturing a key, so every key is released meanwhile.
+    pub suspended: bool,
+}
+
+const REBIND_SERVICE: &str = "org.freedesktop.impl.portal.desktop.gnome";
+const REBIND_PATH: &str = "/org/gnome/globalshortcuts";
+const REBIND_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Bind the wished shortcuts and forward their activations to `tx`, then follow every
+/// later wish. The keys are first stored where GNOME keeps the ones a user approved, so
+/// GNOME takes them without its approval dialog. `waiting(true)` fires when GNOME has not
+/// answered the binding within a few seconds, which in practice means that dialog is
+/// open after all; `waiting(false)` follows once the binding settles either way.
 pub async fn run_shortcuts(
     connection: Portal,
-    shortcuts: Vec<Shortcut>,
     bound_to: impl Fn(BTreeMap<String, String>),
     waiting: impl Fn(bool),
     tx: mpsc::Sender<Command>,
     configure: mpsc::Receiver<()>,
+    wish: watch::Receiver<Wish>,
 ) -> anyhow::Result<()> {
-    shortcuts_loop(connection, shortcuts, bound_to, waiting, APPROVAL_WAIT, tx, configure).await
+    let store = |list: &[Shortcut]| crate::gnome_keys::store_global(APP_ID, list);
+    let channels = (tx, configure, wish);
+    shortcuts_loop(connection, store, bound_to, waiting, APPROVAL_WAIT, channels).await
 }
+
+/// What GNOME is handed for `list`: the bound actions with their keys, or, while a key is
+/// being captured or when nothing is bound, every action with none. The list is never
+/// empty, because GNOME then marks the session unbound and stops releasing its keys.
+fn rebind_entries(
+    list: &[Shortcut],
+    suspended: bool,
+) -> Vec<(&'static str, &'static str, Vec<String>)> {
+    let bound: Vec<_> = list.iter().filter(|s| !s.trigger.is_empty()).collect();
+    if suspended || bound.is_empty() {
+        list.iter().map(|s| (s.id, s.description, vec![])).collect()
+    } else {
+        bound.into_iter().map(|s| (s.id, s.description, vec![s.trigger.clone()])).collect()
+    }
+}
+
+/// Hand GNOME's portal new keys for the session it already holds for this app, the call
+/// GNOME Settings makes after a user edits an app's shortcuts.
+async fn push_rebind(
+    conn: &zbus::Connection,
+    list: &[Shortcut],
+    suspended: bool,
+) -> anyhow::Result<()> {
+    use std::collections::HashMap;
+    use zbus::zvariant::Value;
+    let body: Vec<(&str, HashMap<&str, Value>)> = rebind_entries(list, suspended)
+        .into_iter()
+        .map(|(id, description, keys)| {
+            let prefs = HashMap::from([
+                ("description", Value::from(description)),
+                ("shortcuts", Value::from(keys)),
+            ]);
+            (id, prefs)
+        })
+        .collect();
+    let args = (APP_ID, body);
+    let call = conn.call_method(
+        Some(REBIND_SERVICE),
+        REBIND_PATH,
+        Some("org.gnome.GlobalShortcutsRebind"),
+        "RebindShortcuts",
+        &args,
+    );
+    tokio::time::timeout(REBIND_WAIT, call).await??;
+    Ok(())
+}
+
+fn triggers(list: &[Shortcut]) -> Vec<(&str, &str)> {
+    list.iter().map(|s| (s.id, s.trigger.as_str())).collect()
+}
+
+type Channels = (mpsc::Sender<Command>, mpsc::Receiver<()>, watch::Receiver<Wish>);
 
 async fn shortcuts_loop(
     connection: Portal,
-    shortcuts: Vec<Shortcut>,
+    store: impl Fn(&[Shortcut]) -> anyhow::Result<()>,
     bound_to: impl Fn(BTreeMap<String, String>),
     waiting: impl Fn(bool),
     approval_wait: std::time::Duration,
-    tx: mpsc::Sender<Command>,
-    mut configure: mpsc::Receiver<()>,
+    (tx, mut configure, mut wish): Channels,
 ) -> anyhow::Result<()> {
     connection.registered().await?;
+    let Wish { mut shortcuts, mut suspended } = wish.borrow_and_update().clone();
+    if let Err(e) = store(&shortcuts) {
+        tracing::warn!("could not store the shortcuts for GNOME: {e:#}");
+    }
+    let conn = connection.conn.clone();
     let portal = GlobalShortcuts::with_connection(connection.conn).await?;
     let wanted: Vec<NewShortcut> = shortcuts
         .iter()
+        .filter(|s| !s.trigger.is_empty())
         .map(|s| NewShortcut::new(s.id, s.description).preferred_trigger(s.trigger.as_str()))
         .collect();
     let bind = async {
@@ -218,13 +294,16 @@ async fn shortcuts_loop(
     };
     let labels = |list: &[ashpd::desktop::global_shortcuts::Shortcut]| {
         let mut labels = BTreeMap::new();
-        for s in list {
+        for s in list.iter().filter(|s| !s.trigger_description().is_empty()) {
             tracing::info!("shortcut {}: {}", s.id(), s.trigger_description());
             labels.insert(s.id().to_owned(), crate::i18n::accel_label(s.trigger_description()));
         }
         labels
     };
     bound_to(labels(bound.shortcuts()));
+    if suspended && let Err(e) = push_rebind(&conn, &shortcuts, true).await {
+        tracing::warn!("GNOME did not release the shortcuts: {e:#}");
+    }
     let mut activated = portal.receive_activated().await?;
     let mut changed = portal.receive_shortcuts_changed().await?;
     loop {
@@ -245,11 +324,32 @@ async fn shortcuts_loop(
                     break;
                 }
             }
-            Some(event) = changed.next() => bound_to(labels(event.shortcuts())),
+            Some(event) = changed.next() => {
+                let map = labels(event.shortcuts());
+                if !map.is_empty() {
+                    bound_to(map);
+                }
+            }
             Some(()) = configure.recv() => {
                 let options = ConfigureShortcutsOptions::default();
                 if let Err(e) = portal.configure_shortcuts(&session, None, options).await {
                     tracing::warn!("cannot open GNOME's shortcut settings: {e}");
+                }
+            }
+            Ok(()) = wish.changed() => {
+                let next = wish.borrow_and_update().clone();
+                let new_keys = triggers(&next.shortcuts) != triggers(&shortcuts);
+                if new_keys {
+                    if let Err(e) = store(&next.shortcuts) {
+                        tracing::warn!("could not store the shortcuts for GNOME: {e:#}");
+                    }
+                    shortcuts = next.shortcuts;
+                }
+                if new_keys || next.suspended != suspended {
+                    suspended = next.suspended;
+                    if let Err(e) = push_rebind(&conn, &shortcuts, suspended).await {
+                        tracing::warn!("GNOME did not take the shortcuts: {e:#}");
+                    }
                 }
             }
             else => break,
@@ -560,10 +660,16 @@ mod tests {
             })
             .await;
         let portal = Portal::start(bus.connect().await, STALL);
-        let (tx, _rx) = mpsc::channel(1);
-        let (_configure_tx, configure_rx) = mpsc::channel(1);
+        let no_store = |_: &[Shortcut]| anyhow::Ok(());
 
-        let run = tokio::spawn(run_shortcuts(portal, Vec::new(), |_| {}, |_| {}, tx, configure_rx));
+        let run = tokio::spawn(shortcuts_loop(
+            portal,
+            no_store,
+            |_| {},
+            |_| {},
+            STALL,
+            channels(vec![]).0,
+        ));
         let deadline = std::time::Instant::now() + STALL * 20;
         while called(&calls, "CreateSession").is_none() && std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -581,12 +687,12 @@ mod tests {
         let bus = PrivateBus::start()?;
         let _calls = bus.fake_portal(answer).await;
         let portal = Portal::start(bus.connect().await, STALL);
-        let (tx, _rx) = mpsc::channel(1);
-        let (_configure_tx, configure_rx) = mpsc::channel(1);
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let record = seen.clone();
         let waiting = move |on| record.lock().unwrap().push(on);
-        let run = shortcuts_loop(portal, Vec::new(), |_| {}, waiting, STALL, tx, configure_rx);
+        let no_store = |_: &[Shortcut]| anyhow::Ok(());
+        let (chans, _keep) = channels(vec![]);
+        let run = shortcuts_loop(portal, no_store, |_| {}, waiting, STALL, chans);
         let _ = tokio::time::timeout(STALL * 4, run).await;
         let signals = seen.lock().unwrap().clone();
         Some(signals)
@@ -631,6 +737,137 @@ mod tests {
             return;
         };
         assert_eq!(signals, [true, false]);
+    }
+
+    fn sample() -> Vec<Shortcut> {
+        vec![
+            Shortcut {
+                id: "ask",
+                description: "Hint",
+                trigger: "<Control><Alt>space".into(),
+                command: Command::Ask,
+            },
+            Shortcut {
+                id: "wider",
+                description: "Wider",
+                trigger: String::new(),
+                command: Command::Wider,
+            },
+        ]
+    }
+
+    type Kept = (mpsc::Receiver<Command>, mpsc::Sender<()>, watch::Sender<Wish>);
+
+    fn channels(shortcuts: Vec<Shortcut>) -> (Channels, Kept) {
+        let (tx, rx) = mpsc::channel(1);
+        let (configure_tx, configure_rx) = mpsc::channel(1);
+        let (wish_tx, wish_rx) = watch::channel(Wish { shortcuts, suspended: false });
+        ((tx, configure_rx, wish_rx), (rx, configure_tx, wish_tx))
+    }
+
+    #[test]
+    fn a_rebind_hands_gnome_the_bound_keys_and_a_capture_frees_them_all() {
+        let live = rebind_entries(&sample(), false);
+        assert_eq!(live, vec![("ask", "Hint", vec!["<Control><Alt>space".to_owned()])]);
+        let paused = rebind_entries(&sample(), true);
+        assert_eq!(paused, vec![("ask", "Hint", vec![]), ("wider", "Wider", vec![])]);
+        let mut none = sample();
+        none[0].trigger.clear();
+        assert_eq!(
+            rebind_entries(&none, false),
+            vec![("ask", "Hint", vec![]), ("wider", "Wider", vec![])],
+            "with nothing bound GNOME still gets every action, never an empty list"
+        );
+    }
+
+    type Rebound =
+        (String, Vec<(String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>)>);
+
+    #[tokio::test]
+    async fn a_rebind_goes_to_gnomes_portal_for_this_app() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let gnome = bus.connect().await;
+        gnome.request_name(REBIND_SERVICE).await.unwrap();
+        let got: std::sync::Arc<Mutex<Vec<(String, String, Rebound)>>> = Default::default();
+        let seen = got.clone();
+        tokio::spawn(async move {
+            let mut stream = zbus::MessageStream::from(&gnome);
+            while let Some(Ok(msg)) = stream.next().await {
+                if msg.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = msg.header();
+                let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                if let Ok(body) = msg.body().deserialize::<Rebound>() {
+                    seen.lock().unwrap().push((path, member, body));
+                }
+                let _ = gnome.reply(&msg.header(), &()).await;
+            }
+        });
+
+        push_rebind(&bus.connect().await, &sample(), false).await.unwrap();
+        push_rebind(&bus.connect().await, &sample(), true).await.unwrap();
+
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 2, "both calls arrived");
+        let (path, member, (app, list)) = &got[0];
+        assert_eq!(
+            (path.as_str(), member.as_str(), app.as_str()),
+            (REBIND_PATH, "RebindShortcuts", APP_ID)
+        );
+        let keys = |list: &Vec<(
+            String,
+            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        )>| {
+            list.iter()
+                .map(|(id, m)| {
+                    let keys: Vec<String> = m["shortcuts"].try_clone().unwrap().try_into().unwrap();
+                    let desc: String = m["description"].try_clone().unwrap().try_into().unwrap();
+                    (id.clone(), desc, keys)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(list),
+            vec![("ask".to_owned(), "Hint".to_owned(), vec!["<Control><Alt>space".to_owned()])]
+        );
+        let (_, _, (_, paused)) = &got[1];
+        assert_eq!(keys(paused).len(), 2, "a capture names every action");
+        assert!(keys(paused).iter().all(|(_, _, k)| k.is_empty()), "a capture frees every key");
+    }
+
+    #[tokio::test]
+    async fn the_keys_are_stored_before_gnome_is_asked_so_no_dialog_opens() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let calls = bus.fake_portal(|_, _| NOW).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let log = calls.clone();
+        let stored: std::sync::Arc<Mutex<Vec<Vec<String>>>> = Default::default();
+        let keep = stored.clone();
+        let store = move |list: &[Shortcut]| {
+            log.lock().unwrap().push("store".to_owned());
+            keep.lock().unwrap().push(list.iter().map(|s| s.id.to_owned()).collect());
+            anyhow::Ok(())
+        };
+        let (chans, _keep) = channels(sample());
+        let run = tokio::spawn(shortcuts_loop(portal, store, |_| {}, |_| {}, STALL, chans));
+        let deadline = std::time::Instant::now() + STALL * 20;
+        while called(&calls, "CreateSession").is_none() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        run.abort();
+
+        let store_at = called(&calls, "store").expect("the keys were stored");
+        let create = called(&calls, "CreateSession").expect("CreateSession was sent");
+        assert!(store_at < create, "stored after asking: {:?}", calls.lock().unwrap());
+        assert_eq!(*stored.lock().unwrap(), vec![vec!["ask".to_owned(), "wider".to_owned()]]);
     }
 
     #[test]

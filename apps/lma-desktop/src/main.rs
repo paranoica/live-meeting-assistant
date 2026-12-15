@@ -1001,6 +1001,9 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = s.save(&settings_path) {
                     eprintln!("lma-desktop: save hotkey: {e:#}");
                 }
+                if settings_tx.try_send(s.clone()).is_err() {
+                    eprintln!("lma-desktop: the new hotkey did not reach the app");
+                }
                 let mut hk = base_ui.hotkeys.clone();
                 for (i, a) in &s.hotkeys {
                     hk.set(i, a.clone());

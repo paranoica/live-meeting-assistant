@@ -1305,6 +1305,7 @@ fn core(cfg: Config) -> Core {
         base: cfg.clone(),
         cfg,
         keys_tx: None,
+        keys_wish: None,
         config_path: "/nonexistent/config.toml".into(),
         hub,
         shell: None,
@@ -1858,6 +1859,22 @@ fn small_and_boundary_images_pass_unchanged() {
 #[test]
 fn non_png_is_an_error() {
     assert!(downscale_png(b"not a png", 100).is_err());
+}
+
+#[test]
+fn gnome_gets_every_action_even_unbound_ones() {
+    let h = crate::config::HotkeyConfig::default();
+    let all = all_shortcuts(&h);
+    let wider = all.iter().find(|s| s.id == "wider").expect("an unbound action is still listed");
+    assert_eq!((wider.trigger.as_str(), wider.command.clone()), ("", Command::Wider));
+    let bound = shortcuts(&h);
+    assert!(bound.iter().all(|s| !s.trigger.is_empty()), "the bound list keeps only set keys");
+    assert_eq!(all.iter().filter(|s| !s.trigger.is_empty()).count(), bound.len());
+    let mut ids: Vec<_> = all.iter().map(|s| s.id).collect();
+    let listed = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), listed, "ids are unique");
 }
 
 #[test]

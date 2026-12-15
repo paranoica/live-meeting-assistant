@@ -53,6 +53,7 @@ struct Core {
     base: Config,
 
     keys_tx: Option<mpsc::Sender<()>>,
+    keys_wish: Option<tokio::sync::watch::Sender<portal::Wish>>,
     config_path: std::path::PathBuf,
     hub: Hub,
     shell: Option<Shell>,
@@ -174,10 +175,13 @@ pub async fn core(
         None
     };
     let mut keys_tx = None;
+    let mut keys_wish = None;
     if cfg.hotkeys.portal
         && let Some(conn) = portal.clone()
     {
-        let shortcuts = shortcuts(&cfg.hotkeys);
+        let first = portal::Wish { shortcuts: all_shortcuts(&cfg.hotkeys), suspended: false };
+        let (wish_tx, wish_rx) = tokio::sync::watch::channel(first);
+        keys_wish = Some(wish_tx);
         let tx = cmd_tx.clone();
         let labels = hub.clone();
         let (configure_tx, configure_rx) = mpsc::channel(1);
@@ -188,7 +192,7 @@ pub async fn core(
             let bound = move |map| labels.set_hotkeys(map);
             let waiting = move |on: bool| notes.hotkeys_note(on.then_some(HOTKEYS_WAITING));
             if let Err(e) =
-                portal::run_shortcuts(conn, shortcuts, bound, waiting, tx, configure_rx).await
+                portal::run_shortcuts(conn, bound, waiting, tx, configure_rx, wish_rx).await
             {
                 tracing::warn!(
                     "global shortcuts unavailable ({e:#}); bind a GNOME custom shortcut to `lma ask`"
@@ -248,6 +252,7 @@ pub async fn core(
         cfg,
         base,
         keys_tx,
+        keys_wish,
         config_path,
         hub,
         shell,
@@ -487,6 +492,11 @@ const NOTHING_SAID: &str = "nothing was said yet: no summary";
 const LOCAL_UNAVAILABLE: &str = "local model unavailable";
 
 pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
+    all_shortcuts(h).into_iter().filter(|s| !s.trigger.is_empty()).collect()
+}
+
+/// Every action, unbound ones with an empty trigger, so a key set later needs no new id.
+pub(crate) fn all_shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     let s = |id, description, trigger: &String, command| portal::Shortcut {
         id,
         description,
@@ -526,9 +536,7 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
         ),
         s("question", "Type a question to the model", &h.question, Command::OpenQuestion),
     ]
-    .into_iter()
-    .filter(|s| !s.trigger.is_empty())
-    .collect()
+    .into()
 }
 
 fn auto_available(cfg: &Config) -> bool {
@@ -741,6 +749,9 @@ impl Core {
             },
             Command::SuppressInput(on) => {
                 self.paused = on;
+                if let Some(wish) = &self.keys_wish {
+                    wish.send_modify(|w| w.suspended = on);
+                }
                 "ok".into()
             }
             Command::ResetView => self.to_shell(ShellEvent::ResetView),
@@ -812,6 +823,14 @@ impl Core {
         let new_source = cfg.audio.source != self.cfg.audio.source;
         let session = |c: &Config| (c.session.save, c.session.sound);
         let new_session = session(&cfg) != session(&self.cfg);
+        let triggers = |c: &Config| {
+            all_shortcuts(&c.hotkeys).into_iter().map(|s| s.trigger).collect::<Vec<_>>()
+        };
+        if triggers(&cfg) != triggers(&self.cfg)
+            && let Some(wish) = &self.keys_wish
+        {
+            wish.send_modify(|w| w.shortcuts = all_shortcuts(&cfg.hotkeys));
+        }
         self.cfg = cfg;
 
         if new_session {

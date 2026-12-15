@@ -46,6 +46,35 @@ pub fn set_one(id: &str, accel: &str) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+const GLOBAL_APP: &str = "org.gnome.settings-daemon.global-shortcuts.application";
+const GLOBAL_ROOT: &str = "/org/gnome/settings-daemon/global-shortcuts";
+
+fn global_value(list: &[crate::portal::Shortcut]) -> String {
+    let items: Vec<String> = list
+        .iter()
+        .map(|s| {
+            let keys = if s.trigger.is_empty() {
+                "@as []".to_owned()
+            } else {
+                format!("[{}]", gvar_str(&s.trigger))
+            };
+            format!(
+                "({}, {{'shortcuts': <{keys}>, 'description': <{}>}})",
+                gvar_str(s.id),
+                gvar_str(s.description)
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// Store `list` as the shortcuts a user approved for `app_id`, the record GNOME Settings
+/// keeps, so GNOME binds them without asking.
+pub fn store_global(app_id: &str, list: &[crate::portal::Shortcut]) -> anyhow::Result<()> {
+    anyhow::ensure!(!list.is_empty(), "no shortcuts to store");
+    gset(&format!("{GLOBAL_APP}:{GLOBAL_ROOT}/{app_id}/"), "shortcuts", &global_value(list))
+}
+
 pub fn installed() -> bool {
     gget(BASE, "custom-keybindings")
         .map(|s| parse_list(&s).iter().any(|p| p.contains("/lma-")))
@@ -230,6 +259,36 @@ mod tests {
         assert_eq!(gvar_list(&paths), "['/a/', '/b/']");
         assert_eq!(parse_list(&gvar_list(&paths)), paths);
         assert_eq!(gvar_list(&[]), "@as []");
+    }
+
+    #[test]
+    fn global_shortcuts_are_written_the_way_gnome_stores_them() {
+        use crate::control::Command;
+        use crate::portal::Shortcut;
+        let list = vec![
+            Shortcut {
+                id: "ask",
+                description: "Hint: it's now",
+                trigger: "<Control><Alt>space".into(),
+                command: Command::Ask,
+            },
+            Shortcut {
+                id: "wider",
+                description: "Make the overlay wider",
+                trigger: String::new(),
+                command: Command::Wider,
+            },
+        ];
+        assert_eq!(
+            global_value(&list),
+            "[('ask', {'shortcuts': <['<Control><Alt>space']>, 'description': <'Hint: it\\'s now'>}), \
+             ('wider', {'shortcuts': <@as []>, 'description': <'Make the overlay wider'>})]"
+        );
+    }
+
+    #[test]
+    fn an_empty_shortcut_list_is_never_stored() {
+        assert!(store_global("io.example.App", &[]).is_err());
     }
 
     #[test]
