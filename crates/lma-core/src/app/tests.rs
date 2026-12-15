@@ -2135,3 +2135,68 @@ fn a_disabled_ollama_at_the_top_is_neither_warmed_nor_budgeted_for() {
     assert_eq!(first, Budget::local(crate::local::DEFAULT_WINDOW));
     assert_eq!(after, None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_ollama_off_stops_the_server_the_app_started() {
+    let dir = std::env::temp_dir().join(format!("lma-off-{}", std::process::id()));
+    let Some((exe, root)) = crate::local::tests::fake_serve(&dir) else { return };
+    let mut base = Config::load(std::path::Path::new("/nonexistent/lma/config.toml")).unwrap();
+    base.stt.engine = "placeholder".into();
+    base.llm.order = vec!["openai".into(), "ollama".into()];
+    for p in base.llm.providers.iter_mut() {
+        p.enabled = p.name == "openai" || p.name == "ollama";
+        if p.name == "openai" {
+            p.api_key_env = None;
+        }
+        if p.name == "ollama" {
+            p.base_url = Some(format!("{root}/v1"));
+        }
+    }
+    let mut app = core(base);
+    app.ollama = crate::local::Server::start_with(Some(exe));
+    app.warm_local();
+    let pid_file = dir.join("pid");
+    let mut pid = None;
+    for _ in 0..500 {
+        pid = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        if pid.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let pid = pid.expect("the fallback server was started");
+    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+    assert!(proc.exists());
+
+    let began = std::time::Instant::now();
+    app.apply_settings(&Settings {
+        enabled: [("ollama".to_owned(), false)].into(),
+        ..Settings::default()
+    });
+    assert!(began.elapsed() < Duration::from_secs(1), "settings do not wait for the server");
+    let mut gone = false;
+    for _ in 0..400 {
+        if !proc.exists() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(gone, "no Ollama left in the settings, so the app's own server is stopped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_asked_for_before_a_release_starts_nothing() {
+    let dir = std::env::temp_dir().join(format!("lma-lease-{}", std::process::id()));
+    let Some((exe, root)) = crate::local::tests::fake_serve(&dir) else { return };
+    let server = crate::local::Server::start_with(Some(exe));
+    let stale = server.lease();
+    server.release();
+    assert!(server.ensure_leased(stale, &root).await.is_err(), "a start from before is refused");
+    assert!(!dir.join("pid").exists(), "and no server was spawned");
+    assert!(server.ensure_leased(server.lease(), &root).await.unwrap(), "a fresh one still starts");
+    let s = server.clone();
+    tokio::task::spawn_blocking(move || s.stop()).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

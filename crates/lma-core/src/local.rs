@@ -341,13 +341,14 @@ impl Drop for Served {
 }
 
 enum Request {
-    Ensure(String, tokio::sync::oneshot::Sender<anyhow::Result<bool>>),
-    Stop(std::sync::mpsc::Sender<()>),
+    Ensure(String, u64, tokio::sync::oneshot::Sender<anyhow::Result<bool>>),
+    Stop(Option<std::sync::mpsc::Sender<()>>),
 }
 
 #[derive(Clone)]
 pub struct Server {
     tx: std::sync::mpsc::Sender<Request>,
+    epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Server {
@@ -355,8 +356,10 @@ impl Server {
         Self::start_with(None)
     }
 
-    fn start_with(exe: Option<std::path::PathBuf>) -> Self {
+    pub(crate) fn start_with(exe: Option<std::path::PathBuf>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let epoch = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let current = epoch.clone();
         let spawned = std::thread::Builder::new().name("lma-ollama".into()).spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                 return;
@@ -364,12 +367,19 @@ impl Server {
             let mut own: Option<(String, Served)> = None;
             for request in rx {
                 match request {
-                    Request::Ensure(root, reply) => {
+                    Request::Ensure(_, lease, reply)
+                        if lease < current.load(std::sync::atomic::Ordering::SeqCst) =>
+                    {
+                        let _ = reply.send(Err(anyhow::anyhow!("the local server was released")));
+                    }
+                    Request::Ensure(root, _, reply) => {
                         let _ = reply.send(rt.block_on(keep_up(&mut own, &root, exe.as_deref())));
                     }
                     Request::Stop(done) => {
                         own = None;
-                        let _ = done.send(());
+                        if let Some(done) = done {
+                            let _ = done.send(());
+                        }
                     }
                 }
             }
@@ -377,20 +387,36 @@ impl Server {
         if let Err(e) = spawned {
             tracing::warn!("no thread for the local server: {e}");
         }
-        Self { tx }
+        Self { tx, epoch }
+    }
+
+    /// The current generation; an [`Server::ensure_leased`] taken before the next
+    /// [`Server::release`] starts nothing.
+    pub fn lease(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub async fn ensure(&self, root: &str) -> anyhow::Result<bool> {
+        self.ensure_leased(self.lease(), root).await
+    }
+
+    pub async fn ensure_leased(&self, lease: u64, root: &str) -> anyhow::Result<bool> {
         let (reply, answer) = tokio::sync::oneshot::channel();
         self.tx
-            .send(Request::Ensure(root.to_owned(), reply))
+            .send(Request::Ensure(root.to_owned(), lease, reply))
             .map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?;
         answer.await.map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?
     }
 
+    /// Stop the server this app started, if any, without waiting for it to exit.
+    pub fn release(&self) {
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.tx.send(Request::Stop(None));
+    }
+
     pub fn stop(&self) {
         let (done, wait) = std::sync::mpsc::channel();
-        if self.tx.send(Request::Stop(done)).is_ok() {
+        if self.tx.send(Request::Stop(Some(done))).is_ok() {
             let _ = wait.recv_timeout(Duration::from_secs(8));
         }
     }
@@ -556,7 +582,7 @@ pub fn unload_all_blocking() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn provider(base: Option<&str>) -> crate::llm::ProviderConfig {
@@ -679,7 +705,7 @@ mod tests {
         assert!(format!("{e:#}").contains("not on this computer"), "{e:#}");
     }
 
-    fn fake_serve(dir: &Path) -> Option<(std::path::PathBuf, String)> {
+    pub(crate) fn fake_serve(dir: &Path) -> Option<(std::path::PathBuf, String)> {
         if std::process::Command::new("python3").arg("--version").output().is_err() {
             return None;
         }

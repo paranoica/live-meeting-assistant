@@ -282,6 +282,7 @@ pub async fn core(
         let loaded = core.feed.lanes.left.loaded.clone();
         let local = local_model(&core.cfg);
         let server = core.ollama.clone();
+        let lease = server.lease();
         let missing = crate::setup::missing_for(&core.cfg.stt);
         let cloud: Vec<crate::llm::ProviderConfig> = core
             .cfg
@@ -327,7 +328,7 @@ pub async fn core(
                 tracing::info!(%model, "startup: preparing answer model");
                 let t = Instant::now();
                 let fut = async {
-                    let _ = server.ensure(&root).await;
+                    server.ensure_leased(lease, &root).await?;
                     crate::local::warm(&root, &model).await
                 };
                 tokio::pin!(fut);
@@ -887,6 +888,7 @@ impl Core {
                 Some(root) => (root, None),
                 None => {
                     self.hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE));
+                    self.ollama.release();
                     return;
                 }
             },
@@ -895,13 +897,14 @@ impl Core {
         let loaded = self.feed.lanes.left.loaded.clone();
         let windows = self.windows.clone();
         let server = self.ollama.clone();
+        let lease = server.lease();
         let hub = self.hub.clone();
         self.warming = Some(tokio::spawn(async move {
             while !loaded.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             loop {
-                match server.ensure(&root).await {
+                match server.ensure_leased(lease, &root).await {
                     Ok(true) => {
                         tracing::info!(%root, "started ollama serve");
                         hub.clear_notice_if(|n| n.starts_with(LOCAL_UNAVAILABLE));
