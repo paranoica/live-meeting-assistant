@@ -622,16 +622,48 @@ pub fn looks_like_question(text: &str) -> bool {
         "а",
         "и",
     ];
+    let opens = |t: &str| {
+        let first = t
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .find(|w| !LEADINS.contains(&w.as_str()));
+        matches!(first, Some(word) if OPENERS.contains(&word.as_str()))
+    };
     let t = text.trim();
     if t.ends_with('?') && t.chars().any(char::is_alphanumeric) {
         return true;
     }
-    let first = t
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .find(|w| !LEADINS.contains(&w.as_str()));
-    matches!(first, Some(word) if OPENERS.contains(&word.as_str()))
+    let led_in = |before: &str| {
+        let sentence = before.rsplit(['.', '!', '?', '…']).next().unwrap_or_default();
+        sentence
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .all(|w| LEADINS.contains(&w.to_lowercase().as_str()))
+    };
+    opens(t) || announced(t).any(|(before, tail)| led_in(before) && opens(tail))
+}
+
+/// Each spoken "вопрос:" / "question," announcement in `t`, split into the text before it and
+/// the words after its mark, where the actual question starts once speech-to-text has dropped
+/// the question mark.
+fn announced(t: &str) -> impl Iterator<Item = (&str, &str)> {
+    t.char_indices().filter_map(move |(at, _)| {
+        if t[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+            return None;
+        }
+        ["вопрос", "question"].iter().find_map(|word| {
+            let n = word.chars().count();
+            let head: String = t[at..].chars().take(n).flat_map(char::to_lowercase).collect();
+            if head != *word {
+                return None;
+            }
+            let end = at + t[at..].chars().take(n).map(char::len_utf8).sum::<usize>();
+            let rest = t[end..].trim_start();
+            let mark = rest.chars().next().filter(|c| [',', ':', '—', '–', '-'].contains(c))?;
+            Some((&t[..at], &rest[mark.len_utf8()..]))
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1203,6 +1235,13 @@ mod tests {
             "Did you own the service end to end",
             "Well, so what trade-offs did you hit",
             "ну расскажите про архитектуру",
+            "Так вот вопрос, как бы ты сделал так, чтобы сервис выдерживал в десять раз больше нагрузки.",
+            "Команда маленькая, три человека. Так вот, вопрос: как бы ты это масштабировал.",
+            "Ну вопрос — почему упал прод.",
+            "Okay, question: how would you shard it.",
+            "Ты уверен...?",
+            "Вопрос, конечно, непростой. Вопрос: как бы ты это сделал.",
+            "İstanbul team asked. Вопрос: как бы ты это сделал.",
         ] {
             assert!(looks_like_question(q), "{q}");
         }
@@ -1218,6 +1257,17 @@ mod tests {
             "Now it scales to a million users",
             "Well that was a tough one",
             "?",
+            "Вопрос закрыт, идём дальше.",
+            "Вопрос как раз в бюджете.",
+            "Допрос, как обычно, затянулся.",
+            "Значит, как договорились, выкатываем в пятницу.",
+            "Сделали. Что-то упало.",
+            "Shipped it. Had no choice.",
+            "We used Redis, i.e. what everyone uses.",
+            "The question was settled last week.",
+            "Вопросы, как бы, остались.",
+            "Не вопрос, как скажешь.",
+            "No question, what you built is impressive.",
         ] {
             assert!(!looks_like_question(not), "{not}");
         }
