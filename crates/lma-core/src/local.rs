@@ -52,9 +52,25 @@ pub struct Ollama {
     pub status: Arc<Mutex<Status>>,
     tx: std::sync::mpsc::Sender<Op>,
     changed: Arc<Mutex<Option<Changed>>>,
+    queued: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 type Changed = Box<dyn Fn() + Send>;
+
+fn registry() -> &'static Mutex<std::collections::HashMap<String, Ollama>> {
+    static ALL: OnceLock<Mutex<std::collections::HashMap<String, Ollama>>> = OnceLock::new();
+    ALL.get_or_init(Mutex::default)
+}
+
+/// Whether any model download is asked for or running. Not keyed by address, since
+/// `localhost` and `127.0.0.1` can name the same server.
+fn downloading() -> bool {
+    let all = registry().lock().expect("ollama registry lock");
+    all.values().any(|o| {
+        o.queued.load(std::sync::atomic::Ordering::SeqCst) > 0
+            || o.status.lock().expect("ollama status lock").pulling.is_some()
+    })
+}
 
 enum Op {
     Refresh,
@@ -63,9 +79,7 @@ enum Op {
 
 impl Ollama {
     pub fn shared(root: &str) -> Self {
-        static ALL: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Ollama>>> =
-            std::sync::OnceLock::new();
-        let mut all = ALL.get_or_init(Mutex::default).lock().expect("ollama registry lock");
+        let mut all = registry().lock().expect("ollama registry lock");
         let me = all.entry(root.to_owned()).or_insert_with(|| Self::start(root.to_owned())).clone();
         me.refresh();
         me
@@ -79,7 +93,8 @@ impl Ollama {
         let status = Arc::new(Mutex::new(Status::default()));
         let changed: Arc<Mutex<Option<Changed>>> = Arc::default();
         let (tx, rx) = std::sync::mpsc::channel::<Op>();
-        let (shared, notify) = (status.clone(), changed.clone());
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (shared, notify, waiting) = (status.clone(), changed.clone(), queued.clone());
         let _ = std::thread::Builder::new().name("lma-ollama".into()).spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                 return;
@@ -114,6 +129,7 @@ impl Ollama {
                         });
                     }
                     Op::Pull(name) => {
+                        let _taken = Taken(&waiting);
                         if shared.lock().expect("ollama status lock").pulling.is_some() {
                             continue;
                         }
@@ -139,7 +155,7 @@ impl Ollama {
                 }
             }
         });
-        Self { status, tx, changed }
+        Self { status, tx, changed, queued }
     }
 
     pub fn refresh(&self) {
@@ -147,7 +163,18 @@ impl Ollama {
     }
 
     pub fn pull(&self, name: &str) {
-        let _ = self.tx.send(Op::Pull(name.to_owned()));
+        self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.tx.send(Op::Pull(name.to_owned())).is_err() {
+            self.queued.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+struct Taken<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -365,22 +392,35 @@ impl Server {
                 return;
             };
             let mut own: Option<(String, Served)> = None;
-            for request in rx {
-                match request {
-                    Request::Ensure(_, lease, reply)
+            let mut releasing = false;
+            loop {
+                let next = if releasing {
+                    rx.recv_timeout(Duration::from_millis(500))
+                } else {
+                    rx.recv().map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+                };
+                match next {
+                    Ok(Request::Ensure(_, lease, reply))
                         if lease < current.load(std::sync::atomic::Ordering::SeqCst) =>
                     {
                         let _ = reply.send(Err(anyhow::anyhow!("the local server was released")));
                     }
-                    Request::Ensure(root, _, reply) => {
+                    Ok(Request::Ensure(root, _, reply)) => {
+                        releasing = false;
                         let _ = reply.send(rt.block_on(keep_up(&mut own, &root, exe.as_deref())));
                     }
-                    Request::Stop(done) => {
+                    Ok(Request::Stop(None)) => releasing = true,
+                    Ok(Request::Stop(Some(done))) => {
+                        releasing = false;
                         own = None;
-                        if let Some(done) = done {
-                            let _ = done.send(());
-                        }
+                        let _ = done.send(());
                     }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if releasing && !(own.is_some() && downloading()) {
+                    releasing = false;
+                    own = None;
                 }
             }
         });
@@ -408,7 +448,8 @@ impl Server {
         answer.await.map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?
     }
 
-    /// Stop the server this app started, if any, without waiting for it to exit.
+    /// Stop the server this app started, if any, without waiting for it to exit. A model
+    /// download still running through it is let finish first.
     pub fn release(&self) {
         self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let _ = self.tx.send(Request::Stop(None));
@@ -724,6 +765,63 @@ pub(crate) mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         Some((exe, format!("http://127.0.0.1:{port}")))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_release_waits_for_a_download_and_a_new_start_cancels_it() {
+        let dir = std::env::temp_dir().join(format!("lma-pull-{}", std::process::id()));
+        let Some((exe, root)) = fake_serve(&dir) else { return };
+        let server = Server::start_with(Some(exe));
+        assert!(server.ensure(&root).await.unwrap());
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
+        let alive = || Path::new(&format!("/proc/{pid}")).exists();
+        let gone_within = |ms: u64| {
+            let alive = &alive;
+            async move {
+                for _ in 0..ms / 50 {
+                    if !alive() {
+                        return true;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                false
+            }
+        };
+        let status = Ollama::shared(&root).status;
+        status.lock().unwrap().pulling = Some(("gemma3:4b".into(), 0.4));
+
+        server.release();
+        assert!(!gone_within(1500).await, "a download in progress keeps the server");
+        let again = server.ensure_leased(server.lease(), &root).await.unwrap();
+        assert!(!again, "turned back on: the same server, not a second one");
+        status.lock().unwrap().pulling = None;
+        assert!(!gone_within(2500).await, "turned back on before the download ended: kept");
+
+        status.lock().unwrap().pulling = Some(("gemma3:4b".into(), 0.9));
+        server.release();
+        assert!(!gone_within(1500).await);
+        status.lock().unwrap().pulling = None;
+        assert!(gone_within(3000).await, "stopped once the download is over");
+
+        assert!(server.ensure(&root).await.unwrap());
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
+        let alive = || Path::new(&format!("/proc/{pid}")).exists();
+        let queued = Ollama::shared(&root).queued;
+        queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        server.release();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(alive(), "a download clicked but not yet started also keeps it");
+        queued.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        let mut gone = false;
+        for _ in 0..60 {
+            if !alive() {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(gone);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]
