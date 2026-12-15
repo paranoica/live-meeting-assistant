@@ -1922,6 +1922,7 @@ fn every_configured_hotkey_is_a_shortcut() {
         ("opacity_down", Command::OpacityDown, "<Control><Alt>bracketleft"),
         ("settings", Command::Settings, "<Control><Alt>comma"),
         ("question", Command::OpenQuestion, "<Control><Alt>i"),
+        ("read_mode", Command::ReadMode, "<Control><Alt>j"),
     ] {
         let s = list.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("{id} missing"));
         assert_eq!((s.command.clone(), s.trigger.as_str()), (cmd, trigger));

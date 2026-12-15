@@ -30,6 +30,7 @@ pub enum ShellEvent {
     ResizeOverlay(i32),
     NextMonitor,
     ResetView,
+    ReadMode,
     OpenSettings,
     OpenSetup,
     OpenQuestion,
@@ -511,6 +512,12 @@ pub(crate) fn all_shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shor
         s("clear_shots", "Drop the staged screenshots", &h.clear_shots, Command::ClearShots),
         s("toggle", "Show or hide the overlay", &h.toggle, Command::Toggle),
         s("focus", "Make the overlay clickable, or click-through again", &h.focus, Command::Focus),
+        s(
+            "read_mode",
+            "Switch the reading mode: normal, narrow column, prompter",
+            &h.read_mode,
+            Command::ReadMode,
+        ),
         s("record", "Pause or resume listening", &h.record, Command::Record),
         s("clear", "Start a new conversation", &h.clear, Command::Clear),
         s("zoom_in", "Make the overlay bigger", &h.zoom_in, Command::ZoomIn),
@@ -756,6 +763,7 @@ impl Core {
                 "ok".into()
             }
             Command::ResetView => self.to_shell(ShellEvent::ResetView),
+            Command::ReadMode => self.to_shell(ShellEvent::ReadMode),
             Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
             Command::Status => {
                 let s = self.hub.snapshot();

@@ -1238,6 +1238,9 @@ fn main() -> anyhow::Result<()> {
                         }
                     }
                 }
+                ShellEvent::ReadMode => {
+                    let _ = webview.evaluate_script("window.__lma.readNext()");
+                }
                 ShellEvent::ResetView => {
                     opacity = init_opacity;
                     zoom = 1.0;

@@ -45,6 +45,7 @@
     retranslateCards();
     if (s) renderNotice(s.hotkeys_note || s.notice);
     if (typeof moveQThumb === "function") moveQThumb();
+    renderPrompter();
   }
 
   $("toolbar").appendChild($("tb").content.cloneNode(true));
@@ -81,6 +82,11 @@
   var wgripEl = document.querySelector(".wgrip");
   if (wgripEl) wgripEl.addEventListener("pointerdown", function (e) { startGeomDrag(e, "width"); });
   $("answers").addEventListener("wheel", function () { pinned = null; }, { passive: true });
+  $("prompter").addEventListener("wheel", function (e) {
+    e.preventDefault();
+    prompt.shift += e.deltaY > 0 ? 1 : -1;
+    renderPrompter();
+  }, { passive: false });
   var qinput = $("qinput"), qmode = "hint";
   function qCmd(t) { return (qmode === "solve" ? "solve " : "question ") + t; }
   function growQ() {
@@ -362,6 +368,104 @@
     var to = Math.min(pinned.offsetTop, a.scrollHeight - a.clientHeight);
     if (to > a.scrollTop) a.scrollTop = to;
     if (a.scrollTop >= pinned.offsetTop) pinned = null;
+  }
+  var READ_MODES = ["normal", "column", "prompter"];
+  var READ_LABEL = { normal: "Обычный", column: "Колонка", prompter: "Суфлёр" };
+  var readMode = "normal";
+  try { if (READ_MODES.indexOf(localStorage.getItem("lma-read-mode")) >= 0) readMode = localStorage.getItem("lma-read-mode"); } catch (e) {}
+  var LINE_WORDS = 4, LINE_CHARS = 30, LAG = 2;
+  var prompt = { seq: null, from: 0, heard: new Map(), text: null, lines: [], toks: [], lineOf: [], start: [], p: 0, shift: 0 };
+
+  function setReadMode(m) {
+    if (READ_MODES.indexOf(m) < 0) m = "normal";
+    readMode = m;
+    try { localStorage.setItem("lma-read-mode", m); } catch (e) {}
+    var a = $("app");
+    a.classList.toggle("read-col", m === "column");
+    a.classList.toggle("read-prompt", m === "prompter");
+    var b = $("rmode");
+    if (b) { b.setAttribute("data-i18n", READ_LABEL[m]); b.textContent = t(READ_LABEL[m]); }
+    $("prompter").hidden = m !== "prompter";
+    if (m !== "prompter" && curCard) { pinned = curCard; follow(); }
+    renderPrompter();
+    capAnswers();
+    scheduleRects();
+  }
+  function nextReadMode() { setReadMode(READ_MODES[(READ_MODES.indexOf(readMode) + 1) % READ_MODES.length]); }
+  function normTok(w) { return w.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, ""); }
+  function sameTok(a, b) { return a === b || (a.length >= 5 && b.length >= 5 && a.slice(0, 4) === b.slice(0, 4)); }
+  function plainAnswer(src) {
+    return (src || "").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`/g, "")
+      .replace(/\*\*|__/g, "").replace(/^\s{0,3}#+\s+/gm, "").replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, "");
+  }
+  function chunkAnswer(text) {
+    var lines = [];
+    text.split(/\n+/).forEach(function (para) {
+      var cur = [];
+      para.split(/\s+/).filter(Boolean).forEach(function (w) {
+        cur.push(w);
+        if (cur.length >= LINE_WORDS || cur.join(" ").length >= LINE_CHARS || (cur.length >= 2 && /[.,;:!?)]$/.test(w))) { lines.push(cur); cur = []; }
+      });
+      if (cur.length) lines.push(cur);
+    });
+    return lines;
+  }
+  function loadPrompt(text) {
+    if (text === prompt.text || (text && prompt.text && prompt.text.indexOf(text) === 0)) return;
+    if (prompt.text && text.indexOf(prompt.text) !== 0) newPrompt();
+    prompt.text = text;
+    prompt.lines = chunkAnswer(plainAnswer(text));
+    prompt.toks = []; prompt.lineOf = []; prompt.start = [];
+    prompt.lines.forEach(function (ws, li) {
+      prompt.start.push(prompt.toks.length);
+      ws.forEach(function (w) { prompt.toks.push(normTok(w)); prompt.lineOf.push(li); });
+    });
+  }
+  function trackSpeech() {
+    var toks = prompt.toks, p = 0;
+    (s.subtitles || []).forEach(function (x) { if (x.who === "me" && x.id > prompt.from) prompt.heard.set(x.id, x.text); });
+    Array.from(prompt.heard.keys()).sort(function (a, b) { return a - b; }).forEach(function (id) {
+      prompt.heard.get(id).split(/\s+/).forEach(function (w) {
+        var h = normTok(w);
+        if (!h) return;
+        var near = Math.min(toks.length, p + (h.length >= 4 ? 7 : 2)), j;
+        for (j = p; j < near; j++) if (toks[j] && sameTok(toks[j], h)) { p = j + 1; return; }
+        if (h.length < 6) return;
+        for (j = near; j < Math.min(toks.length, p + 30); j++) if (toks[j] === h) { p = j + 1; return; }
+      });
+    });
+    if (p > prompt.p) prompt.p = p;
+  }
+  function renderPrompter() {
+    if (readMode !== "prompter" || !s) return;
+    var box = $("prompter"), prev = box.children[0], cur = box.children[1], next = box.children[2];
+    var text = s.answer || "";
+    if (!text && !s.kind && s.turns && s.turns.length) text = s.turns[s.turns.length - 1].answer || "";
+    loadPrompt(text);
+    trackSpeech();
+    var n = prompt.lines.length;
+    cur.classList.toggle("wait", !n);
+    if (!n) {
+      prev.textContent = ""; next.textContent = "";
+      cur.textContent = s.error ? t(s.error) : s.kind && !s.answering ? t("В ответе нет текста для чтения") : t("Ждём подсказку");
+      return;
+    }
+    var at = Math.min(prompt.p + LAG, prompt.toks.length - 1);
+    var li = Math.max(0, Math.min(n - 1, prompt.lineOf[at] + prompt.shift));
+    prompt.shift = li - prompt.lineOf[at];
+    prev.textContent = li > 0 ? prompt.lines[li - 1].join(" ") : "";
+    next.textContent = li + 1 < n ? prompt.lines[li + 1].join(" ") : "";
+    cur.replaceChildren();
+    prompt.lines[li].forEach(function (w, k) {
+      var sp = el("span", prompt.start[li] + k < prompt.p ? "said" : "");
+      sp.textContent = (k ? " " : "") + w;
+      cur.append(sp);
+    });
+  }
+  function newPrompt() {
+    var done = (s.subtitles || []).filter(function (x) { return !x.draft; }).map(function (x) { return x.id; });
+    prompt.seq = s.ask_seq; prompt.from = done.length ? Math.max.apply(null, done) : 0;
+    prompt.text = null; prompt.p = 0; prompt.shift = 0; prompt.heard = new Map();
   }
   var curZoom = 1, wiping = false;
   function capAnswers() {
@@ -657,6 +761,7 @@
       } else {
         liveOpen = true; o.open = true;
         curCard = card(o); curAsked = s.ask_seq; fresh.push(curCard); pin = curCard;
+        newPrompt();
       }
       if (curCard !== box.lastChild) box.appendChild(curCard);
     } else if (curCard) { if (pinned === curCard) pinned = null; collapseRemove(curCard); curCard = null; curAsked = null; curStreamNode = null; }
@@ -664,11 +769,13 @@
     capAnswers();
     if (pin) { pinned = pin; follow(); }
     else if (wasEmpty) box.scrollTop = box.scrollHeight;
+    renderPrompter();
   }
   function renderAnswerBody() {
     if (!curCard) { renderAnswers(); return; }
     fillBody(curCard, { busy: s.answering, answer: s.answer, error: s.error, reading: s.reading, meta: metaOf(s.provider, s.first_token_ms) });
     follow();
+    renderPrompter();
   }
 
   function streamDelta(text) {
@@ -690,6 +797,7 @@
     }
     setText(curCard.querySelector(".meta"), metaOf(s.provider, s.first_token_ms));
     follow();
+    renderPrompter();
   }
 
   var overlayShown = false, pAnim = null;
@@ -741,8 +849,8 @@
   function applyHotkeys(map) {
     if (!map) return;
     document.querySelectorAll("#toolbar .seg[data-cmd]").forEach(function (seg) {
-      var k = seg.querySelector(".lab .k"), cmd = seg.getAttribute("data-cmd");
-      if (k && map[cmd]) k.textContent = map[cmd];
+      var k = seg.querySelector(".lab .k"), key = seg.getAttribute("data-key") || seg.getAttribute("data-cmd");
+      if (k && map[key]) k.textContent = map[key];
     });
   }
   function renderShots() {
@@ -857,12 +965,12 @@
       case "subtitle":
         if (!s) return;
         s.subtitles = withSubtitle(s.subtitles || [], u); s.voices = Math.max(s.voices || 0, u.voice || 0);
-        renderSubs(); updateEmpty();
+        renderSubs(); updateEmpty(); renderPrompter();
         return;
       case "answer_start":
         if (!s) return;
         s.answer = ""; s.error = null; s.answering = true; s.provider = u.provider; s.first_token_ms = null;
-        s.status = ""; s.reading = false; renderAnswerBody(); updateEmpty();
+        s.status = ""; s.reading = false; newPrompt(); renderAnswerBody(); updateEmpty();
         return;
       case "answer_delta": if (s) { s.answer += u.text; streamDelta(u.text); } return;
       case "answer_end": if (s) { s.answering = false; renderAnswerBody(); } return;
@@ -1046,7 +1154,8 @@
     }
     keep = nn; renderSubs(); updateEmpty();
   }
-  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang, stealth: stealthProbe };
+  setReadMode(readMode);
+  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang, stealth: stealthProbe, read: setReadMode, readNext: nextReadMode };
 
   var warmup = !!window.__warmup, booting = false, bootCur = 0, bootTarget = 0, bootRaf = null;
   function bootTick() {

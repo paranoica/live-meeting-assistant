@@ -219,6 +219,7 @@ lma question [TEXT]      # ask the model TEXT, or open a window to type it (Ctrl
                          # the phone page has the same field. The meeting goes along as context
 lma toggle               # hide/show the overlay
 lma focus                # make the overlay clickable and draggable, or click-through again
+lma read-mode            # next reading mode: normal, column, prompter
 lma record               # pause/resume listening; paused, the microphone is released
 lma clear                # new conversation: the model forgets earlier answers
 lma zoom-in / zoom-out   # overlay size; opacity-up / opacity-down for transparency
@@ -235,6 +236,7 @@ lma quit                 # or Ctrl+C
 | Ctrl+Alt+S | Solve |
 | Ctrl+Alt+V | Show/Hide |
 | Ctrl+Alt+G | Focus: clickable and draggable panel |
+| Ctrl+Alt+J | Reading mode: normal, narrow column under the camera, prompter that follows your speech |
 | Ctrl+Alt+O | Pause/resume recording |
 | Ctrl+Alt+N | New conversation |
 | Ctrl+Alt+= / Ctrl+Alt+- | Overlay bigger / smaller |

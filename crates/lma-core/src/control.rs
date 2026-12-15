@@ -43,6 +43,7 @@ pub enum Command {
     OpacityDown,
     Settings,
     ResetView,
+    ReadMode,
 
     MoveLeft,
     MoveRight,
@@ -93,6 +94,7 @@ impl Command {
             "opacity-down" => Self::OpacityDown,
             "settings" => Self::Settings,
             "reset-view" => Self::ResetView,
+            "read-mode" => Self::ReadMode,
             "move-left" => Self::MoveLeft,
             "move-right" => Self::MoveRight,
             "move-up" => Self::MoveUp,
@@ -158,6 +160,7 @@ impl Command {
             Self::OpacityDown => "opacity-down",
             Self::Settings => "settings",
             Self::ResetView => "reset-view",
+            Self::ReadMode => "read-mode",
             Self::MoveLeft => "move-left",
             Self::MoveRight => "move-right",
             Self::MoveUp => "move-up",
@@ -288,6 +291,7 @@ mod tests {
             ("opacity-down", Command::OpacityDown),
             ("settings", Command::Settings),
             ("reset-view", Command::ResetView),
+            ("read-mode", Command::ReadMode),
         ] {
             assert_eq!(cmd.name(), word);
             assert_eq!(Command::parse(word), Some(cmd));

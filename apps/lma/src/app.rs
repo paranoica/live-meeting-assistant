@@ -27,6 +27,7 @@ fn ui_event(e: ShellEvent) -> Option<UiEvent> {
         ShellEvent::MoveOverlay(..)
         | ShellEvent::ResizeOverlay(_)
         | ShellEvent::NextMonitor
+        | ShellEvent::ReadMode
         | ShellEvent::StealthProbe(_) => {
             return None;
         }

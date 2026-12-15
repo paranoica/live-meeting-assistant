@@ -108,3 +108,30 @@ fn overlay_answer_stays_put_while_transcript_and_text_arrive() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+#[test]
+fn overlay_reading_modes_and_prompter_follow_the_speaker() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    if !ui.join("node_modules").join("jsdom").exists() {
+        eprintln!(
+            "SKIP overlay_reading_modes_and_prompter_follow_the_speaker: jsdom not installed"
+        );
+        return;
+    }
+    let out = match Command::new("node").arg("read_modes.test.mjs").current_dir(&ui).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "SKIP overlay_reading_modes_and_prompter_follow_the_speaker: node not found on PATH"
+            );
+            return;
+        }
+        Err(e) => panic!("failed to launch node: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "reading modes test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
