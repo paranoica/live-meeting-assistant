@@ -80,6 +80,7 @@
   });
   var wgripEl = document.querySelector(".wgrip");
   if (wgripEl) wgripEl.addEventListener("pointerdown", function (e) { startGeomDrag(e, "width"); });
+  $("answers").addEventListener("wheel", function () { pinned = null; }, { passive: true });
   var qinput = $("qinput"), qmode = "hint";
   function qCmd(t) { return (qmode === "solve" ? "solve " : "question ") + t; }
   function growQ() {
@@ -353,7 +354,15 @@
       else { w.className = "who v1"; b._wl.textContent = "1"; b._wl.removeAttribute("data-i18n"); }
     } else w.style.display = "none";
   }
-  function scrollAns() { var a = $("answers"); if (a) a.scrollTop = a.scrollHeight; }
+  var pinned = null;
+  function follow() {
+    var a = $("answers");
+    if (!a || !pinned) return;
+    if (pinned.parentNode !== a || pinned !== a.lastChild) { pinned = null; return; }
+    var to = Math.min(pinned.offsetTop, a.scrollHeight - a.clientHeight);
+    if (to > a.scrollTop) a.scrollTop = to;
+    if (a.scrollTop >= pinned.offsetTop) pinned = null;
+  }
   var curZoom = 1, wiping = false;
   function capAnswers() {
     var a = $("answers"); if (!a) return;
@@ -472,6 +481,7 @@
   function renderSubs() {
     var subs = keep > 0 ? (s.subtitles || []).slice(-keep) : [];
     var box = $("subs"), seen = new Set(), prev = null;
+    box.style.setProperty("--keep", String(Math.max(keep, 1)));
     var fresh = [];
     subs.forEach(function (x) {
       seen.add(x.id);
@@ -487,6 +497,17 @@
     renderSubs._fresh = fresh;
     if (!suppressSubAnim && fresh.length <= 2) fresh.forEach(reveal);
     capAnswers();
+    markSubsOver();
+  }
+  var subsOverTimer = null;
+  function subsOver() {
+    var box = $("subs"), f = box.firstChild;
+    box.classList.toggle("over", !!f && f.getBoundingClientRect().top < box.getBoundingClientRect().top - 0.5);
+  }
+  function markSubsOver() {
+    subsOver();
+    clearTimeout(subsOverTimer);
+    subsOverTimer = setTimeout(subsOver, 420);
   }
 
   function setOpen(ans, open) { ans.classList.toggle("open", open); ans.classList.toggle("collapsed", !open); }
@@ -595,6 +616,7 @@
 
   function renderAnswers() {
     var box = $("answers"), turns = s.turns || [], seen = new Set(), prev = null;
+    var wasEmpty = !box.childElementCount, pin = null;
 
     if (curCard && curAsked !== s.ask_seq) {
       var last = turns.length ? turns[turns.length - 1] : null;
@@ -617,7 +639,7 @@
       if (!inPlace) box.insertBefore(c, prev ? prev.nextSibling : box.firstChild);
       prev = c;
     });
-    turnEls.forEach(function (c, id) { if (!seen.has(id)) { turnEls.delete(id); openTurns.delete(id); collapseRemove(c); } });
+    turnEls.forEach(function (c, id) { if (!seen.has(id)) { if (pinned === c) pinned = null; turnEls.delete(id); openTurns.delete(id); collapseRemove(c); } });
 
     if (s.kind && (s.answering || s.answer || s.error)) {
       var o = { kind: s.kind, hero: true, live: true, open: liveOpen, busy: s.answering,
@@ -634,18 +656,19 @@
         else fillBody(curCard, o);
       } else {
         liveOpen = true; o.open = true;
-        curCard = card(o); curAsked = s.ask_seq; fresh.push(curCard);
+        curCard = card(o); curAsked = s.ask_seq; fresh.push(curCard); pin = curCard;
       }
       if (curCard !== box.lastChild) box.appendChild(curCard);
-    } else if (curCard) { collapseRemove(curCard); curCard = null; curAsked = null; curStreamNode = null; }
+    } else if (curCard) { if (pinned === curCard) pinned = null; collapseRemove(curCard); curCard = null; curAsked = null; curStreamNode = null; }
     if (fresh.length <= 2) fresh.forEach(animateIn);
     capAnswers();
-    scrollAns();
+    if (pin) { pinned = pin; follow(); }
+    else if (wasEmpty) box.scrollTop = box.scrollHeight;
   }
   function renderAnswerBody() {
     if (!curCard) { renderAnswers(); return; }
     fillBody(curCard, { busy: s.answering, answer: s.answer, error: s.error, reading: s.reading, meta: metaOf(s.provider, s.first_token_ms) });
-    scrollAns();
+    follow();
   }
 
   function streamDelta(text) {
@@ -666,7 +689,7 @@
       }
     }
     setText(curCard.querySelector(".meta"), metaOf(s.provider, s.first_token_ms));
-    scrollAns();
+    follow();
   }
 
   var overlayShown = false, pAnim = null;

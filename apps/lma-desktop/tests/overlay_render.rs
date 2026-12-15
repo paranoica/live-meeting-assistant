@@ -81,3 +81,30 @@ fn settings_page_tooltips_hotkey_slots_and_provider_rows_match_spec() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+#[test]
+fn overlay_answer_stays_put_while_transcript_and_text_arrive() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    if !ui.join("node_modules").join("jsdom").exists() {
+        eprintln!(
+            "SKIP overlay_answer_stays_put_while_transcript_and_text_arrive: jsdom not installed"
+        );
+        return;
+    }
+    let out = match Command::new("node").arg("answer_anchor.test.mjs").current_dir(&ui).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "SKIP overlay_answer_stays_put_while_transcript_and_text_arrive: node not found on PATH"
+            );
+            return;
+        }
+        Err(e) => panic!("failed to launch node: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "answer anchor test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
