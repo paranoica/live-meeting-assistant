@@ -27,10 +27,13 @@ check script after every transaction, so there is nothing to enable.
 
 ## Behaviour
 
-- The behavioural check (`../test/run.sh` against the candidate `libmutter`,
-  headless, in a private D-Bus + PipeWire session) runs but is **non-blocking**:
-  its result is logged, it does not yet gate the install. Promote it to a hard
-  gate once it has proven stable across a few real rebuilds.
+- The behavioural check (`../test/run.sh` against the candidate package,
+  headless, in a private D-Bus + PipeWire session) gates the install: if it
+  fails, the package is not installed. `../test/candidate-env.sh` preloads the
+  package's own `mutter-NN` libraries, because libmutter's RPATH points at the
+  installed ones and would otherwise win over `LD_LIBRARY_PATH`;
+  `../test/candidate-env-test.sh` checks that before the run. The log is
+  `/tmp/mutter-lma-autobuild-behaviour.log`.
 - `makepkg` runs as `paranoica`; only `pacman -U` runs as root.
 - A rebuild leaves the bumped `pkgver`/`pkgrel` uncommitted in the PKGBUILD;
   commit it when convenient.

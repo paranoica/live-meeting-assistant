@@ -46,13 +46,23 @@ if ! as_user bash "$patchdir/autobuild/self-test.sh" "$pkg"; then
 fi
 
 prefix=$(mktemp -d "/tmp/$tag-prefix.XXXXXX")
-bsdtar -C "$prefix" -xf "$pkg" 2>/dev/null || true
-if as_user env LD_LIBRARY_PATH="$prefix/usr/lib" bash "$patchdir/test/run.sh" "$prefix/usr/bin/mutter" >"/tmp/$tag-behaviour.log" 2>&1; then
-  note "behaviour test passed"
-else
-  note "behaviour test did not pass (non-blocking; see /tmp/$tag-behaviour.log)"
+chown "$user" "$prefix"
+behaviour_log="/tmp/$tag-behaviour.log"
+: >"$behaviour_log"
+behaviour_ok=false
+if as_user bsdtar -C "$prefix" -xf "$pkg" 2>>"$behaviour_log" \
+  && as_user bash "$patchdir/test/candidate-env-test.sh" "$pkg" >>"$behaviour_log" 2>&1 \
+  && as_user bash "$patchdir/test/candidate-env.sh" "$prefix" \
+       bash "$patchdir/test/run.sh" "$prefix/usr/bin/mutter" >>"$behaviour_log" 2>&1; then
+  behaviour_ok=true
 fi
 rm -rf "$prefix"
+if ! $behaviour_ok; then
+  note "behaviour test failed; NOT installing, keeping $installed (see $behaviour_log)"
+  desktop_note "mutter-lma behaviour test failed; still on $installed"
+  exit 1
+fi
+note "behaviour test passed"
 
 if ! pacman -U --noconfirm "$pkg" >>"/tmp/$tag-build.log" 2>&1; then
   note "install failed; keeping $installed"
