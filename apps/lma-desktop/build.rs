@@ -1,8 +1,9 @@
 use std::{env, fs, path::Path};
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/lma");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/lma");
+    }
 
     let ui = Path::new("ui");
     let skeleton = fs::read_to_string(ui.join("overlay.html")).expect("read ui/overlay.html");
