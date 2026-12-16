@@ -203,6 +203,21 @@ pub async fn core(
         });
     }
 
+    #[cfg(windows)]
+    if cfg.hotkeys.portal {
+        let first = portal::Wish { shortcuts: all_shortcuts(&cfg.hotkeys), suspended: false };
+        let (wish_tx, wish_rx) = tokio::sync::watch::channel(first);
+        keys_wish = Some(wish_tx);
+        let tx = cmd_tx.clone();
+        let labels = hub.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::winkeys::run(wish_rx, tx, labels.clone()).await {
+                tracing::warn!("global hotkeys unavailable: {e:#}");
+                labels.hotkeys_note(Some(crate::winkeys::HOTKEYS_PARTLY));
+            }
+        });
+    }
+
     if !cfg.hotkeys.portal && cfg.hotkeys.watch_gnome {
         let labels = hub.clone();
         crate::gnome_keys::watch(cfg.hotkeys.clone(), move |map| labels.set_hotkeys(map));
