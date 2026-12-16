@@ -1,0 +1,119 @@
+From c7b9611c836e978ac0882e111fffca4676865154 Mon Sep 17 00:00:00 2001
+From: sidepanel maintainers <noreply@sidepanel.invalid>
+Date: Wed, 16 Dec 2026 17:12:47 +0300
+Subject: [PATCH 5/9] seat overlay on primary monitor by app id marker
+
+---
+ src/core/window.c | 72 +++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 72 insertions(+)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index 3e76d24..a9aed17 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -3860,6 +3860,32 @@ find_monitor_by_id (MetaWindow                 *window,
+   return NULL;
+ }
+ 
++/* LMA: the overlay app encodes its target monitor index in its window title as
++ * "mon=<N>". Return that logical monitor, or NULL when the window is not the
++ * overlay, the tag is absent, or the index is out of range. */
++static MetaLogicalMonitor *
++lma_overlay_target_monitor (MetaWindow         *window,
++                            MetaMonitorManager *monitor_manager)
++{
++  const char *tag;
++  int n, count;
++
++  if (!window->res_class || !strstr (window->res_class, "io.github.sidepanel"))
++    return NULL;
++  if (!window->title)
++    return NULL;
++  tag = strstr (window->title, "mon=");
++  if (!tag)
++    return NULL;
++
++  n = (int) g_ascii_strtoll (tag + 4, NULL, 10);
++  count = g_list_length (meta_monitor_manager_get_logical_monitors (monitor_manager));
++  if (n < 0 || n >= count)
++    return NULL;
++
++  return meta_monitor_manager_get_logical_monitor_from_number (monitor_manager, n);
++}
++
+ MetaLogicalMonitor *
+ meta_window_find_monitor_from_id (MetaWindow *window)
+ {
+@@ -3870,6 +3896,14 @@ meta_window_find_monitor_from_id (MetaWindow *window)
+   MetaLogicalMonitor *old_monitor = window->monitor;
+   MetaLogicalMonitor *new_monitor;
+ 
++  if (window->res_class && strstr (window->res_class, "io.github.sidepanel"))
++    {
++      MetaLogicalMonitor *target =
++        lma_overlay_target_monitor (window, monitor_manager);
++      return target ? target
++                    : meta_monitor_manager_get_primary_logical_monitor (monitor_manager);
++    }
++
+   new_monitor = find_monitor_by_id (window, window->preferred_logical_monitor);
+ 
+   if (old_monitor && !new_monitor)
+@@ -7276,16 +7310,54 @@ meta_window_find_tile_match (MetaWindow   *window,
+   return match;
+ }
+ 
++/* LMA: react to the overlay app changing its target monitor (encoded in the
++ * title) by moving/re-maximizing it there. Deferred to idle so the move never
++ * runs inside the title-change notification. */
++static gboolean
++lma_overlay_move_to_target_idle (gpointer user_data)
++{
++  MetaWindow *window = user_data;
++  MetaContext *context;
++  MetaBackend *backend;
++  MetaMonitorManager *monitor_manager;
++  MetaLogicalMonitor *target;
++
++  if (!META_IS_WINDOW (window) || window->unmanaging)
++    return G_SOURCE_REMOVE;
++
++  context = meta_display_get_context (window->display);
++  backend = meta_context_get_backend (context);
++  monitor_manager = meta_backend_get_monitor_manager (backend);
++
++  target = lma_overlay_target_monitor (window, monitor_manager);
++  if (target && window->monitor && target->number != window->monitor->number &&
++      !meta_window_is_hidden (window) && meta_window_is_showable (window))
++    meta_window_move_to_monitor (window, target->number);
++
++  return G_SOURCE_REMOVE;
++}
++
+ void
+ meta_window_set_title (MetaWindow *window,
+                        const char *title)
+ {
++  gboolean title_changed;
++
++  title_changed = g_strcmp0 (window->title, title) != 0;
++
+   g_free (window->title);
+   window->title = g_strdup (title);
+ 
+   meta_window_update_desc (window);
+ 
+   g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_TITLE]);
++
++  if (title_changed &&
++      window->res_class && strstr (window->res_class, "io.github.sidepanel"))
++    g_idle_add_full (G_PRIORITY_DEFAULT,
++                     lma_overlay_move_to_target_idle,
++                     g_object_ref (window),
++                     g_object_unref);
+ }
+ 
+ void
+-- 
+2.56.1
+

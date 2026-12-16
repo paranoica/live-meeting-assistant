@@ -1,0 +1,52 @@
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,16 @@
++mutter (48.7-0+deb13u1+lma1) trixie; urgency=medium
++
++  * d/p/lma: Add the LMA overlay patch set (screencast/screenshot hiding
++    by _LMA_HIDE_FROM_SCREENCAST and app id marker, overlay input
++    passthrough, primary-monitor seating, pointer repick, sticky
++    overlay, default stream cursor over hidden windows, hidden windows
++    kept out of culling and clones)
++  * d/libmutter-16-0.symbols: Add
++    clutter_actor_set_hidden_from_screencast and
++    clutter_stage_update_devices_in_view
++
++ -- sidepanel maintainers <noreply@sidepanel.invalid>  Wed, 16 Dec 2026 14:24:51 +0000
++
+ mutter (48.7-0+deb13u1) trixie; urgency=medium
+ 
+   * Team upload
+--- a/debian/libmutter-16-0.symbols
++++ b/debian/libmutter-16-0.symbols
+@@ -1195,6 +1195,7 @@
+  clutter_actor_set_easing_mode@Base 43.0
+  clutter_actor_set_fixed_position_set@Base 43.0
+  clutter_actor_set_height@Base 43.0
++ clutter_actor_set_hidden_from_screencast@Base 48.7-0+deb13u1+lma1
+  clutter_actor_set_layout_manager@Base 43.0
+  clutter_actor_set_margin@Base 43.0
+  clutter_actor_set_margin_bottom@Base 43.0
+@@ -1902,6 +1903,7 @@
+  clutter_stage_set_active@Base 47~rc
+  clutter_stage_set_key_focus@Base 43.0
+  clutter_stage_update_device@Base 43.0
++ clutter_stage_update_devices_in_view@Base 48.7-0+deb13u1+lma1
+  clutter_stage_view_accumulate_redraw_clip@Base 43.0
+  clutter_stage_view_add_redraw_clip@Base 43.0
+  clutter_stage_view_after_paint@Base 43.0
+--- a/debian/patches/series
++++ b/debian/patches/series
+@@ -5,3 +5,12 @@
+ workarounds/Mark-several-additional-tests-as-flaky.patch
+ workarounds/tests-Install-stacking-tests-into-a-subdirectory.patch
+ clutter-Repick-actors-when-touches-emulate-button-clicks.patch
++lma/0001-screencast-hide-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch
++lma/0002-screenshot-leave-out-windows-marked-_LMA_HIDE_FROM_SCREENCAST.patch
++lma/0003-screencast-hide-windows-by-app-id-marker.patch
++lma/0004-input-passthrough-for-overlay-by-app-id-marker.patch
++lma/0005-seat-overlay-on-primary-monitor-by-app-id-marker.patch
++lma/0006-repick-pointer-focus-for-overlay-on-input-region-change.patch
++lma/0007-sticky-overlay-on-all-workspaces-by-app-id-marker.patch
++lma/0008-screencast-show-the-default-cursor-over-windows-hidden-from-screencast.patch
++lma/0009-screencast-keep-hidden-windows-out-of-culling-and-window-clones.patch
