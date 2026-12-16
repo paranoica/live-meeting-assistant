@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -244,8 +243,7 @@ pub async fn core(
     tokio::spawn(take_heard(heard_rx, feed.listener()));
     hub.set_auto(false, auto_available(&cfg));
 
-    let mut sigint = signal(SignalKind::interrupt())?;
-    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut stop = Stop::new()?;
     let audio: Option<AudioGuard> = None;
     hub.recording(false);
 
@@ -403,8 +401,7 @@ pub async fn core(
                 }
                 core.hub.notice(Some(&err));
             }
-            _ = sigint.recv() => break,
-            _ = sigterm.recv() => break,
+            _ = stop.recv() => break,
         }
     }
     if let Some(h) = core.asking.take() {
@@ -497,7 +494,6 @@ pub(crate) fn shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut
     all_shortcuts(h).into_iter().filter(|s| !s.trigger.is_empty()).collect()
 }
 
-/// Every action, unbound ones with an empty trigger, so a key set later needs no new id.
 pub(crate) fn all_shortcuts(h: &crate::config::HotkeyConfig) -> Vec<portal::Shortcut> {
     let s = |id, description, trigger: &String, command| portal::Shortcut {
         id,
@@ -1221,6 +1217,44 @@ impl Core {
             }
             hub.status(if hub.snapshot().recording { "listening" } else { "paused" });
         }));
+    }
+}
+
+#[cfg(unix)]
+struct Stop {
+    interrupt: tokio::signal::unix::Signal,
+    terminate: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Stop {
+    fn new() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct Stop;
+
+#[cfg(not(unix))]
+impl Stop {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn recv(&mut self) {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

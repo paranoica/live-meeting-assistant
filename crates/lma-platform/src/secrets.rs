@@ -2,10 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
-/// Must match `lma_core::config::BRAND`; kept separate so this crate does not depend
-/// on lma-core.
 pub const BRAND: &str = "sidepanel";
 
+#[cfg(target_os = "linux")]
 fn label(var: &str) -> String {
     format!("{BRAND}: {var}")
 }
@@ -44,13 +43,12 @@ pub fn source(var: &str) -> Source {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn attributes(var: &str) -> [(&str, &str); 2] {
     [("application", BRAND), ("variable", var)]
 }
 
-/// Move keyring items written under the old `application=lma` attribute to [`BRAND`],
-/// keeping the secret and giving them the current label. A no-op when nothing old is
-/// left, so it is safe to call on every startup. Never logs the secret.
+#[cfg(target_os = "linux")]
 async fn migrate_brand_with(keyring: &oo7::Keyring) -> anyhow::Result<()> {
     for item in keyring.search_items(&[("application", "lma")]).await? {
         let attrs = item.attributes().await?;
@@ -65,7 +63,7 @@ async fn migrate_brand_with(keyring: &oo7::Keyring) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Standalone entry point for the one-time brand migration; opens its own keyring.
+#[cfg(target_os = "linux")]
 pub async fn migrate_brand() {
     match oo7::Keyring::new().await {
         Ok(keyring) => {
@@ -77,6 +75,7 @@ pub async fn migrate_brand() {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub async fn load(vars: &[String], wait: Duration) {
     let read = async {
         let keyring = oo7::Keyring::new().await?;
@@ -103,6 +102,7 @@ pub async fn load(vars: &[String], wait: Duration) {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
     let keyring = oo7::Keyring::new().await?;
     keyring.create_item(&label(var), &attributes(var), key, true).await?;
@@ -110,9 +110,29 @@ pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 pub async fn remove(var: &str) -> anyhow::Result<()> {
     let keyring = oo7::Keyring::new().await?;
     keyring.delete(&attributes(var)).await?;
+    remember(var, None);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn migrate_brand() {}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn load(_vars: &[String], _wait: Duration) {}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn store(_var: &str, _key: &str) -> anyhow::Result<()> {
+    anyhow::bail!(
+        "saving keys is not supported on this OS yet; set the environment variable instead"
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn remove(var: &str) -> anyhow::Result<()> {
     remember(var, None);
     Ok(())
 }
@@ -164,6 +184,7 @@ mod tests {
         assert_eq!(source("PATH"), Source::Environment);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn attributes_and_label_carry_the_brand() {
         assert_eq!(BRAND, "sidepanel");
@@ -174,6 +195,7 @@ mod tests {
         assert_eq!(label("OPENAI_API_KEY"), "sidepanel: OPENAI_API_KEY");
     }
 
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "uses the desktop's keyring"]
     async fn an_old_item_migrates_to_the_brand_attributes() {

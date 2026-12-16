@@ -11,12 +11,17 @@ pub mod i18n;
 pub mod llm;
 pub mod local;
 pub mod md;
+#[cfg(target_os = "linux")]
+pub mod portal;
+#[cfg(not(target_os = "linux"))]
+#[path = "portal_none.rs"]
 pub mod portal;
 pub mod presets;
 pub mod rag;
 pub mod session;
 pub mod settings;
 pub mod setup;
+pub mod shortcuts;
 pub mod stt;
 pub mod transcript;
 pub mod voices;

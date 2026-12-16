@@ -11,11 +11,8 @@ use futures_util::StreamExt;
 use tokio::sync::{mpsc, watch};
 
 use crate::control::Command;
+pub use crate::shortcuts::{APP_ID, Shortcut, Wish};
 
-pub const APP_ID: &str = "io.github.sidepanel.App";
-
-/// A previous app-id. Startup removes its leftover desktop entry and `cleanup` clears
-/// its stored screenshot permission.
 const LEGACY_APP_ID: &str = "io.github.paranoica.Lma";
 
 static LAST_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
@@ -45,7 +42,6 @@ fn desktop_file_path() -> anyhow::Result<PathBuf> {
     Ok(applications_dir()?.join(format!("{APP_ID}.desktop")))
 }
 
-/// Remove the desktop entry from the previous app-id. Best-effort, silent when absent.
 pub fn remove_legacy_desktop() {
     if let Ok(dir) = applications_dir() {
         let legacy = dir.join(format!("{LEGACY_APP_ID}.desktop"));
@@ -85,9 +81,6 @@ enum Registration {
     Done,
 }
 
-/// A session-bus connection that registers itself with xdg-desktop-portal in the
-/// background. The portal ties every later call on the connection to the app id it
-/// registered, so portal calls wait for the registration instead of racing it.
 #[derive(Clone)]
 pub struct Portal {
     conn: zbus::Connection,
@@ -153,15 +146,6 @@ async fn register(conn: &zbus::Connection) {
     }
 }
 
-#[derive(Clone)]
-pub struct Shortcut {
-    pub id: &'static str,
-    pub description: &'static str,
-    pub trigger: String,
-    pub command: Command,
-}
-
-/// Whether `e` is the user turning down GNOME's shortcut dialog.
 pub fn denied(e: &anyhow::Error) -> bool {
     matches!(
         e.downcast_ref::<ashpd::Error>(),
@@ -171,25 +155,10 @@ pub fn denied(e: &anyhow::Error) -> bool {
 
 const APPROVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// The keys the running shortcut loop should hold. Only the latest wish matters, so it
-/// travels over a `watch` channel and a burst of changes cannot overflow anything.
-#[derive(Clone, Default)]
-pub struct Wish {
-    /// Every action, unbound ones with an empty trigger.
-    pub shortcuts: Vec<Shortcut>,
-    /// The settings window is capturing a key, so every key is released meanwhile.
-    pub suspended: bool,
-}
-
 const REBIND_SERVICE: &str = "org.freedesktop.impl.portal.desktop.gnome";
 const REBIND_PATH: &str = "/org/gnome/globalshortcuts";
 const REBIND_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Bind the wished shortcuts and forward their activations to `tx`, then follow every
-/// later wish. The keys are first stored where GNOME keeps the ones a user approved, so
-/// GNOME takes them without its approval dialog. `waiting(true)` fires when GNOME has not
-/// answered the binding within a few seconds, which in practice means that dialog is
-/// open after all; `waiting(false)` follows once the binding settles either way.
 pub async fn run_shortcuts(
     connection: Portal,
     bound_to: impl Fn(BTreeMap<String, String>),
@@ -203,9 +172,6 @@ pub async fn run_shortcuts(
     shortcuts_loop(connection, store, bound_to, waiting, APPROVAL_WAIT, channels).await
 }
 
-/// What GNOME is handed for `list`: the bound actions with their keys, or, while a key is
-/// being captured or when nothing is bound, every action with none. The list is never
-/// empty, because GNOME then marks the session unbound and stops releasing its keys.
 fn rebind_entries(
     list: &[Shortcut],
     suspended: bool,
@@ -218,8 +184,6 @@ fn rebind_entries(
     }
 }
 
-/// Hand GNOME's portal new keys for the session it already holds for this app, the call
-/// GNOME Settings makes after a user edits an app's shortcuts.
 async fn push_rebind(
     conn: &zbus::Connection,
     list: &[Shortcut],
@@ -441,9 +405,6 @@ fn drop_desktop_entry(path: &std::path::Path) {
     }
 }
 
-/// Undo what `lma setup` left behind: the desktop entry and the standing screenshot
-/// permission, for the current and the previous app-id. Best-effort, so one failure
-/// does not stop the others; the permission is revoked only here, never on shutdown.
 pub async fn cleanup() {
     match applications_dir() {
         Ok(dir) => {

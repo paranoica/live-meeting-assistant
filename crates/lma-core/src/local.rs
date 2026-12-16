@@ -62,8 +62,6 @@ fn registry() -> &'static Mutex<std::collections::HashMap<String, Ollama>> {
     ALL.get_or_init(Mutex::default)
 }
 
-/// Whether any model download is asked for or running. Not keyed by address, since
-/// `localhost` and `127.0.0.1` can name the same server.
 fn downloading() -> bool {
     let all = registry().lock().expect("ollama registry lock");
     all.values().any(|o| {
@@ -274,14 +272,6 @@ async fn pull(
     Ok(())
 }
 
-/// Keep a warmed model loaded past the re-warm interval, never forever: if LMA dies by a
-/// signal we cannot catch (SIGKILL, crash), ollama drops the model once the re-warms stop
-/// instead of holding the GPU until the next ollama restart. This bounds idle residency and
-/// the post-exit cleanup; while LMA runs, the warm loop refreshes it every 240s (see
-/// [`crate::app`]) and [`unload_all_blocking`] frees it at once on a clean exit. Note that an
-/// answer goes through the OpenAI-compatible endpoint with no `keep_alive`, so ollama then
-/// resets the model's TTL to its own default (~5m); this value is the idle/after-exit bound,
-/// not a hard mid-meeting floor.
 pub const WARM_KEEP_ALIVE: &str = "10m";
 
 pub async fn warm(root: &str, model: &str) -> anyhow::Result<()> {
@@ -353,9 +343,12 @@ struct Served(std::process::Child);
 
 impl Drop for Served {
     fn drop(&mut self) {
+        #[cfg(unix)]
         unsafe {
             libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM);
         }
+        #[cfg(not(unix))]
+        let _ = self.0.kill();
         for _ in 0..50 {
             if matches!(self.0.try_wait(), Ok(Some(_))) {
                 return;
@@ -430,8 +423,6 @@ impl Server {
         Self { tx, epoch }
     }
 
-    /// The current generation; an [`Server::ensure_leased`] taken before the next
-    /// [`Server::release`] starts nothing.
     pub fn lease(&self) -> u64 {
         self.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -448,8 +439,6 @@ impl Server {
         answer.await.map_err(|_| anyhow::anyhow!("the local server's thread is gone"))?
     }
 
-    /// Stop the server this app started, if any, without waiting for it to exit. A model
-    /// download still running through it is let finish first.
     pub fn release(&self) {
         self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let _ = self.tx.send(Request::Stop(None));
@@ -574,18 +563,10 @@ pub async fn unload(root: &str, model: &str) -> anyhow::Result<()> {
 
 static EXIT_TARGETS: OnceLock<Vec<(String, String)>> = OnceLock::new();
 
-/// Record the local (root, model) pairs to unload when the process exits, from the config's
-/// active ollama providers at startup. A runtime provider/model change does not update this:
-/// unloading a now-absent model is a harmless no-op, and a model loaded after a runtime switch
-/// is not freed instantly but still drops within [`WARM_KEEP_ALIVE`]. The common case, the
-/// startup-configured model, is unloaded at once.
 pub fn set_exit_targets(targets: Vec<(String, String)>) {
     let _ = EXIT_TARGETS.set(targets);
 }
 
-/// Unload every registered local model, blocking, from a non-async exit path. Best-effort:
-/// ollama may be gone and each unload is capped, so a stuck server cannot hang the quit. The
-/// bounded [`WARM_KEEP_ALIVE`] is the fallback for exits that never reach here (SIGKILL, crash).
 pub fn unload_all_blocking() {
     let Some(targets) = EXIT_TARGETS.get() else { return };
     if targets.is_empty() {

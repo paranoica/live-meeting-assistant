@@ -236,10 +236,8 @@ impl Drop for Lock {
 }
 
 fn lock(path: &Path) -> anyhow::Result<Lock> {
-    use std::os::fd::AsRawFd;
     let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
-
-    let taken = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    let taken = f.try_lock().is_ok();
     anyhow::ensure!(taken, "being downloaded already, by another LMA or `lma setup`");
     Ok(Lock { _held: f, path: path.to_path_buf() })
 }

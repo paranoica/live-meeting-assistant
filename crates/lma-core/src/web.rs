@@ -68,31 +68,7 @@ pub fn resolve_bind(bind: &str) -> anyhow::Result<IpAddr> {
 }
 
 fn interfaces() -> Vec<(String, Ipv4Addr)> {
-    let mut out = Vec::new();
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-
-    unsafe {
-        if libc::getifaddrs(&mut head) != 0 {
-            return out;
-        }
-        let mut cur = head;
-        while !cur.is_null() {
-            let ifa = &*cur;
-            let up = ifa.ifa_flags & (libc::IFF_UP as u32) != 0;
-            if up
-                && !ifa.ifa_addr.is_null()
-                && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET
-            {
-                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
-                out.push((name, ip));
-            }
-            cur = ifa.ifa_next;
-        }
-        libc::freeifaddrs(head);
-    }
-    out
+    lma_platform::net::ipv4_interfaces()
 }
 
 fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
@@ -170,8 +146,11 @@ pub struct Tls {
 }
 
 pub fn load_or_create_tls(dir: &std::path::Path, ip: IpAddr) -> anyhow::Result<Tls> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let mut dirs = std::fs::DirBuilder::new();
+    dirs.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
+    dirs.create(dir)?;
     let (cert_path, key_path, der_path, san_path) =
         (dir.join("cert.pem"), dir.join("key.pem"), dir.join("cert.der"), dir.join("san"));
     let san = ip.to_string();
@@ -189,8 +168,13 @@ pub fn load_or_create_tls(dir: &std::path::Path, ip: IpAddr) -> anyhow::Result<T
     let write = |path: &std::path::Path, bytes: &[u8], mode: u32| -> std::io::Result<()> {
         use std::io::Write;
         let _ = std::fs::remove_file(path);
-        let mut f =
-            std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut f = opts.open(path)?;
         f.write_all(bytes)
     };
     write(&key_path, &key_pem, 0o600)?;
@@ -312,6 +296,7 @@ mod tests {
         std::env::temp_dir().join(format!("lma-tls-{}-{name}", std::process::id()))
     }
 
+    #[cfg(unix)]
     #[test]
     fn certificate_is_reused_for_the_same_address_and_replaced_for_a_new_one() {
         use std::os::unix::fs::PermissionsExt;

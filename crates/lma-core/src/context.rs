@@ -180,10 +180,21 @@ pub fn from_uri(uri: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+    }
+    #[cfg(not(unix))]
+    String::from_utf8(out).ok().map(PathBuf::from)
 }
 
+#[cfg(not(target_os = "linux"))]
+pub async fn choose(_title: &str) -> anyhow::Result<Option<PathBuf>> {
+    anyhow::bail!("the file picker is not available on this OS yet")
+}
+
+#[cfg(target_os = "linux")]
 pub async fn choose(title: &str) -> anyhow::Result<Option<PathBuf>> {
     use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
     let picked = SelectedFiles::open_file()

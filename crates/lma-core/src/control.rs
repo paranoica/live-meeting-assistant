@@ -1,8 +1,12 @@
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::time::Duration;
 
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
@@ -187,6 +191,26 @@ pub(crate) fn socket_path_in(paths: &lma_platform::paths::Paths) -> anyhow::Resu
     Ok(base.join("lma").join("control.sock"))
 }
 
+#[cfg(unix)]
+pub type Listener = UnixListener;
+
+#[cfg(not(unix))]
+pub struct Listener(());
+
+#[cfg(not(unix))]
+pub async fn bind(_path: &Path) -> anyhow::Result<Listener> {
+    anyhow::bail!("the command channel is not supported on this OS yet")
+}
+
+#[cfg(not(unix))]
+pub async fn serve(_listener: Listener, _tx: mpsc::Sender<Request>) {}
+
+#[cfg(not(unix))]
+pub async fn send(_path: &Path, _cmd: Command) -> anyhow::Result<String> {
+    anyhow::bail!("the command channel is not supported on this OS yet")
+}
+
+#[cfg(unix)]
 fn check_private_dir(dir: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(dir)?;
@@ -199,7 +223,8 @@ fn check_private_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn bind(path: &Path) -> anyhow::Result<UnixListener> {
+#[cfg(unix)]
+pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
     let dir = path.parent().ok_or_else(|| anyhow::anyhow!("socket path has no parent"))?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     check_private_dir(dir)?;
@@ -215,7 +240,8 @@ pub async fn bind(path: &Path) -> anyhow::Result<UnixListener> {
     Ok(listener)
 }
 
-pub async fn serve(listener: UnixListener, tx: mpsc::Sender<Request>) {
+#[cfg(unix)]
+pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
     let uid = unsafe { libc::getuid() };
     loop {
         let stream = match listener.accept().await {
@@ -238,6 +264,7 @@ pub async fn serve(listener: UnixListener, tx: mpsc::Sender<Request>) {
     }
 }
 
+#[cfg(unix)]
 async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Result<()> {
     let (r, mut w) = stream.into_split();
     let mut line = String::new();
@@ -260,6 +287,7 @@ async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Resul
     w.shutdown().await
 }
 
+#[cfg(unix)]
 pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
     let mut stream = UnixStream::connect(path)
         .await
@@ -276,6 +304,7 @@ pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn tmp_sock(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("lma-test-{}-{name}", std::process::id())).join("c.sock")
     }
@@ -357,6 +386,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn round_trip_and_permissions() {
         let path = tmp_sock("rt");
@@ -382,6 +412,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn second_instance_is_refused_and_stale_socket_is_replaced() {
         let path = tmp_sock("dup");
@@ -393,6 +424,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_symlinked_socket_dir_is_refused() {
         let base = std::env::temp_dir().join(format!("lma-test-{}-link", std::process::id()));
@@ -406,6 +438,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn client_reports_when_nothing_runs() {
         let err = send(Path::new("/nonexistent/lma.sock"), Command::Status).await.unwrap_err();

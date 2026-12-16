@@ -2,12 +2,13 @@ pub mod utter;
 #[cfg(feature = "sherpa")]
 pub mod vad;
 
-use std::thread::JoinHandle;
+#[cfg(target_os = "linux")]
+mod pipewire;
+#[cfg(not(target_os = "linux"))]
+#[path = "capture_none.rs"]
+mod pipewire;
 
-use pipewire as pw;
-use pw::spa;
-use pw::spa::pod::Pod;
-use tokio::sync::mpsc;
+pub use pipewire::Capture;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
@@ -23,154 +24,6 @@ pub enum Plan {
 }
 
 pub type Block = (Channel, Vec<f32>);
-
-pub struct Capture {
-    quit: Option<pw::channel::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Capture {
-    pub fn start(
-        plan: Plan,
-        tx: mpsc::Sender<Block>,
-        errors: mpsc::Sender<String>,
-    ) -> anyhow::Result<Self> {
-        let (quit_tx, quit_rx) = pw::channel::channel::<()>();
-        let thread = std::thread::Builder::new().name("lma-pipewire".into()).spawn(move || {
-            if let Err(e) = run(&plan, &tx, quit_rx) {
-                let _ = errors.blocking_send(format!("audio capture failed: {e}"));
-            }
-        })?;
-        Ok(Self { quit: Some(quit_tx), thread: Some(thread) })
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        if let Some(q) = self.quit.take() {
-            let _ = q.send(());
-        }
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-struct StreamData {
-    channel: Channel,
-    tx: mpsc::Sender<Block>,
-    dropped: u64,
-}
-
-fn run(
-    plan: &Plan,
-    tx: &mpsc::Sender<Block>,
-    quit: pw::channel::Receiver<()>,
-) -> anyhow::Result<()> {
-    pw::init();
-    let mainloop = pw::main_loop::MainLoopRc::new(None)?;
-    let context = pw::context::ContextRc::new(&mainloop, None)?;
-    let core = context.connect_rc(None)?;
-    let _quit = quit.attach(mainloop.loop_(), {
-        let mainloop = mainloop.clone();
-        move |()| mainloop.quit()
-    });
-
-    let mut streams = Vec::new();
-    match plan {
-        Plan::Streams { mic, system } => {
-            if *mic {
-                streams.push(open(&core, Channel::Mic, false, tx)?);
-            }
-            if *system {
-                streams.push(open(&core, Channel::System, true, tx)?);
-            }
-        }
-    }
-    tracing::info!(?plan, "audio capture running");
-    mainloop.run();
-    drop(streams);
-    Ok(())
-}
-
-fn open(
-    core: &pw::core::CoreRc,
-    channel: Channel,
-    monitor: bool,
-    tx: &mpsc::Sender<Block>,
-) -> anyhow::Result<(pw::stream::StreamRc, pw::stream::StreamListener<StreamData>)> {
-    let brand = crate::config::BRAND;
-    let node_name = match channel {
-        Channel::Mic => format!("{brand}-mic"),
-        Channel::System => format!("{brand}-system"),
-    };
-    let mut props = pw::properties::properties! {
-        *pw::keys::MEDIA_TYPE => "Audio",
-        *pw::keys::MEDIA_CATEGORY => "Capture",
-        *pw::keys::MEDIA_ROLE => "Communication",
-        *pw::keys::APP_NAME => brand,
-    };
-    props.insert(*pw::keys::NODE_NAME, node_name.as_str());
-    if monitor {
-        props.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
-    }
-    let stream = pw::stream::StreamRc::new(core.clone(), &format!("{brand}-capture"), props)?;
-    let listener = stream
-        .add_local_listener_with_user_data(StreamData { channel, tx: tx.clone(), dropped: 0 })
-        .state_changed(|_, data, old, new| {
-            tracing::debug!(channel = ?data.channel, ?old, ?new, "capture stream state");
-        })
-        .process(|stream, data| {
-            let Some(mut buffer) = stream.dequeue_buffer() else { return };
-            let datas = buffer.datas_mut();
-            let Some(first) = datas.first_mut() else { return };
-            let size = usize::try_from(first.chunk().size()).unwrap_or(0);
-            let Some(bytes) = first.data() else { return };
-            let bytes = &bytes[..size.min(bytes.len())];
-            if bytes.is_empty() {
-                return;
-            }
-            let samples: Vec<f32> = bytes
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                .collect();
-            if data.tx.try_send((data.channel, samples)).is_err() {
-                data.dropped += 1;
-                if data.dropped.is_power_of_two() {
-                    tracing::warn!(channel = ?data.channel, dropped = data.dropped, "audio blocks dropped");
-                }
-            }
-        })
-        .register()?;
-
-    let pod = format_pod()?;
-    let mut params = [Pod::from_bytes(&pod).ok_or_else(|| anyhow::anyhow!("bad format pod"))?];
-    stream.connect(
-        spa::utils::Direction::Input,
-        None,
-        pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
-        &mut params,
-    )?;
-    Ok((stream, listener))
-}
-
-fn format_pod() -> anyhow::Result<Vec<u8>> {
-    let mut info = spa::param::audio::AudioInfoRaw::new();
-    info.set_format(spa::param::audio::AudioFormat::F32LE);
-    info.set_rate(SAMPLE_RATE);
-    info.set_channels(1);
-    let obj = spa::pod::Object {
-        type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-        id: spa::param::ParamType::EnumFormat.as_raw(),
-        properties: info.into(),
-    };
-    let (cursor, _) = spa::pod::serialize::PodSerializer::serialize(
-        std::io::Cursor::new(Vec::new()),
-        &spa::pod::Value::Object(obj),
-    )
-    .map_err(|e| anyhow::anyhow!("serialize format pod: {e:?}"))?;
-    Ok(cursor.into_inner())
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct VadTune {
