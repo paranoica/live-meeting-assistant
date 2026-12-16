@@ -419,6 +419,12 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .thread_name("lma-rt")
         .build()?;
+    if let Ok(sock) = lma_core::control::socket_path()
+        && rt.block_on(lma_core::control::running(&sock))
+    {
+        eprintln!("lma-desktop: LMA is already running");
+        return Ok(());
+    }
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
     let init_geom = (config.overlay.pos_x, config.overlay.pos_y, config.overlay.width);
@@ -508,11 +514,15 @@ fn main() -> anyhow::Result<()> {
     {
         let hub = hub.clone();
         let opts = Options { config, base, config_path, overlay: true, web: false };
+        let proxy = proxy.clone();
         rt.spawn(async move {
             if let Err(e) =
                 app::core(opts, hub, Some(shell_tx), (cmd_tx, cmd_rx), settings_rx).await
             {
                 eprintln!("lma-desktop: backend stopped: {e:#}");
+                if e.downcast_ref::<lma_core::control::AnotherInstance>().is_some() {
+                    let _ = proxy.send_event(UserEvent::Shell(ShellEvent::Quit));
+                }
             }
         });
     }

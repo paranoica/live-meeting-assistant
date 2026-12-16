@@ -254,6 +254,17 @@ fn pipe_instance(
     unsafe { opts.create_with_security_attributes_raw(name, guard.attributes()) }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("another LMA instance is running ({0})")]
+pub struct AnotherInstance(pub String);
+
+pub async fn running(path: &Path) -> bool {
+    matches!(
+        tokio::time::timeout(Duration::from_secs(2), send(path, Command::Status)).await,
+        Ok(Ok(_))
+    )
+}
+
 #[cfg(windows)]
 pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -269,16 +280,14 @@ pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
         .share_mode(0)
         .open(path.with_extension("lock"))
         .map_err(|e| match e.raw_os_error() {
-            Some(SHARING_VIOLATION) => {
-                anyhow::anyhow!("another LMA instance is running ({})", path.display())
-            }
+            Some(SHARING_VIOLATION) => AnotherInstance(path.display().to_string()).into(),
             _ => anyhow::anyhow!("command pipe lock: {e}"),
         })?;
     if let Some(old) = read_pipe_name(path)
         && let Ok(client) = open_pipe(&old).await
         && lma_platform::pipe::owned_by_me(client.as_raw_handle())
     {
-        anyhow::bail!("another LMA instance is running ({})", path.display());
+        return Err(AnotherInstance(path.display().to_string()).into());
     }
     let guard = lma_platform::pipe::OwnerOnly::new()?;
     let secret = crate::web::new_token();
@@ -374,7 +383,7 @@ pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     if path.exists() {
         if UnixStream::connect(path).await.is_ok() {
-            anyhow::bail!("another LMA instance is running ({})", path.display());
+            return Err(AnotherInstance(path.display().to_string()).into());
         }
         std::fs::remove_file(path)?;
     }
@@ -590,6 +599,47 @@ mod tests {
         let err = bind(&link.join("c.sock")).await.unwrap_err();
         assert!(err.to_string().contains("not a plain directory"), "{err}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_live_instance_is_seen_and_a_dead_or_missing_one_is_not() {
+        #[cfg(unix)]
+        let path = tmp_sock("alive");
+        #[cfg(windows)]
+        let path = tmp_pipe("alive");
+        assert!(!running(&path).await, "nothing was ever started");
+        let listener = bind(&path).await.unwrap();
+        let (tx, mut rx) = mpsc::channel::<Request>(4);
+        let server = tokio::spawn(serve(listener, tx));
+        let answers = tokio::spawn(async move {
+            while let Some((cmd, reply)) = rx.recv().await {
+                let _ = reply.send(format!("ok {}", cmd.name()));
+            }
+        });
+        assert!(running(&path).await, "a serving instance answers");
+        server.abort();
+        answers.abort();
+        let _ = server.await;
+        let _ = answers.await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!running(&path).await, "a stopped instance leaves only a stale entry");
+        let err = bind(&path).await.map(drop);
+        assert!(err.is_ok(), "the stale entry does not block a restart: {err:?}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_refused_start_is_typed_as_another_instance() {
+        #[cfg(unix)]
+        let path = tmp_sock("typed");
+        #[cfg(windows)]
+        let path = tmp_pipe("typed");
+        let _first = bind(&path).await.unwrap();
+        let err = bind(&path).await.map(drop).unwrap_err();
+        assert!(err.downcast_ref::<AnotherInstance>().is_some(), "{err:#}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[cfg(windows)]
