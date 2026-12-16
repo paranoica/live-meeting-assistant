@@ -240,6 +240,7 @@ pub struct Listener {
     name: std::ffi::OsString,
     guard: lma_platform::pipe::OwnerOnly,
     next: tokio::net::windows::named_pipe::NamedPipeServer,
+    lock: std::fs::File,
 }
 
 #[cfg(windows)]
@@ -255,7 +256,24 @@ fn pipe_instance(
 
 #[cfg(windows)]
 pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
+    const SHARING_VIOLATION: i32 = 32;
+    let dir = path.parent().ok_or_else(|| anyhow::anyhow!("pipe name file has no parent"))?;
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(path.with_extension("lock"))
+        .map_err(|e| match e.raw_os_error() {
+            Some(SHARING_VIOLATION) => {
+                anyhow::anyhow!("another LMA instance is running ({})", path.display())
+            }
+            _ => anyhow::anyhow!("command pipe lock: {e}"),
+        })?;
     if let Some(old) = read_pipe_name(path)
         && let Ok(client) = open_pipe(&old).await
         && lma_platform::pipe::owned_by_me(client.as_raw_handle())
@@ -267,18 +285,16 @@ pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
     let name = format!("{PIPE_PREFIX}{}-{}", lma_platform::pipe::user_sid()?, &secret[..32]);
     let next = pipe_instance(name.as_ref(), &guard, true)
         .map_err(|e| anyhow::anyhow!("command pipe: {e}"))?;
-    let dir = path.parent().ok_or_else(|| anyhow::anyhow!("pipe name file has no parent"))?;
-    std::fs::create_dir_all(dir)?;
     let tmp = path.with_extension("new");
     std::fs::write(&tmp, &name)?;
     std::fs::rename(&tmp, path)?;
-    Ok(Listener { name: name.into(), guard, next })
+    Ok(Listener { name: name.into(), guard, next, lock })
 }
 
 #[cfg(windows)]
 pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
     use std::os::windows::io::AsRawHandle;
-    let Listener { name, guard, mut next } = listener;
+    let Listener { name, guard, mut next, lock: _held } = listener;
     loop {
         let connected = next.connect().await;
         let stream = loop {
@@ -627,6 +643,36 @@ mod tests {
         let _second = bind(&path).await.unwrap();
         assert_ne!(read_pipe_name(&path).unwrap(), first_name);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn only_one_server_runs_even_when_the_name_file_is_lost_or_both_start_at_once() {
+        let path = tmp_pipe("lock");
+        let first = bind(&path).await.unwrap();
+        for lost in [None, Some("garbage"), Some(r"\\.\pipe\sidepanel-control-x")] {
+            match lost {
+                None => std::fs::remove_file(&path).unwrap(),
+                Some(text) => std::fs::write(&path, text).unwrap(),
+            }
+            let err = bind(&path).await.err().expect("a second server must be refused");
+            assert!(err.to_string().contains("another LMA instance"), "{err}");
+        }
+        drop(first);
+        let again = bind(&path).await.expect("the lock goes with the server");
+        drop(again);
+
+        let race = tmp_pipe("race");
+        for _ in 0..20 {
+            let (a, b) = tokio::join!(bind(&race), bind(&race));
+            assert!(a.is_ok() != b.is_ok(), "exactly one of two starts wins");
+            let alive = a.or(b).unwrap();
+            let name = read_pipe_name(&race).expect("the winner's name is on file");
+            assert!(open_pipe(&name).await.is_ok(), "the file names the live pipe");
+            drop(alive);
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let _ = std::fs::remove_dir_all(race.parent().unwrap());
     }
 
     #[cfg(windows)]
