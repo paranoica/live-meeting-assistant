@@ -213,6 +213,7 @@ pub async fn core(
         tokio::spawn(async move {
             if let Err(e) = crate::winkeys::run(wish_rx, tx, labels.clone()).await {
                 tracing::warn!("global hotkeys unavailable: {e:#}");
+                labels.set_hotkeys(std::collections::BTreeMap::new());
                 labels.hotkeys_note(Some(crate::winkeys::HOTKEYS_PARTLY));
             }
         });

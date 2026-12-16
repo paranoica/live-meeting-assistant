@@ -64,7 +64,7 @@ fn key_code(name: &str) -> Option<(u32, bool)> {
 }
 
 #[cfg(windows)]
-pub use imp::HotkeyThread;
+pub use imp::{HotkeyThread, types_a_character, types_with};
 
 #[cfg(windows)]
 mod imp {
@@ -74,17 +74,44 @@ mod imp {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+        GetKeyboardLayoutList, HKL, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_NOREPEAT,
+        MapVirtualKeyExW, RegisterHotKey, ToUnicodeEx, UnregisterHotKey,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY, WM_QUIT,
     };
 
-    type Request = (Vec<(u32, u32)>, mpsc::Sender<Vec<bool>>);
+    use super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
 
-    pub struct HotkeyThread {
+    pub fn types_with(layout: isize, mods: u32, vk: u32) -> bool {
+        if mods & (MOD_CONTROL | MOD_ALT) != MOD_CONTROL | MOD_ALT || mods & MOD_WIN != 0 {
+            return false;
+        }
+        let hkl = HKL(layout as *mut core::ffi::c_void);
+        let mut state = [0u8; 256];
+        state[0x11] = 0x80;
+        state[0x12] = 0x80;
+        if mods & MOD_SHIFT != 0 {
+            state[0x10] = 0x80;
+        }
+        let scan = unsafe { MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, Some(hkl)) };
+        let mut out = [0u16; 8];
+        unsafe { ToUnicodeEx(vk, scan, &state, &mut out, 0x4, Some(hkl)) != 0 }
+    }
+
+    pub fn types_a_character(mods: u32, vk: u32) -> bool {
+        let n = unsafe { GetKeyboardLayoutList(None) }.max(0) as usize;
+        let mut layouts = vec![HKL::default(); n];
+        let got = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) }.max(0) as usize;
+        layouts.truncate(got);
+        layouts.iter().any(|l| types_with(l.0 as isize, mods, vk))
+    }
+
+    type Request<T> = (Vec<((u32, u32), T)>, mpsc::Sender<Vec<bool>>);
+
+    pub struct HotkeyThread<T> {
         thread: u32,
-        inbox: Arc<Mutex<Option<Request>>>,
+        inbox: Arc<Mutex<Option<Request<T>>>>,
         join: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -94,45 +121,49 @@ mod imp {
         }
     }
 
-    fn register(keys: &[(u32, u32)]) -> Vec<bool> {
+    fn register<T>(keys: &[((u32, u32), T)]) -> Vec<bool> {
         keys.iter()
             .enumerate()
-            .map(|(i, &(mods, vk))| {
+            .map(|(i, &((mods, vk), _))| {
                 let how = HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT;
                 unsafe { RegisterHotKey(None, i as i32 + 1, how, vk) }.is_ok()
             })
             .collect()
     }
 
-    impl HotkeyThread {
-        pub fn spawn(on_hit: impl Fn(usize) + Send + 'static) -> std::io::Result<Self> {
-            let inbox: Arc<Mutex<Option<Request>>> = Arc::default();
+    impl<T: Clone + Send + 'static> HotkeyThread<T> {
+        pub fn spawn(on_hit: impl Fn(T) + Send + 'static) -> std::io::Result<Self> {
+            let inbox: Arc<Mutex<Option<Request<T>>>> = Arc::new(Mutex::new(None));
             let theirs = inbox.clone();
             let (ready_tx, ready_rx) = mpsc::channel();
             let join = std::thread::Builder::new().name("hotkeys".into()).spawn(move || {
                 let mut msg = MSG::default();
                 let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
                 let _ = ready_tx.send(unsafe { GetCurrentThreadId() });
-                let mut held = 0;
+                let mut held: Vec<T> = Vec::new();
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                     match msg.message {
-                        WM_HOTKEY if msg.wParam.0 >= 1 && msg.wParam.0 <= held => {
-                            on_hit(msg.wParam.0 - 1)
+                        WM_HOTKEY => {
+                            if let Some(what) =
+                                msg.wParam.0.checked_sub(1).and_then(|i| held.get(i))
+                            {
+                                on_hit(what.clone());
+                            }
                         }
                         WM_APP => {
                             let Some((keys, reply)) = theirs.lock().expect("hotkeys lock").take()
                             else {
                                 continue;
                             };
-                            release(held);
+                            release(held.len());
                             let ok = register(&keys);
-                            held = keys.len();
+                            held = keys.into_iter().map(|(_, what)| what).collect();
                             let _ = reply.send(ok);
                         }
                         _ => {}
                     }
                 }
-                release(held);
+                release(held.len());
             })?;
             let thread = ready_rx
                 .recv()
@@ -140,7 +171,7 @@ mod imp {
             Ok(Self { thread, inbox, join: Some(join) })
         }
 
-        pub fn set(&self, keys: Vec<(u32, u32)>) -> Vec<bool> {
+        pub fn set(&self, keys: Vec<((u32, u32), T)>) -> Vec<bool> {
             let n = keys.len();
             let (tx, rx) = mpsc::channel();
             *self.inbox.lock().expect("hotkeys lock") = Some((keys, tx));
@@ -151,10 +182,14 @@ mod imp {
         }
     }
 
-    impl Drop for HotkeyThread {
+    impl<T> Drop for HotkeyThread<T> {
         fn drop(&mut self) {
-            let _ = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
-            if let Some(j) = self.join.take() {
+            let Some(j) = self.join.take() else { return };
+            if j.is_finished() {
+                let _ = j.join();
+                return;
+            }
+            if unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_ok() {
                 let _ = j.join();
             }
         }

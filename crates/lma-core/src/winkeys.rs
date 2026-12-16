@@ -5,7 +5,7 @@ use crate::shortcuts::{Shortcut, Wish};
 pub(crate) const HOTKEYS_PARTLY: &str =
     "Часть хоткеев не привязана: их держит другая программа или их нельзя разобрать";
 
-pub(crate) fn plan(wish: &Wish) -> Vec<(Shortcut, (u32, u32))> {
+pub(crate) fn plan(wish: &Wish, types: impl Fn((u32, u32)) -> bool) -> Vec<(Shortcut, (u32, u32))> {
     if wish.suspended {
         return Vec::new();
     }
@@ -14,6 +14,7 @@ pub(crate) fn plan(wish: &Wish) -> Vec<(Shortcut, (u32, u32))> {
         .filter_map(|s| {
             lma_platform::hotkeys::parse_gtk_accel(&s.trigger).map(|key| (s.clone(), key))
         })
+        .filter(|(_, key)| !types(*key))
         .collect()
 }
 
@@ -39,20 +40,16 @@ pub(crate) async fn run(
     tx: tokio::sync::mpsc::Sender<crate::control::Command>,
     hub: crate::hub::Hub,
 ) -> anyhow::Result<()> {
-    use std::sync::{Arc, Mutex};
-    let commands: Arc<Mutex<Vec<crate::control::Command>>> = Arc::default();
-    let hits = commands.clone();
-    let keys = lma_platform::hotkeys::HotkeyThread::spawn(move |i| {
-        if let Some(cmd) = hits.lock().expect("hotkeys lock").get(i).cloned() {
-            let _ = tx.try_send(cmd);
-        }
-    })?;
+    use lma_platform::hotkeys::{HotkeyThread, types_a_character};
+    let keys = std::sync::Arc::new(HotkeyThread::spawn(move |cmd: crate::control::Command| {
+        let _ = tx.try_send(cmd);
+    })?);
     loop {
         let w = wish.borrow_and_update().clone();
-        let planned = plan(&w);
-        *commands.lock().expect("hotkeys lock") =
-            planned.iter().map(|(s, _)| s.command.clone()).collect();
-        let ok = keys.set(planned.iter().map(|(_, k)| *k).collect());
+        let planned = plan(&w, |(mods, vk)| types_a_character(mods, vk));
+        let list = planned.iter().map(|(s, k)| (*k, s.command.clone())).collect();
+        let held = keys.clone();
+        let ok = tokio::task::spawn_blocking(move || held.set(list)).await?;
         if !w.suspended {
             let (labels, note) = outcome(&w, &planned, &ok);
             hub.set_hotkeys(labels);
@@ -88,7 +85,7 @@ mod tests {
 
     #[test]
     fn the_plan_keeps_order_and_skips_empty_and_unreadable_triggers() {
-        let p = plan(&wish(false));
+        let p = plan(&wish(false), |_| false);
         let ids: Vec<_> = p.iter().map(|(s, _)| s.id).collect();
         assert_eq!(ids, ["ask", "solve", "record"]);
         assert_eq!(p[0].1, (0x3, 0x20));
@@ -97,15 +94,26 @@ mod tests {
     }
 
     #[test]
+    fn keys_the_keyboard_types_with_are_left_alone_and_reported() {
+        let w = wish(false);
+        let p = plan(&w, |k| k == (0x3, 0x53));
+        let ids: Vec<_> = p.iter().map(|(s, _)| s.id).collect();
+        assert_eq!(ids, ["ask", "record"]);
+        let (labels, note) = outcome(&w, &p, &[true, true]);
+        assert!(!labels.contains_key("solve"));
+        assert_eq!(note, Some(HOTKEYS_PARTLY));
+    }
+
+    #[test]
     fn a_suspended_wish_holds_no_keys() {
-        assert!(plan(&wish(true)).is_empty());
-        assert!(plan(&Wish::default()).is_empty());
+        assert!(plan(&wish(true), |_| false).is_empty());
+        assert!(plan(&Wish::default(), |_| false).is_empty());
     }
 
     #[test]
     fn labels_show_only_bound_keys_and_a_note_tells_what_is_missing() {
         let w = wish(false);
-        let p = plan(&w);
+        let p = plan(&w, |_| false);
         let (labels, note) = outcome(&w, &p, &[true, false, true]);
         assert_eq!(
             labels,
@@ -117,7 +125,7 @@ mod tests {
         assert_eq!(note, Some(HOTKEYS_PARTLY), "solve is held elsewhere and odd is unreadable");
 
         let clean = Wish { shortcuts: w.shortcuts[..3].to_vec(), suspended: false };
-        let p = plan(&clean);
+        let p = plan(&clean, |_| false);
         let (labels, note) = outcome(&clean, &p, &[true, true]);
         assert_eq!(labels.len(), 2);
         assert_eq!(note, None, "an empty trigger is not a failure");
