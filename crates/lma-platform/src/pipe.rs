@@ -9,7 +9,7 @@ use windows::Win32::Security::Authorization::{
 };
 use windows::Win32::Security::{
     GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, RevertToSelf,
-    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
 };
 use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows::Win32::System::Threading::{
@@ -56,6 +56,30 @@ fn sid_text(sid: PSID) -> io::Result<String> {
     let out = unsafe { text.to_string() };
     unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
     out.map_err(|_| io::Error::other("the SID is not valid UTF-16"))
+}
+
+fn elevated() -> io::Result<bool> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.map_err(os)?;
+    let token = Owned(token);
+    let mut info = TOKEN_ELEVATION::default();
+    let mut len = 0u32;
+    unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenElevation,
+            Some((&raw mut info).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+    }
+    .map_err(os)?;
+    Ok(info.TokenIsElevated != 0)
+}
+
+fn owner_only_sddl(sid: &str, elevated: bool) -> String {
+    let label = if elevated { "S:(ML;;NW;;;HI)" } else { "" };
+    format!("O:{sid}D:P(A;;GA;;;{sid}){label}")
 }
 
 pub fn user_sid() -> io::Result<String> {
@@ -112,8 +136,7 @@ unsafe impl Sync for OwnerOnly {}
 
 impl OwnerOnly {
     pub fn new() -> io::Result<Self> {
-        let sid = user_sid()?;
-        let sddl = HSTRING::from(format!("O:{sid}D:P(A;;GA;;;{sid})"));
+        let sddl = HSTRING::from(owner_only_sddl(&user_sid()?, elevated()?));
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -140,5 +163,19 @@ impl OwnerOnly {
 impl Drop for OwnerOnly {
     fn drop(&mut self) {
         unsafe { LocalFree(Some(HLOCAL(self.descriptor.0))) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_elevated_owner_keeps_lower_integrity_writers_out() {
+        assert_eq!(owner_only_sddl("S-1-5-21-1", false), "O:S-1-5-21-1D:P(A;;GA;;;S-1-5-21-1)");
+        assert_eq!(
+            owner_only_sddl("S-1-5-21-1", true),
+            "O:S-1-5-21-1D:P(A;;GA;;;S-1-5-21-1)S:(ML;;NW;;;HI)"
+        );
     }
 }

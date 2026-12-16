@@ -452,7 +452,9 @@ async fn handle<S: AsyncRead + AsyncWrite>(
     let mut line = String::new();
 
     let mut reader = BufReader::new(r).take(QUESTION_CHARS as u64 * 4 + 64);
-    reader.read_line(&mut line).await?;
+    if reader.read_line(&mut line).await? == 0 {
+        return Ok(());
+    }
     if !allowed() {
         return Ok(());
     }
@@ -755,6 +757,23 @@ mod tests {
                 assert!(rx.try_recv().is_err(), "a refused request never reaches the core");
             }
         }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_client_that_leaves_without_a_word_is_not_checked_or_answered() {
+        let (ours, theirs) = tokio::io::duplex(1024);
+        let (tx, mut rx) = mpsc::channel::<Request>(4);
+        let checked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = checked.clone();
+        let served = tokio::spawn(handle(theirs, tx, move || {
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }));
+        drop(ours);
+        tokio::time::timeout(Duration::from_secs(2), served).await.unwrap().unwrap().unwrap();
+        assert!(!checked.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(rx.try_recv().is_err());
     }
 
     #[cfg(any(unix, windows))]
