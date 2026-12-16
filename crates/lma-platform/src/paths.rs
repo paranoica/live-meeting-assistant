@@ -8,6 +8,7 @@ pub struct Paths {
     data: Option<PathBuf>,
     state: Option<PathBuf>,
     runtime: Option<PathBuf>,
+    renamed_from_lma: bool,
 }
 
 fn absolute(value: Option<OsString>) -> Option<PathBuf> {
@@ -40,7 +41,14 @@ impl Paths {
             .or_else(|| home.as_ref().map(|h| h.join("AppData").join("Roaming")));
         let local = windows_absolute(get("LOCALAPPDATA"))
             .or_else(|| home.as_ref().map(|h| h.join("AppData").join("Local")));
-        Self { home: None, config: roaming, data: local.clone(), state: local, runtime: None }
+        Self {
+            home: None,
+            config: roaming,
+            data: local.clone(),
+            state: local,
+            runtime: None,
+            renamed_from_lma: false,
+        }
     }
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<OsString>) -> Self {
@@ -50,6 +58,7 @@ impl Paths {
             data: absolute(get("XDG_DATA_HOME")),
             state: absolute(get("XDG_STATE_HOME")),
             runtime: absolute(get("XDG_RUNTIME_DIR")),
+            renamed_from_lma: true,
         }
     }
 
@@ -78,13 +87,10 @@ impl Paths {
     }
 
     pub fn brand_bases(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = Vec::new();
-        for p in [self.config_home(), self.data_home(), self.state_home()].into_iter().flatten() {
-            if !out.contains(&p) {
-                out.push(p);
-            }
+        if !self.renamed_from_lma {
+            return Vec::new();
         }
-        out
+        [self.config_home(), self.data_home(), self.state_home()].into_iter().flatten().collect()
     }
 }
 
@@ -114,10 +120,7 @@ mod tests {
         assert_eq!(p.state_home(), Some(PathBuf::from(r"D:\Local")));
         assert_eq!(p.runtime_dir(), None);
         assert_eq!(p.user_bin(), None);
-        assert_eq!(
-            p.brand_bases(),
-            vec![PathBuf::from(r"C:\Users\u\AppData\Roaming"), PathBuf::from(r"D:\Local")]
-        );
+        assert_eq!(p.brand_bases(), Vec::<PathBuf>::new());
     }
 
     #[test]

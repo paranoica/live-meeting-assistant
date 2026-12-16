@@ -184,6 +184,10 @@ fn percent_decode(rest: &str) -> Option<Vec<u8>> {
 
 pub fn windows_path_from_uri(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
+    let rest = match rest.strip_prefix("//") {
+        Some(unc) => unc.strip_prefix('/').unwrap_or(unc),
+        None => rest,
+    };
     let (host, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, ""),
@@ -199,7 +203,8 @@ pub fn windows_path_from_uri(uri: &str) -> Option<String> {
         let tail = if b.len() == 3 { "\\" } else { &path[3..] };
         return Some(format!("{}{}", &path[1..3], tail.replace('/', "\\")));
     }
-    if path.len() <= 1 {
+    let named = host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c));
+    if !named || host.bytes().all(|c| c == b'.') || path.len() <= 1 {
         return None;
     }
     Some(format!("\\\\{host}{}", path.replace('/', "\\")))
@@ -422,6 +427,15 @@ mod tests {
         assert_eq!(w("file:///C:/a%2"), None);
         assert_eq!(w("file:///C:/a%FF"), None);
         assert_eq!(w("https://x/C:/y.pdf"), None);
+        assert_eq!(w("file:////srv/share/a.pdf").as_deref(), Some(r"\\srv\share\a.pdf"));
+        assert_eq!(w("file://///srv/share/a.pdf").as_deref(), Some(r"\\srv\share\a.pdf"));
+        assert_eq!(w("file://my-pc.lan/s/a.pdf").as_deref(), Some(r"\\my-pc.lan\s\a.pdf"));
+        assert_eq!(w("file://C:/x.pdf"), None);
+        assert_eq!(w("file://./pipe/foo"), None);
+        assert_eq!(w("file://../s/a"), None);
+        assert_eq!(w("file://%3F/C:/a"), None);
+        assert_eq!(w("file://a%2Fb/s/a"), None);
+        assert_eq!(w("file:////C:/x"), None);
     }
 
     #[cfg(unix)]

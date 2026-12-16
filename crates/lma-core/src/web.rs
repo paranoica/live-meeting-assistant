@@ -72,7 +72,7 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
 }
 
 fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
-    const VIRTUAL: [&str; 13] = [
+    const VIRTUAL: [&str; 12] = [
         "lo",
         "docker",
         "br-",
@@ -83,7 +83,6 @@ fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
         "wg",
         "tailscale",
         "zt",
-        "vEthernet",
         "VMware",
         "VirtualBox",
     ];
@@ -382,14 +381,16 @@ mod tests {
         let v = |n: &str, ip: [u8; 4]| (n.to_owned(), Ipv4Addr::from(ip));
         let ifaces = [
             v("lo", [127, 0, 0, 1]),
-            v("vEthernet (WSL (Hyper-V firewall))", [172, 20, 160, 1]),
-            v("vEthernet (Default Switch)", [172, 25, 0, 1]),
             v("VMware Network Adapter VMnet8", [192, 168, 56, 1]),
             v("VirtualBox Host-Only Network", [192, 168, 99, 1]),
             v("Ethernet", [10, 1, 2, 3]),
         ];
         assert_eq!(pick_lan(&ifaces), Some(Ipv4Addr::new(10, 1, 2, 3)));
-        assert_eq!(pick_lan(&ifaces[..5]), None);
+        assert_eq!(pick_lan(&ifaces[..3]), None);
+        assert_eq!(
+            pick_lan(&[v("vEthernet (External)", [192, 168, 1, 20])]),
+            Some(Ipv4Addr::new(192, 168, 1, 20))
+        );
         assert_eq!(pick_lan(&[v("Wi-Fi", [172, 20, 1, 5])]), Some(Ipv4Addr::new(172, 20, 1, 5)));
     }
 
