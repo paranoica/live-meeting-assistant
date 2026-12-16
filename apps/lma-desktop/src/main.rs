@@ -592,6 +592,17 @@ fn main() -> anyhow::Result<()> {
         b.with_app_id(app_id);
         b.build()
     };
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::ApplicationExt;
+        use tao::platform::unix::EventLoopWindowTargetExtUnix;
+        if event_loop.gtk_app().is_remote() {
+            eprintln!(
+                "lma-desktop: another LMA process holds the app id; if it is quitting, start again in a few seconds"
+            );
+            return Ok(());
+        }
+    }
     #[cfg(not(target_os = "linux"))]
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
