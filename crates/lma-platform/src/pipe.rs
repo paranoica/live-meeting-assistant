@@ -8,12 +8,12 @@ use windows::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, RevertToSelf,
     SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
-use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
+use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
 };
 use windows::core::{HSTRING, PWSTR};
 
@@ -32,7 +32,10 @@ impl Drop for Owned {
 fn sid_of(process: HANDLE) -> io::Result<String> {
     let mut token = HANDLE::default();
     unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.map_err(os)?;
-    let token = Owned(token);
+    token_sid(&Owned(token))
+}
+
+fn token_sid(token: &Owned) -> io::Result<String> {
     let mut len = 0u32;
     let _ = unsafe { GetTokenInformation(token.0, TokenUser, None, 0, &mut len) };
     if len == 0 {
@@ -59,18 +62,20 @@ pub fn user_sid() -> io::Result<String> {
     sid_of(unsafe { GetCurrentProcess() })
 }
 
-fn process_is_mine(pid: u32) -> bool {
-    let Ok(me) = user_sid() else { return false };
-    let Ok(p) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
-        return false;
-    };
-    let p = Owned(p);
-    sid_of(p.0).is_ok_and(|sid| sid == me)
+fn client_sid(pipe: RawHandle) -> io::Result<String> {
+    unsafe { ImpersonateNamedPipeClient(HANDLE(pipe)) }.map_err(os)?;
+    let mut token = HANDLE::default();
+    let opened = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token) };
+    if unsafe { RevertToSelf() }.is_err() {
+        std::process::abort();
+    }
+    opened.map_err(os)?;
+    token_sid(&Owned(token))
 }
 
 pub fn client_is_mine(pipe: RawHandle) -> bool {
-    let mut pid = 0u32;
-    unsafe { GetNamedPipeClientProcessId(HANDLE(pipe), &mut pid) }.is_ok() && process_is_mine(pid)
+    let Ok(me) = user_sid() else { return false };
+    client_sid(pipe).is_ok_and(|sid| sid == me)
 }
 
 pub fn owned_by_me(handle: RawHandle) -> bool {

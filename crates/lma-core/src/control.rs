@@ -341,13 +341,17 @@ pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
             tracing::warn!("command pipe connect: {e}");
             continue;
         }
-        if !lma_platform::pipe::client_is_mine(stream.as_raw_handle()) {
-            tracing::warn!("command pipe: refused a client of another user");
-            continue;
-        }
+        let pipe = stream.as_raw_handle() as usize;
+        let mine = move || {
+            let ok = lma_platform::pipe::client_is_mine(pipe as std::os::windows::io::RawHandle);
+            if !ok {
+                tracing::warn!("command pipe: refused a client of another user");
+            }
+            ok
+        };
         let tx = tx.clone();
         tokio::spawn(async move {
-            let _ = tokio::time::timeout(Duration::from_secs(5), handle(stream, tx)).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), handle(stream, tx, mine)).await;
         });
     }
 }
@@ -433,7 +437,7 @@ pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
         }
         let tx = tx.clone();
         tokio::spawn(async move {
-            let _ = tokio::time::timeout(Duration::from_secs(5), handle(stream, tx)).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), handle(stream, tx, || true)).await;
         });
     }
 }
@@ -442,12 +446,16 @@ pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
 async fn handle<S: AsyncRead + AsyncWrite>(
     stream: S,
     tx: mpsc::Sender<Request>,
+    allowed: impl FnOnce() -> bool,
 ) -> std::io::Result<()> {
     let (r, mut w) = tokio::io::split(stream);
     let mut line = String::new();
 
     let mut reader = BufReader::new(r).take(QUESTION_CHARS as u64 * 4 + 64);
     reader.read_line(&mut line).await?;
+    if !allowed() {
+        return Ok(());
+    }
     let reply = match Command::parse(&line) {
         Some(cmd) => {
             let (otx, orx) = oneshot::channel();
@@ -717,6 +725,36 @@ mod tests {
             let _ = std::fs::remove_file(&path);
         }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_client_refused_after_its_request_gets_no_reply_and_the_core_sees_nothing() {
+        for allowed in [false, true] {
+            let (ours, theirs) = tokio::io::duplex(1024);
+            let (tx, mut rx) = mpsc::channel::<Request>(4);
+            let served = tokio::spawn(handle(theirs, tx, move || allowed));
+            let (r, mut w) = tokio::io::split(ours);
+            w.write_all(b"quit\n").await.unwrap();
+            if allowed {
+                let (cmd, reply) = rx.recv().await.expect("an allowed client reaches the core");
+                assert_eq!(cmd, Command::Quit);
+                reply.send("ok bye".into()).unwrap();
+            }
+            tokio::time::timeout(Duration::from_secs(2), served)
+                .await
+                .expect("the server waited on the core for a refused client")
+                .unwrap()
+                .unwrap();
+            let mut answer = String::new();
+            BufReader::new(r).read_line(&mut answer).await.unwrap();
+            if allowed {
+                assert_eq!(answer, "ok bye\n");
+            } else {
+                assert_eq!(answer, "", "a refused client is told nothing");
+                assert!(rx.try_recv().is_err(), "a refused request never reaches the core");
+            }
+        }
     }
 
     #[cfg(any(unix, windows))]
