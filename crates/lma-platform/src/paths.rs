@@ -14,9 +14,33 @@ fn absolute(value: Option<OsString>) -> Option<PathBuf> {
     value.map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
+fn windows_absolute(value: Option<OsString>) -> Option<PathBuf> {
+    let v = value?;
+    let s = v.to_str()?;
+    let b = s.as_bytes();
+    let drive = b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b[2] == b'\\' || b[2] == b'/');
+    let unc = s.starts_with("\\\\") || s.starts_with("//");
+    (drive || unc).then(|| PathBuf::from(s))
+}
+
 impl Paths {
     pub fn current() -> Self {
+        #[cfg(windows)]
+        return Self::from_windows_lookup(|k| std::env::var_os(k));
+        #[cfg(not(windows))]
         Self::from_lookup(|k| std::env::var_os(k))
+    }
+
+    pub fn from_windows_lookup(get: impl Fn(&str) -> Option<OsString>) -> Self {
+        let home = windows_absolute(get("USERPROFILE"));
+        let roaming = windows_absolute(get("APPDATA"))
+            .or_else(|| home.as_ref().map(|h| h.join("AppData").join("Roaming")));
+        let local = windows_absolute(get("LOCALAPPDATA"))
+            .or_else(|| home.as_ref().map(|h| h.join("AppData").join("Local")));
+        Self { home: None, config: roaming, data: local.clone(), state: local, runtime: None }
     }
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<OsString>) -> Self {
@@ -54,6 +78,77 @@ impl Paths {
     }
 
     pub fn brand_bases(&self) -> Vec<PathBuf> {
-        [self.config_home(), self.data_home(), self.state_home()].into_iter().flatten().collect()
+        let mut out: Vec<PathBuf> = Vec::new();
+        for p in [self.config_home(), self.data_home(), self.state_home()].into_iter().flatten() {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn win(vars: &[(&str, &str)]) -> Paths {
+        let map: HashMap<String, OsString> =
+            vars.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
+        Paths::from_windows_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn paths_windows_layout() {
+        let p = win(&[
+            ("USERPROFILE", r"C:\Users\u"),
+            ("APPDATA", r"C:\Users\u\AppData\Roaming"),
+            ("LOCALAPPDATA", r"D:\Local"),
+            ("HOME", "/home/u"),
+            ("XDG_CONFIG_HOME", "/x/config"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+        ]);
+        assert_eq!(p.config_home(), Some(PathBuf::from(r"C:\Users\u\AppData\Roaming")));
+        assert_eq!(p.data_home(), Some(PathBuf::from(r"D:\Local")));
+        assert_eq!(p.state_home(), Some(PathBuf::from(r"D:\Local")));
+        assert_eq!(p.runtime_dir(), None);
+        assert_eq!(p.user_bin(), None);
+        assert_eq!(
+            p.brand_bases(),
+            vec![PathBuf::from(r"C:\Users\u\AppData\Roaming"), PathBuf::from(r"D:\Local")]
+        );
+    }
+
+    #[test]
+    fn paths_windows_falls_back_to_the_profile() {
+        let p =
+            win(&[("USERPROFILE", r"C:\Users\u"), ("APPDATA", "relative"), ("LOCALAPPDATA", "")]);
+        let home = PathBuf::from(r"C:\Users\u");
+        assert_eq!(p.config_home(), Some(home.join("AppData").join("Roaming")));
+        assert_eq!(p.data_home(), Some(home.join("AppData").join("Local")));
+        assert_eq!(win(&[("USERPROFILE", "u")]).config_home(), None);
+        assert_eq!(win(&[]), Paths::default());
+        assert_eq!(win(&[]).brand_bases(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn paths_windows_accepts_drive_and_unc_only() {
+        for ok in [r"C:\a", "c:/a", r"\\srv\share", "//srv/share"] {
+            assert_eq!(win(&[("APPDATA", ok)]).config_home(), Some(PathBuf::from(ok)), "{ok}");
+        }
+        for bad in ["", "C:", "C:a", r"\a", "/a", "a", "1:\\a"] {
+            assert_eq!(win(&[("APPDATA", bad)]).config_home(), None, "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn current_paths_on_windows_are_appdata() {
+        let p = Paths::current();
+        assert_eq!(p.config_home(), std::env::var_os("APPDATA").map(PathBuf::from));
+        assert_eq!(p.data_home(), std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
+        assert_eq!(p.runtime_dir(), None);
+        assert!(p.config_home().unwrap().is_absolute());
     }
 }

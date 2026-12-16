@@ -165,8 +165,7 @@ pub fn head(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
     format!("{}\n[…the rest is cut for length]", kept[..end].trim_end()).into()
 }
 
-pub fn from_uri(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
+fn percent_decode(rest: &str) -> Option<Vec<u8>> {
     let bytes = rest.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -180,13 +179,43 @@ pub fn from_uri(uri: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
+    Some(out)
+}
+
+pub fn windows_path_from_uri(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let path = String::from_utf8(percent_decode(path)?).ok()?;
+    let host = String::from_utf8(percent_decode(host)?).ok()?;
+    let b = path.as_bytes();
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        let drive = b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':';
+        if !drive || (b.len() > 3 && b[3] != b'/') {
+            return None;
+        }
+        let tail = if b.len() == 3 { "\\" } else { &path[3..] };
+        return Some(format!("{}{}", &path[1..3], tail.replace('/', "\\")));
+    }
+    if path.len() <= 1 {
+        return None;
+    }
+    Some(format!("\\\\{host}{}", path.replace('/', "\\")))
+}
+
+pub fn from_uri(uri: &str) -> Option<PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
+        let out = percent_decode(uri.strip_prefix("file://")?)?;
         Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
     }
-    #[cfg(not(unix))]
-    String::from_utf8(out).ok().map(PathBuf::from)
+    #[cfg(windows)]
+    return windows_path_from_uri(uri).map(PathBuf::from);
+    #[cfg(not(any(unix, windows)))]
+    String::from_utf8(percent_decode(uri.strip_prefix("file://")?)?).ok().map(PathBuf::from)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -318,12 +347,14 @@ mod tests {
         std::fs::write(&word, "PK").unwrap();
         let broken = d.join("broken.pdf");
         std::fs::write(&broken, "not a pdf").unwrap();
+        let missing = std::fs::read(d.join("gone.md")).unwrap_err().to_string();
+        let missing = missing.split(" (os error").next().unwrap().to_owned();
         for (src, says) in [
             (&blank, "no text"),
             (&binary, "not UTF-8"),
             (&word, ".docx is not supported"),
             (&broken, "pdftotext"),
-            (&d.join("gone.md"), "No such file"),
+            (&d.join("gone.md"), missing.as_str()),
         ] {
             let e = format!("{:#}", import(&d.join("s"), Doc::Cv, src).unwrap_err());
             assert!(e.contains(says), "{src:?}: {e}");
@@ -369,6 +400,31 @@ mod tests {
         assert_eq!(head("", 0), "");
     }
 
+    #[test]
+    fn a_windows_file_uri_becomes_a_drive_or_share_path() {
+        let w = windows_path_from_uri;
+        assert_eq!(
+            w("file:///C:/Users/me/%D0%9C%D0%BE%D0%B9%20CV.pdf").as_deref(),
+            Some(r"C:\Users\me\Мой CV.pdf")
+        );
+        assert_eq!(w("file:///d:/a.md").as_deref(), Some(r"d:\a.md"));
+        assert_eq!(w("file:///C:").as_deref(), Some(r"C:\"));
+        assert_eq!(w("file:///C:/").as_deref(), Some(r"C:\"));
+        assert_eq!(w("file://localhost/C:/x.txt").as_deref(), Some(r"C:\x.txt"));
+        assert_eq!(
+            w("file://server/share/dir/a.pdf").as_deref(),
+            Some(r"\\server\share\dir\a.pdf")
+        );
+        assert_eq!(w("file:///home/me/a.pdf"), None);
+        assert_eq!(w("file:///C:x"), None);
+        assert_eq!(w("file:///"), None);
+        assert_eq!(w("file://server"), None);
+        assert_eq!(w("file:///C:/a%2"), None);
+        assert_eq!(w("file:///C:/a%FF"), None);
+        assert_eq!(w("https://x/C:/y.pdf"), None);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_file_uri_becomes_its_path() {
         assert_eq!(

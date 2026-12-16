@@ -2166,6 +2166,7 @@ fn a_disabled_ollama_at_the_top_is_neither_warmed_nor_budgeted_for() {
     assert_eq!(after, None);
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn turning_ollama_off_stops_the_server_the_app_started() {
     let dir = std::env::temp_dir().join(format!("lma-off-{}", std::process::id()));
@@ -2216,6 +2217,7 @@ async fn turning_ollama_off_stops_the_server_the_app_started() {
     assert!(gone, "no Ollama left in the settings, so the app's own server is stopped");
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_asked_for_before_a_release_starts_nothing() {
     let dir = std::env::temp_dir().join(format!("lma-lease-{}", std::process::id()));

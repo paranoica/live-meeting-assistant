@@ -813,12 +813,14 @@ pub const EXAMPLE: &str = include_str!("../config.example.toml");
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     fn env_of(pairs: &[(&str, &str)]) -> Paths {
         let map: std::collections::HashMap<String, std::ffi::OsString> =
             pairs.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect();
         Paths::from_lookup(|k| map.get(k).cloned())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn paths_linux_byte_identical() {
         let home = env_of(&[("HOME", "/home/u"), ("XDG_RUNTIME_DIR", "/run/user/1000")]);

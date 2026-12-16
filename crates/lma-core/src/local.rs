@@ -713,6 +713,7 @@ pub(crate) mod tests {
         assert!(format!("{e:#}").contains("not on this computer"), "{e:#}");
     }
 
+    #[cfg(unix)]
     pub(crate) fn fake_serve(dir: &Path) -> Option<(std::path::PathBuf, String)> {
         if std::process::Command::new("python3").arg("--version").output().is_err() {
             return None;
@@ -734,6 +735,7 @@ pub(crate) mod tests {
         Some((exe, format!("http://127.0.0.1:{port}")))
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_release_waits_for_a_download_and_a_new_start_cancels_it() {
         let dir = std::env::temp_dir().join(format!("lma-pull-{}", std::process::id()));
@@ -791,6 +793,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn the_server_lma_started_outlives_the_thread_that_asked_and_comes_back_when_it_dies() {
         let dir = std::env::temp_dir().join(format!("lma-keep-{}", std::process::id()));
@@ -819,6 +822,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_start_that_never_answers_gives_up_and_leaves_nothing() {
         let dir = std::env::temp_dir().join(format!("lma-quiet-{}", std::process::id()));
