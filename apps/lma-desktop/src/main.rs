@@ -156,13 +156,26 @@ fn synth_env(name: &str) -> String {
     format!("LMA_CUSTOM_{tail}_{:016X}", h.finish())
 }
 
-fn session_dir(name: &str) -> Option<std::path::PathBuf> {
+fn plain_name(name: &str) -> bool {
+    let mut parts = std::path::Path::new(name).components();
+    !name.contains(['/', '\\', ':'])
+        && !name.ends_with(['.', ' '])
+        && matches!(parts.next(), Some(std::path::Component::Normal(_)))
+        && parts.next().is_none()
+}
+
+fn session_in(root: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains("..") {
+    if !plain_name(name) {
         return None;
     }
-    let dir = settings_bridge::sessions_root().join(name);
-    dir.is_dir().then_some(dir)
+    let dir = root.join(name);
+    let real = dir.canonicalize().ok()?;
+    (real.is_dir() && real.parent() == Some(root.canonicalize().ok()?.as_path())).then_some(dir)
+}
+
+fn session_dir(name: &str) -> Option<std::path::PathBuf> {
+    session_in(&settings_bridge::sessions_root(), name)
 }
 
 fn open_settings(
@@ -1352,7 +1365,8 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, synth_env, window_rects,
+        APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, plain_name, session_in,
+        synth_env, window_rects,
     };
     use lma_core::config::BRAND;
 
@@ -1384,6 +1398,61 @@ mod tests {
         assert_ne!(synth_env("my-llm"), synth_env("my_llm"));
         assert_ne!(synth_env("тест"), synth_env("прод"));
         assert_eq!(synth_env("local"), synth_env("local"));
+    }
+
+    #[test]
+    fn only_a_plain_folder_name_counts_as_a_session() {
+        for ok in ["2026-12-16_05-20-01", "a", "Встреча 1", "x.y", ".hidden"] {
+            assert!(plain_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "...",
+            "....",
+            ". .",
+            "a.",
+            "a ",
+            "../x",
+            "a/b",
+            "/etc",
+            r"C:\Users\me\Documents",
+            r"C:x",
+            r"\\host\share\d",
+            r"a\b",
+            r"\x",
+        ] {
+            assert!(!plain_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_session_is_a_real_folder_right_inside_the_sessions_folder() {
+        let base = std::env::temp_dir().join(format!("lma-sessions-{}", std::process::id()));
+        let root = base.join("sessions");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(root.join("2026-12-16_05-20-01")).unwrap();
+        std::fs::create_dir_all(base.join("elsewhere")).unwrap();
+        std::fs::write(root.join("notes.txt"), "x").unwrap();
+        assert_eq!(
+            session_in(&root, " 2026-12-16_05-20-01 "),
+            Some(root.join("2026-12-16_05-20-01"))
+        );
+        assert_eq!(session_in(&root, "missing"), None);
+        assert_eq!(session_in(&root, "notes.txt"), None, "a file is not a session");
+        assert_eq!(session_in(&root, ".."), None);
+        assert_eq!(session_in(&root, "../elsewhere"), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("elsewhere"), root.join("link")).unwrap();
+            assert_eq!(
+                session_in(&root, "link"),
+                None,
+                "a link out of the folder is not a session"
+            );
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
