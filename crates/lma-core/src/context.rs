@@ -215,8 +215,14 @@ fn run_bounded(mut cmd: Command, limit: std::time::Duration, max: u64) -> anyhow
     });
     let began = std::time::Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.into());
+            }
         }
         if began.elapsed() >= limit {
             let _ = child.kill();
