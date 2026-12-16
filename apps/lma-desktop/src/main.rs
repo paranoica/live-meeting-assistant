@@ -74,6 +74,7 @@ enum UserEvent {
     SettingsBenchResult(String),
     SettingsProfile(ProfileAction, String),
     SettingsPickDoc(String),
+    SettingsDocImported(String, Imported),
     SettingsConfigureKeys,
     SettingsSetupRefresh,
     SettingsSetupStatus(String),
@@ -162,6 +163,42 @@ fn plain_name(name: &str) -> bool {
         && !name.ends_with(['.', ' '])
         && matches!(parts.next(), Some(std::path::Component::Normal(_)))
         && parts.next().is_none()
+}
+
+type Imported = Option<(String, Result<usize, String>)>;
+
+struct Report<F: FnOnce(Imported)>(Option<F>);
+
+impl<F: FnOnce(Imported)> Report<F> {
+    fn send(mut self, r: Imported) {
+        if let Some(f) = self.0.take() {
+            f(r);
+        }
+    }
+}
+
+impl<F: FnOnce(Imported)> Drop for Report<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f(None);
+        }
+    }
+}
+
+fn import_in_background<F: FnOnce(Imported) + Send + 'static>(
+    dir: std::path::PathBuf,
+    doc: lma_core::context::Doc,
+    path: std::path::PathBuf,
+    report: Report<F>,
+) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let spawned = std::thread::Builder::new().name("lma-docs".into()).spawn(move || {
+        let res = lma_core::context::import(&dir, doc, &path).map_err(|e| format!("{e:#}"));
+        report.send(Some((name, res)));
+    });
+    if let Err(e) = spawned {
+        eprintln!("lma-desktop: document import thread: {e}");
+    }
 }
 
 fn session_in(root: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
@@ -708,6 +745,7 @@ fn main() -> anyhow::Result<()> {
     let mut ready = false;
     let mut pending: Vec<String> = Vec::new();
     let mut shown = Shown::START;
+    let mut importing = false;
     let mut opacity = init_opacity;
     let mut zoom = 1.0f64;
 
@@ -1214,51 +1252,65 @@ fn main() -> anyhow::Result<()> {
                     "client" => Some(Doc::Client),
                     _ => None,
                 };
-                if let Some(doc) = doc {
+                if let Some(doc) = doc
+                    && !importing
+                {
+                    importing = true;
                     let profile = Settings::load(&settings_path).profile.unwrap_or_default();
                     let dir = lma_core::context::dir_for(&profile);
-                    #[cfg(not(windows))]
-                    let picked = {
+                    let proxy = proxy.clone();
+                    let report = Report(Some(move |r: Imported| {
+                        let _ = proxy.send_event(UserEvent::SettingsDocImported(which, r));
+                    }));
+                    #[cfg(target_os = "linux")]
+                    {
                         let mut fd = rfd::AsyncFileDialog::new()
                             .add_filter("Документы", &["pdf", "txt", "md"]);
                         if let Some((w, _)) = &settings {
                             fd = fd.set_parent(w);
                         }
-                        rt.block_on(fd.pick_file()).map(|f| f.path().to_path_buf())
-                    };
-                    #[cfg(windows)]
-                    let picked = {
+                        rt.spawn(async move {
+                            match fd.pick_file().await {
+                                Some(f) => {
+                                    import_in_background(dir, doc, f.path().to_path_buf(), report)
+                                }
+                                None => report.send(None),
+                            }
+                        });
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
                         let mut fd =
                             rfd::FileDialog::new().add_filter("Документы", &["pdf", "txt", "md"]);
                         if let Some((w, _)) = &settings {
                             fd = fd.set_parent(w);
                         }
-                        fd.pick_file()
+                        match fd.pick_file() {
+                            Some(path) => import_in_background(dir, doc, path, report),
+                            None => report.send(None),
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsDocImported(which, imported)) => {
+                importing = false;
+                if let Some((name, res)) = imported {
+                    let _ = settings_tx.try_send(Settings::load(&settings_path));
+                    let (ok, chars) = match res {
+                        Ok(n) => (true, n),
+                        Err(e) => {
+                            eprintln!("lma-desktop: document not imported: {e}");
+                            (false, 0)
+                        }
                     };
-                    if let Some(path) = picked {
-                        let res = lma_core::context::import(&dir, doc, &path);
-                        let _ = settings_tx.try_send(Settings::load(&settings_path));
-                        let name = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        let (ok, chars) = match res {
-                            Ok(n) => (true, n),
-                            Err(e) => {
-                                eprintln!("lma-desktop: document not imported: {e:#}");
-                                (false, 0)
-                            }
-                        };
-                        if let Some((_, wv)) = &settings {
-                            let payload = serde_json::json!({ "doc": which, "ok": ok, "chars": chars, "name": name })
-                                .to_string();
-                            let _ = wv
-                                .evaluate_script(&format!("window.__lmaSettings.docStatus({payload})"));
-                            if ok {
-                                let p = settings_bridge::system_preview_json(&base_ui, &settings_path);
-                                let _ = wv
-                                    .evaluate_script(&format!("window.__lmaSettings.preview({p})"));
-                            }
+                    if let Some((_, wv)) = &settings {
+                        let payload = serde_json::json!({ "doc": which, "ok": ok, "chars": chars, "name": name })
+                            .to_string();
+                        let _ =
+                            wv.evaluate_script(&format!("window.__lmaSettings.docStatus({payload})"));
+                        if ok {
+                            let p = settings_bridge::system_preview_json(&base_ui, &settings_path);
+                            let _ = wv.evaluate_script(&format!("window.__lmaSettings.preview({p})"));
                         }
                     }
                 }
@@ -1387,8 +1439,8 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_ID_DEV, Shown, clamp_monitor, monitor_title, next_monitor, plain_name,
-        session_in, synth_env, window_rects,
+        APP_ID, APP_ID_DEV, Report, Shown, clamp_monitor, import_in_background, monitor_title,
+        next_monitor, plain_name, session_in, synth_env, window_rects,
     };
     use lma_core::config::BRAND;
 
@@ -1447,6 +1499,69 @@ mod tests {
         ] {
             assert!(!plain_name(bad), "{bad}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_document_import_returns_at_once_and_reports_when_the_file_is_read() {
+        use std::io::Write;
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::env::temp_dir().join(format!("lma-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("Резюме.md");
+        let c = std::ffi::CString::new(src.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let store = root.join("store");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (returned_tx, returned) = std::sync::mpsc::channel();
+        let (st, sr) = (store.clone(), src.clone());
+        std::thread::spawn(move || {
+            import_in_background(
+                st,
+                lma_core::context::Doc::Cv,
+                sr,
+                Report(Some(move |r| {
+                    let _ = tx.send(r);
+                })),
+            );
+            let _ = returned_tx.send(());
+        });
+        let quick = returned.recv_timeout(std::time::Duration::from_secs(2));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&src)
+            .unwrap()
+            .write_all(b"Go, 6 years\n")
+            .unwrap();
+        assert!(quick.is_ok(), "the import held the caller until the file was read");
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(got, Some(("Резюме.md".into(), Ok("Go, 6 years".chars().count()))));
+        assert_eq!(lma_core::context::load(&store).cv, "Go, 6 years");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_or_lost_import_still_lets_the_picker_work_again() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let missing = std::env::temp_dir().join(format!("lma-no-such-{}.md", std::process::id()));
+        let t = tx.clone();
+        import_in_background(
+            std::env::temp_dir().join("lma-import-unused"),
+            lma_core::context::Doc::Client,
+            missing,
+            Report(Some(move |r| {
+                let _ = t.send(r);
+            })),
+        );
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let (name, res) = got.expect("a failed import is reported, not dropped");
+        assert!(name.starts_with("lma-no-such-"), "{name}");
+        assert!(res.is_err());
+        drop(Report(Some(move |r| {
+            let _ = tx.send(r);
+        })));
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), None);
     }
 
     #[test]
