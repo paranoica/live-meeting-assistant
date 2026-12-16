@@ -194,14 +194,16 @@ pub async fn core(
             let notes = labels.clone();
             let failed = labels.clone();
             let bound = move |map| labels.set_hotkeys(map);
-            let waiting = move |on: bool| notes.hotkeys_note(on.then_some(HOTKEYS_WAITING));
+            let (waiting_note, denied_note, failed_note) =
+                hotkey_notes(crate::desktop::Desktop::current());
+            let waiting = move |on: bool| notes.hotkeys_note(on.then_some(waiting_note));
             if let Err(e) =
                 portal::run_shortcuts(conn, bound, waiting, tx, configure_rx, wish_rx).await
             {
                 tracing::warn!(
-                    "global shortcuts unavailable ({e:#}); bind a GNOME custom shortcut to `lma ask`"
+                    "global shortcuts unavailable ({e:#}); bind a desktop shortcut to `lma ask`"
                 );
-                let note = if portal::denied(&e) { HOTKEYS_DENIED } else { HOTKEYS_FAILED };
+                let note = if portal::denied(&e) { denied_note } else { failed_note };
                 failed.hotkeys_note(Some(note));
             }
         });
@@ -511,6 +513,20 @@ const HOTKEYS_WAITING: &str =
 const HOTKEYS_DENIED: &str =
     "Хоткеи не привязаны: окно GNOME отклонено, перезапустите приложение и нажмите «Добавить»";
 const HOTKEYS_FAILED: &str = "Хоткеи не работают: портал GNOME их не держит, подробности в журнале";
+const HOTKEYS_WAITING_ANY: &str =
+    "Хоткеи ждут подтверждения: найдите окно запроса сочетаний клавиш";
+const HOTKEYS_DENIED_ANY: &str =
+    "Хоткеи не привязаны: запрос сочетаний отклонён, перезапустите приложение и подтвердите его";
+const HOTKEYS_FAILED_ANY: &str =
+    "Хоткеи не работают: портал рабочего стола их не держит, подробности в журнале";
+
+fn hotkey_notes(desktop: crate::desktop::Desktop) -> (&'static str, &'static str, &'static str) {
+    if desktop == crate::desktop::Desktop::Gnome {
+        (HOTKEYS_WAITING, HOTKEYS_DENIED, HOTKEYS_FAILED)
+    } else {
+        (HOTKEYS_WAITING_ANY, HOTKEYS_DENIED_ANY, HOTKEYS_FAILED_ANY)
+    }
+}
 const NOTHING_SAID: &str = "nothing was said yet: no summary";
 const LOCAL_UNAVAILABLE: &str = "local model unavailable";
 

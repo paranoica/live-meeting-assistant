@@ -11,6 +11,7 @@ use futures_util::StreamExt;
 use tokio::sync::{mpsc, watch};
 
 use crate::control::Command;
+use crate::desktop::Desktop;
 pub use crate::shortcuts::{APP_ID, Shortcut, Wish};
 
 const LEGACY_APP_ID: &str = "io.github.paranoica.Lma";
@@ -136,13 +137,45 @@ pub async fn connect() -> anyhow::Result<Portal> {
     Ok(Portal::start(conn, PORTAL_WAIT))
 }
 
+const REGISTER_TRIES: u32 = 3;
+const REGISTER_GAP: std::time::Duration = std::time::Duration::from_millis(500);
+const REGISTER_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
 async fn register(conn: &zbus::Connection) {
-    let result = match APP_ID.try_into() {
-        Ok(id) => ashpd::register_host_app_with_connection(conn.clone(), id).await,
-        Err(e) => Err(e),
+    let id: ashpd::AppID = match APP_ID.try_into() {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!("portal host registration failed: {e}");
+            return;
+        }
     };
-    if let Err(e) = result {
-        tracing::warn!("portal host registration failed (older portal?): {e}");
+    let began = std::time::Instant::now();
+    for attempt in 1..=REGISTER_TRIES {
+        match ashpd::register_host_app_with_connection(conn.clone(), id.clone()).await {
+            Ok(()) => return,
+            Err(e)
+                if attempt < REGISTER_TRIES
+                    && worth_retrying(&e)
+                    && began.elapsed() + REGISTER_GAP <= REGISTER_RETRY_WINDOW =>
+            {
+                tracing::debug!("portal host registration failed, retrying: {e}");
+                tokio::time::sleep(REGISTER_GAP).await;
+            }
+            Err(e) => {
+                tracing::warn!("portal host registration failed (older portal?): {e}");
+                return;
+            }
+        }
+    }
+}
+
+fn worth_retrying(e: &ashpd::Error) -> bool {
+    match e {
+        ashpd::Error::Portal(ashpd::PortalError::Failed(_)) => true,
+        ashpd::Error::Zbus(zbus::Error::MethodError(name, ..)) => {
+            name.as_str() == "org.freedesktop.portal.Error.Failed"
+        }
+        _ => false,
     }
 }
 
@@ -169,7 +202,31 @@ pub async fn run_shortcuts(
 ) -> anyhow::Result<()> {
     let store = |list: &[Shortcut]| crate::gnome_keys::store_global(APP_ID, list);
     let channels = (tx, configure, wish);
-    shortcuts_loop(connection, store, bound_to, waiting, APPROVAL_WAIT, channels).await
+    let desktop = Desktop::current();
+    shortcuts_loop(connection, desktop, store, bound_to, waiting, APPROVAL_WAIT, channels).await
+}
+
+pub(crate) fn preferred_trigger(desktop: Desktop, accel: &str) -> String {
+    if desktop == Desktop::Gnome {
+        return accel.to_owned();
+    }
+    let mut parts = Vec::new();
+    let mut rest = accel.trim();
+    while let Some(after) = rest.strip_prefix('<') {
+        let Some(end) = after.find('>') else { break };
+        parts.push(match after[..end].to_ascii_lowercase().as_str() {
+            "control" | "ctrl" | "primary" => "CTRL".to_owned(),
+            "alt" | "mod1" => "ALT".to_owned(),
+            "shift" => "SHIFT".to_owned(),
+            "super" | "mod4" | "meta" | "hyper" => "LOGO".to_owned(),
+            other => other.to_ascii_uppercase(),
+        });
+        rest = &after[end + 1..];
+    }
+    if !rest.is_empty() {
+        parts.push(rest.to_owned());
+    }
+    parts.join("+")
 }
 
 fn rebind_entries(
@@ -221,6 +278,7 @@ type Channels = (mpsc::Sender<Command>, mpsc::Receiver<()>, watch::Receiver<Wish
 
 async fn shortcuts_loop(
     connection: Portal,
+    desktop: Desktop,
     store: impl Fn(&[Shortcut]) -> anyhow::Result<()>,
     bound_to: impl Fn(BTreeMap<String, String>),
     waiting: impl Fn(bool),
@@ -229,7 +287,8 @@ async fn shortcuts_loop(
 ) -> anyhow::Result<()> {
     connection.registered().await?;
     let Wish { mut shortcuts, mut suspended } = wish.borrow_and_update().clone();
-    if let Err(e) = store(&shortcuts) {
+    let gnome = desktop == Desktop::Gnome;
+    if gnome && let Err(e) = store(&shortcuts) {
         tracing::warn!("could not store the shortcuts for GNOME: {e:#}");
     }
     let conn = connection.conn.clone();
@@ -237,7 +296,10 @@ async fn shortcuts_loop(
     let wanted: Vec<NewShortcut> = shortcuts
         .iter()
         .filter(|s| !s.trigger.is_empty())
-        .map(|s| NewShortcut::new(s.id, s.description).preferred_trigger(s.trigger.as_str()))
+        .map(|s| {
+            let trigger = preferred_trigger(desktop, &s.trigger);
+            NewShortcut::new(s.id, s.description).preferred_trigger(trigger.as_str())
+        })
         .collect();
     let bind = async {
         let session = portal.create_session(Default::default()).await?;
@@ -251,7 +313,7 @@ async fn shortcuts_loop(
     let (session, bound) = match tokio::time::timeout(approval_wait, &mut bind).await {
         Ok(result) => result?,
         Err(_) => {
-            tracing::info!("waiting for GNOME to approve the shortcuts");
+            tracing::info!("waiting for the desktop to approve the shortcuts");
             waiting(true);
             let result = bind.await;
             waiting(false);
@@ -267,7 +329,10 @@ async fn shortcuts_loop(
         labels
     };
     bound_to(labels(bound.shortcuts()));
-    if suspended && let Err(e) = push_rebind(&conn, &shortcuts, true).await {
+    if gnome
+        && suspended
+        && let Err(e) = push_rebind(&conn, &shortcuts, true).await
+    {
         tracing::warn!("GNOME did not release the shortcuts: {e:#}");
     }
     let mut activated = portal.receive_activated().await?;
@@ -299,21 +364,21 @@ async fn shortcuts_loop(
             Some(()) = configure.recv() => {
                 let options = ConfigureShortcutsOptions::default();
                 if let Err(e) = portal.configure_shortcuts(&session, None, options).await {
-                    tracing::warn!("cannot open GNOME's shortcut settings: {e}");
+                    tracing::warn!("cannot open the desktop's shortcut settings: {e}");
                 }
             }
             Ok(()) = wish.changed() => {
                 let next = wish.borrow_and_update().clone();
                 let new_keys = triggers(&next.shortcuts) != triggers(&shortcuts);
                 if new_keys {
-                    if let Err(e) = store(&next.shortcuts) {
+                    if gnome && let Err(e) = store(&next.shortcuts) {
                         tracing::warn!("could not store the shortcuts for GNOME: {e:#}");
                     }
                     shortcuts = next.shortcuts;
                 }
                 if new_keys || next.suspended != suspended {
                     suspended = next.suspended;
-                    if let Err(e) = push_rebind(&conn, &shortcuts, suspended).await {
+                    if gnome && let Err(e) = push_rebind(&conn, &shortcuts, suspended).await {
                         tracing::warn!("GNOME did not take the shortcuts: {e:#}");
                     }
                 }
@@ -475,7 +540,10 @@ mod tests {
         After(std::time::Duration),
         Never,
         Fail(std::time::Duration),
+        Refuse(&'static str, std::time::Duration),
     }
+
+    const PORTAL_FAILED: &str = "org.freedesktop.portal.Error.Failed";
 
     struct PrivateBus {
         daemon: std::process::Child,
@@ -536,6 +604,12 @@ mod tests {
                             tokio::spawn(async move {
                                 tokio::time::sleep(delay).await;
                                 let _ = conn.reply(&msg.header(), &()).await;
+                            });
+                        }
+                        Answer::Refuse(name, delay) => {
+                            tokio::spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                let _ = conn.reply_error(&msg.header(), name, &"refused").await;
                             });
                         }
                         Answer::Fail(delay) => {
@@ -627,6 +701,7 @@ mod tests {
 
         let run = tokio::spawn(shortcuts_loop(
             portal,
+            Desktop::Gnome,
             no_store,
             |_| {},
             |_| {},
@@ -655,7 +730,7 @@ mod tests {
         let waiting = move |on| record.lock().unwrap().push(on);
         let no_store = |_: &[Shortcut]| anyhow::Ok(());
         let (chans, _keep) = channels(vec![]);
-        let run = shortcuts_loop(portal, no_store, |_| {}, waiting, STALL, chans);
+        let run = shortcuts_loop(portal, Desktop::Gnome, no_store, |_| {}, waiting, STALL, chans);
         let _ = tokio::time::timeout(STALL * 4, run).await;
         let signals = seen.lock().unwrap().clone();
         Some(signals)
@@ -803,6 +878,267 @@ mod tests {
         assert!(keys(paused).iter().all(|(_, _, k)| k.is_empty()), "a capture frees every key");
     }
 
+    #[test]
+    fn gnome_gets_its_own_accelerators_and_other_desktops_the_shortcuts_spec() {
+        assert_eq!(preferred_trigger(Desktop::Gnome, "<Control><Alt>space"), "<Control><Alt>space");
+        assert_eq!(preferred_trigger(Desktop::Kde, "<Control><Alt>space"), "CTRL+ALT+space");
+        assert_eq!(preferred_trigger(Desktop::Other, "<Primary><Shift>F2"), "CTRL+SHIFT+F2");
+        assert_eq!(preferred_trigger(Desktop::Hyprland, "<Super>a"), "LOGO+a");
+        assert_eq!(preferred_trigger(Desktop::Kde, "<Control><Alt>comma"), "CTRL+ALT+comma");
+        assert_eq!(preferred_trigger(Desktop::Kde, "F9"), "F9");
+        assert_eq!(preferred_trigger(Desktop::Kde, ""), "");
+    }
+
+    #[tokio::test]
+    async fn outside_gnome_the_keys_are_not_written_to_gnome_settings() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let calls = bus.fake_portal(|_, _| NOW).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let log = calls.clone();
+        let store = move |_: &[Shortcut]| {
+            log.lock().unwrap().push("store".to_owned());
+            anyhow::Ok(())
+        };
+        let (chans, _keep) = channels(sample());
+        let run =
+            tokio::spawn(shortcuts_loop(portal, Desktop::Kde, store, |_| {}, |_| {}, STALL, chans));
+        let deadline = std::time::Instant::now() + STALL * 20;
+        while called(&calls, "CreateSession").is_none() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        run.abort();
+
+        assert!(called(&calls, "CreateSession").is_some(), "got {:?}", calls.lock().unwrap());
+        assert!(called(&calls, "store").is_none(), "stored on KDE: {:?}", calls.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_registration_refused_at_first_is_tried_again() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let refusals = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1));
+        let left = refusals.clone();
+        let calls = bus
+            .fake_portal(move |member, _| {
+                let first = member == "Register"
+                    && left
+                        .fetch_update(
+                            std::sync::atomic::Ordering::SeqCst,
+                            std::sync::atomic::Ordering::SeqCst,
+                            |n| n.checked_sub(1),
+                        )
+                        .is_ok();
+                if first { Answer::Refuse(PORTAL_FAILED, std::time::Duration::ZERO) } else { NOW }
+            })
+            .await;
+        let portal = Portal::start(bus.connect().await, std::time::Duration::from_secs(30));
+
+        assert!(portal.usable().await);
+        let registers = calls.lock().unwrap().iter().filter(|m| *m == "Register").count();
+        assert_eq!(registers, 2, "got {:?}", calls.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_portal_that_keeps_refusing_is_asked_a_bounded_number_of_times() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        let calls = bus
+            .fake_portal(|member, _| {
+                if member == "Register" {
+                    Answer::Refuse(PORTAL_FAILED, std::time::Duration::ZERO)
+                } else {
+                    NOW
+                }
+            })
+            .await;
+        let portal = Portal::start(bus.connect().await, std::time::Duration::from_secs(30));
+
+        assert!(portal.usable().await, "a refusal still ends the registration");
+        let registers = calls.lock().unwrap().iter().filter(|m| *m == "Register").count();
+        assert_eq!(registers, REGISTER_TRIES as usize, "got {:?}", calls.lock().unwrap());
+    }
+
+    async fn registers_sent(answer: impl Fn(&str, &str) -> Answer + Send + 'static) -> usize {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return usize::MAX;
+        };
+        let calls = bus.fake_portal(answer).await;
+        let portal = Portal::start(bus.connect().await, std::time::Duration::from_secs(30));
+        assert!(portal.usable().await, "a refusal still ends the registration");
+        calls.lock().unwrap().iter().filter(|m| *m == "Register").count()
+    }
+
+    #[tokio::test]
+    async fn a_portal_without_the_registry_is_not_asked_again() {
+        let unknown = "org.freedesktop.DBus.Error.UnknownMethod";
+        let sent = registers_sent(move |member, _| {
+            if member == "Register" {
+                Answer::Refuse(unknown, std::time::Duration::ZERO)
+            } else {
+                NOW
+            }
+        })
+        .await;
+        assert!(sent == 1 || sent == usize::MAX, "sent {sent}");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_came_late_is_not_retried_past_the_window() {
+        let late = REGISTER_RETRY_WINDOW - REGISTER_GAP + std::time::Duration::from_millis(100);
+        let sent = registers_sent(move |member, _| {
+            if member == "Register" { Answer::Refuse(PORTAL_FAILED, late) } else { NOW }
+        })
+        .await;
+        assert!(sent == 1 || sent == usize::MAX, "sent {sent}");
+    }
+
+    type Options = std::collections::HashMap<String, zbus::zvariant::OwnedValue>;
+
+    async fn fake_shortcuts_portal(bus: &PrivateBus) -> std::sync::Arc<Mutex<Vec<String>>> {
+        use zbus::zvariant::{ObjectPath, Value};
+        let conn = bus.connect().await;
+        conn.request_name("org.freedesktop.portal.Desktop").await.unwrap();
+        conn.request_name(REBIND_SERVICE).await.unwrap();
+        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        tokio::spawn(async move {
+            let mut stream = zbus::MessageStream::from(&conn);
+            while let Some(Ok(msg)) = stream.next().await {
+                if msg.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = msg.header();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                let sender = header
+                    .sender()
+                    .map(|s| s.trim_start_matches(':').replace('.', "_"))
+                    .unwrap_or_default();
+                let field = |o: &Options, key: &str| {
+                    o.get(key)
+                        .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
+                        .unwrap_or_default()
+                };
+                let token = |o: &Options| field(o, "handle_token");
+                let request = |token: String| {
+                    format!("/org/freedesktop/portal/desktop/request/{sender}/{token}")
+                };
+                let mut results: std::collections::HashMap<&str, Value> = Default::default();
+                let path = match member.as_str() {
+                    "CreateSession" => {
+                        let (options,): (Options,) = msg.body().deserialize().unwrap();
+                        let session = format!(
+                            "/org/freedesktop/portal/desktop/session/{sender}/{}",
+                            field(&options, "session_handle_token")
+                        );
+                        results.insert("session_handle", Value::from(session));
+                        Some(request(token(&options)))
+                    }
+                    "BindShortcuts" => {
+                        type Body = (
+                            zbus::zvariant::OwnedObjectPath,
+                            Vec<(String, Options)>,
+                            String,
+                            Options,
+                        );
+                        let (_, list, _, options): Body = msg.body().deserialize().unwrap();
+                        for (id, o) in &list {
+                            let trigger = o
+                                .get("preferred_trigger")
+                                .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
+                                .unwrap_or_default();
+                            seen.lock().unwrap().push(format!("bind {id} {trigger}"));
+                        }
+                        Some(request(token(&options)))
+                    }
+                    other => {
+                        seen.lock().unwrap().push(other.to_owned());
+                        None
+                    }
+                };
+                match path {
+                    Some(path) => {
+                        let object = ObjectPath::try_from(path.as_str()).unwrap();
+                        let _ = conn.reply(&header, &object).await;
+                        let _ = conn
+                            .emit_signal(
+                                header.sender().map(|n| n.as_str()),
+                                object,
+                                "org.freedesktop.portal.Request",
+                                "Response",
+                                &(0u32, results),
+                            )
+                            .await;
+                    }
+                    None => {
+                        let _ = conn.reply(&header, &()).await;
+                    }
+                }
+            }
+        });
+        calls
+    }
+
+    async fn run_until(
+        desktop: Desktop,
+        suspended: bool,
+        done: impl Fn(&[String]) -> bool,
+    ) -> Option<Vec<String>> {
+        let bus = PrivateBus::start()?;
+        let calls = fake_shortcuts_portal(&bus).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let (chans, keep) = channels(sample());
+        keep.2.send_replace(Wish { shortcuts: sample(), suspended });
+        let no_store = |_: &[Shortcut]| anyhow::Ok(());
+        let run =
+            tokio::spawn(shortcuts_loop(portal, desktop, no_store, |_| {}, |_| {}, STALL, chans));
+        let deadline = std::time::Instant::now() + STALL * 20;
+        while !done(&calls.lock().unwrap()) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(STALL).await;
+        run.abort();
+        drop(keep);
+        let got = calls.lock().unwrap().clone();
+        Some(got)
+    }
+
+    fn bound(calls: &[String]) -> Vec<&str> {
+        calls.iter().filter(|c| c.starts_with("bind ")).map(String::as_str).collect()
+    }
+
+    #[tokio::test]
+    async fn the_portal_is_asked_for_each_desktops_own_key_form() {
+        let any_bind = |c: &[String]| !bound(c).is_empty();
+        let Some(kde) = run_until(Desktop::Kde, false, any_bind).await else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(bound(&kde), vec!["bind ask CTRL+ALT+space"], "{kde:?}");
+        let gnome = run_until(Desktop::Gnome, false, any_bind).await.unwrap();
+        assert_eq!(bound(&gnome), vec!["bind ask <Control><Alt>space"], "{gnome:?}");
+    }
+
+    #[tokio::test]
+    async fn paused_keys_are_handed_back_through_gnome_only_on_gnome() {
+        let rebound = |c: &[String]| c.iter().any(|m| m == "RebindShortcuts");
+        let Some(gnome) = run_until(Desktop::Gnome, true, rebound).await else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert!(rebound(&gnome), "GNOME was not asked: {gnome:?}");
+        let kde = run_until(Desktop::Kde, true, rebound).await.unwrap();
+        assert!(!bound(&kde).is_empty(), "the binding never ran: {kde:?}");
+        assert!(!rebound(&kde), "GNOME's rebind was called on KDE: {kde:?}");
+    }
+
     #[tokio::test]
     async fn the_keys_are_stored_before_gnome_is_asked_so_no_dialog_opens() {
         let Some(bus) = PrivateBus::start() else {
@@ -820,7 +1156,15 @@ mod tests {
             anyhow::Ok(())
         };
         let (chans, _keep) = channels(sample());
-        let run = tokio::spawn(shortcuts_loop(portal, store, |_| {}, |_| {}, STALL, chans));
+        let run = tokio::spawn(shortcuts_loop(
+            portal,
+            Desktop::Gnome,
+            store,
+            |_| {},
+            |_| {},
+            STALL,
+            chans,
+        ));
         let deadline = std::time::Instant::now() + STALL * 20;
         while called(&calls, "CreateSession").is_none() && std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;

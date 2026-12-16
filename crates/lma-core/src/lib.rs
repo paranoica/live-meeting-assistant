@@ -3,6 +3,7 @@ pub mod audio;
 pub mod bench;
 pub mod config;
 pub mod context;
+pub mod desktop;
 pub mod control;
 pub mod diar;
 pub mod gnome_keys;

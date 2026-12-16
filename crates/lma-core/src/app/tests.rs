@@ -2377,3 +2377,19 @@ async fn a_lone_shot_without_hiding_sends_nothing_to_the_shell() {
     drop(ui);
     assert!(rx.recv().await.is_none());
 }
+
+#[test]
+fn hotkey_notes_send_the_user_to_gnome_only_on_gnome() {
+    use crate::desktop::Desktop;
+    let (waiting, denied, failed) = hotkey_notes(Desktop::Gnome);
+    assert!([waiting, denied, failed].iter().all(|n| n.contains("GNOME")));
+    for desktop in [Desktop::Kde, Desktop::Hyprland, Desktop::Other] {
+        let (waiting, denied, failed) = hotkey_notes(desktop);
+        assert!(
+            [waiting, denied, failed]
+                .iter()
+                .all(|n| !n.contains("GNOME") && n.starts_with("Хоткеи")),
+            "{desktop:?}"
+        );
+    }
+}
