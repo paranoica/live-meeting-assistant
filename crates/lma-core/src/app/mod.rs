@@ -33,6 +33,7 @@ pub enum ShellEvent {
     OpenSettings,
     OpenSetup,
     OpenQuestion,
+    Serving,
     Quit,
 }
 
@@ -112,6 +113,9 @@ pub async fn core(
     let listener = control::bind(&sock).await?;
     let (req_tx, mut req_rx) = mpsc::channel::<control::Request>(16);
     let mut serving = control::Serving::start(listener, &sock, req_tx);
+    if let Some(shell) = &shell {
+        let _ = shell.send(ShellEvent::Serving);
+    }
 
     let vars: Vec<String> =
         cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();

@@ -474,6 +474,8 @@ const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 fn exit_now() -> ! {
     lma_core::local::unload_all_blocking();
     #[cfg(target_os = "linux")]
+    lma_core::kwin::unload_blocking();
+    #[cfg(target_os = "linux")]
     unsafe {
         libc::_exit(0)
     }
@@ -1354,6 +1356,17 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
                 ShellEvent::Quit => exit_now(),
+                ShellEvent::Serving => {
+                    #[cfg(target_os = "linux")]
+                    if lma_core::desktop::Desktop::current() == lma_core::desktop::Desktop::Kde {
+                        let app_id = if stealth { APP_ID } else { APP_ID_DEV };
+                        rt.spawn(async move {
+                            if let Err(e) = lma_core::kwin::install(app_id, stealth).await {
+                                eprintln!("lma-desktop: KDE: {e:#}");
+                            }
+                        });
+                    }
+                }
                 ShellEvent::OpenQuestion => {
                     shown = shown.after(&e);
                     if shown.visible() {

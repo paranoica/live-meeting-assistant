@@ -9,6 +9,8 @@ pub mod diar;
 pub mod gnome_keys;
 pub mod hub;
 pub mod i18n;
+#[cfg(target_os = "linux")]
+pub mod kwin;
 pub mod llm;
 pub mod local;
 pub mod md;
