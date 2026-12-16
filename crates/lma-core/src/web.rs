@@ -72,8 +72,21 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
 }
 
 fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
-    const VIRTUAL: [&str; 10] =
-        ["lo", "docker", "br-", "veth", "virbr", "tun", "utun", "wg", "tailscale", "zt"];
+    const VIRTUAL: [&str; 13] = [
+        "lo",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "tun",
+        "utun",
+        "wg",
+        "tailscale",
+        "zt",
+        "vEthernet",
+        "VMware",
+        "VirtualBox",
+    ];
     ifaces
         .iter()
         .filter(|(name, _)| !VIRTUAL.iter().any(|v| name.starts_with(v)))
@@ -362,6 +375,22 @@ mod tests {
         assert_eq!(pick_lan(&[v("eth0", [172, 31, 255, 1])]), Some(Ipv4Addr::new(172, 31, 255, 1)));
         assert_eq!(pick_lan(&[v("eth0", [172, 32, 0, 1])]), None);
         assert_eq!(pick_lan(&[]), None);
+    }
+
+    #[test]
+    fn lan_pick_skips_windows_virtual_adapters() {
+        let v = |n: &str, ip: [u8; 4]| (n.to_owned(), Ipv4Addr::from(ip));
+        let ifaces = [
+            v("lo", [127, 0, 0, 1]),
+            v("vEthernet (WSL (Hyper-V firewall))", [172, 20, 160, 1]),
+            v("vEthernet (Default Switch)", [172, 25, 0, 1]),
+            v("VMware Network Adapter VMnet8", [192, 168, 56, 1]),
+            v("VirtualBox Host-Only Network", [192, 168, 99, 1]),
+            v("Ethernet", [10, 1, 2, 3]),
+        ];
+        assert_eq!(pick_lan(&ifaces), Some(Ipv4Addr::new(10, 1, 2, 3)));
+        assert_eq!(pick_lan(&ifaces[..5]), None);
+        assert_eq!(pick_lan(&[v("Wi-Fi", [172, 20, 1, 5])]), Some(Ipv4Addr::new(172, 20, 1, 5)));
     }
 
     #[test]
