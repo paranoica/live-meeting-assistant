@@ -31,7 +31,9 @@ impl Paths {
     pub fn current() -> Self {
         #[cfg(windows)]
         return Self::from_windows_lookup(|k| std::env::var_os(k));
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        return Self::from_macos_lookup(|k| std::env::var_os(k));
+        #[cfg(not(any(windows, target_os = "macos")))]
         Self::from_lookup(|k| std::env::var_os(k))
     }
 
@@ -47,6 +49,19 @@ impl Paths {
             data: local.clone(),
             state: local,
             runtime: None,
+            renamed_from_lma: false,
+        }
+    }
+
+    pub fn from_macos_lookup(get: impl Fn(&str) -> Option<OsString>) -> Self {
+        let home = absolute(get("HOME"));
+        let support = home.as_ref().map(|h| h.join("Library").join("Application Support"));
+        Self {
+            home,
+            config: support.clone(),
+            data: support.clone(),
+            state: support,
+            runtime: absolute(get("TMPDIR")),
             renamed_from_lma: false,
         }
     }
@@ -143,6 +158,42 @@ mod tests {
         for bad in ["", "C:", "C:a", r"\a", "/a", "a", "1:\\a"] {
             assert_eq!(win(&[("APPDATA", bad)]).config_home(), None, "{bad}");
         }
+    }
+
+    fn mac(vars: &[(&str, &str)]) -> Paths {
+        let map: HashMap<String, OsString> =
+            vars.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
+        Paths::from_macos_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn paths_macos_layout() {
+        let p = mac(&[
+            ("HOME", "/Users/u"),
+            ("TMPDIR", "/var/folders/ab/xyz/T/"),
+            ("XDG_CONFIG_HOME", "/x/config"),
+            ("XDG_DATA_HOME", "/x/data"),
+            ("XDG_RUNTIME_DIR", "/run/user/501"),
+        ]);
+        let support = PathBuf::from("/Users/u/Library/Application Support");
+        assert_eq!(p.config_home(), Some(support.clone()));
+        assert_eq!(p.data_home(), Some(support.clone()));
+        assert_eq!(p.state_home(), Some(support));
+        assert_eq!(p.runtime_dir(), Some(PathBuf::from("/var/folders/ab/xyz/T/")));
+        assert_eq!(p.user_bin(), Some(PathBuf::from("/Users/u/.local/bin")));
+        assert_eq!(p.brand_bases(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn paths_macos_needs_absolute_values() {
+        let p = mac(&[("HOME", "Users/u"), ("TMPDIR", "tmp")]);
+        assert_eq!(p.config_home(), None);
+        assert_eq!(p.runtime_dir(), None);
+        assert_eq!(p.user_bin(), None);
+        assert_eq!(mac(&[]), Paths::default());
+        let no_tmp = mac(&[("HOME", "/Users/u")]);
+        assert_eq!(no_tmp.runtime_dir(), None);
+        assert!(no_tmp.data_home().is_some());
     }
 
     #[cfg(windows)]
