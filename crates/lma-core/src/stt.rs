@@ -606,7 +606,7 @@ pub mod worker {
             cmd.arg("stt-worker")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::inherit());
+                .stderr(lma_platform::process::shared_stderr());
             let mut child = lma_platform::process::spawn_tied(
                 &mut cmd,
                 lma_platform::process::OnParentDeath::Kill,

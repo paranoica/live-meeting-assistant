@@ -42,6 +42,17 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
 }
 
 #[cfg(windows)]
+static BORROWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn shared_stderr() -> std::process::Stdio {
+    #[cfg(windows)]
+    if BORROWED.load(std::sync::atomic::Ordering::SeqCst) {
+        return std::process::Stdio::null();
+    }
+    std::process::Stdio::inherit()
+}
+
+#[cfg(windows)]
 pub struct ParentConsole(bool);
 
 #[cfg(windows)]
@@ -57,6 +68,7 @@ pub fn borrow_parent_console() -> ParentConsole {
     if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_err() {
         return ParentConsole(false);
     }
+    BORROWED.store(true, std::sync::atomic::Ordering::SeqCst);
     if !set(STD_ERROR_HANDLE) {
         point_std_at_console();
     }
@@ -106,6 +118,7 @@ impl ParentConsole {
             }
             let _ = FreeConsole();
         }
+        BORROWED.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
