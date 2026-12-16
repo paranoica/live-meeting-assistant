@@ -55,9 +55,9 @@ pub(crate) async fn run(
     let keys = std::sync::Arc::new(HotkeyThread::spawn(move |cmd: crate::control::Command| {
         let _ = tx.try_send(cmd);
     })?);
-    let mut layouts = keyboard_layouts();
     loop {
         let w = wish.borrow_and_update().clone();
+        let layouts = keyboard_layouts();
         let (planned, layout) = plan(&w, |(mods, vk)| types_a_character(mods, vk));
         let list = planned.iter().map(|(s, k)| (*k, s.command.clone())).collect();
         let held = keys.clone();
@@ -76,9 +76,7 @@ pub(crate) async fn run(
                     break;
                 }
                 _ = tokio::time::sleep(LAYOUT_POLL) => {
-                    let now = keyboard_layouts();
-                    if now != layouts {
-                        layouts = now;
+                    if keyboard_layouts() != layouts {
                         break;
                     }
                 }
