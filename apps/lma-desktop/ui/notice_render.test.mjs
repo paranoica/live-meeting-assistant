@@ -50,4 +50,16 @@ function overlay(lang) {
   assert.equal(box.hidden, false);
 }
 
+{
+  const pick = js.match(/ {2}function noticeOf\(s\) \{[\s\S]*?\n {2}\}\n/);
+  assert.ok(pick, "noticeOf not found in overlay.js");
+  const noticeOf = new Function(`${pick[0]} return noticeOf;`)();
+  const all = { hotkeys_note: "keys", capture_note: "leak", notice: "audio" };
+  assert.equal(noticeOf(all), "keys", "a hotkeys request is shown first, it needs an answer now");
+  assert.equal(noticeOf({ ...all, hotkeys_note: null }), "leak", "the capture warning beats ordinary notices");
+  assert.equal(noticeOf({ hotkeys_note: null, capture_note: null, notice: "audio" }), "audio");
+  assert.equal(noticeOf({ hotkeys_note: null, capture_note: null, notice: null }), null);
+  assert.equal(noticeOf({ notice: "audio" }), "audio", "an older core without the field still shows its notice");
+}
+
 console.log("notice render: ok");

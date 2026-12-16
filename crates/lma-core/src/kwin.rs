@@ -37,6 +37,29 @@ pub fn script_path(runtime: &Path) -> PathBuf {
 
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub const NOTE_TOO_OLD: &str = "Оверлей виден при демонстрации экрана: этот KWin не умеет его скрывать (нужна Plasma 6.6 или новее), показывайте одно окно или пользуйтесь страницей на телефоне";
+pub const NOTE_FAILED: &str = "Оверлей может быть виден при демонстрации экрана: KWin не принял правила окон, подробности в журнале";
+
+#[derive(Debug)]
+pub struct TooOld(pub u32, pub u32);
+
+impl std::fmt::Display for TooOld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "KWin {}.{} cannot hide windows from screen capture (Plasma 6.6 or newer can); \
+             share a single window or use the phone page",
+            self.0, self.1
+        )
+    }
+}
+
+impl std::error::Error for TooOld {}
+
+pub fn note(e: &anyhow::Error) -> &'static str {
+    if e.downcast_ref::<TooOld>().is_some() { NOTE_TOO_OLD } else { NOTE_FAILED }
+}
+
 pub async fn install(app_id: &str, hide: bool) -> anyhow::Result<()> {
     let runtime = lma_platform::paths::Paths::current()
         .runtime_dir()
@@ -69,12 +92,7 @@ pub async fn install_on(
         _ => None,
     };
     match version {
-        Some(v) if !hides_from_capture(v) => anyhow::bail!(
-            "KWin {}.{} cannot hide windows from screen capture (Plasma 6.6 or newer can); \
-             share a single window or use the phone page",
-            v.0,
-            v.1
-        ),
+        Some(v) if !hides_from_capture(v) => Err(TooOld(v.0, v.1).into()),
         _ => Ok(()),
     }
 }
@@ -309,7 +327,8 @@ mod tests {
         let calls = fake_kwin(&bus, Some(-1), "6.8.1").await;
         let dir = scratch("refused");
         let conn = connect(&bus).await;
-        assert!(apply(&conn, &script_path(&dir), 1, "x", true).await.is_err());
+        let e = apply(&conn, &script_path(&dir), 1, "x", true).await.expect_err("refused");
+        assert_eq!(note(&e), NOTE_FAILED);
         assert!(!calls.lock().unwrap().iter().any(|c| c.ends_with("start ")));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -350,6 +369,7 @@ mod tests {
         let Some((done, calls)) = installed("6.3.6", true).await else { return };
         let e = done.expect_err("an old KWin must be reported");
         assert!(format!("{e:#}").contains("KWin 6.3 cannot hide"), "{e:#}");
+        assert_eq!(note(&e), NOTE_TOO_OLD);
         assert!(calls.iter().any(|c| c.ends_with("start ")), "{calls:?}");
     }
 

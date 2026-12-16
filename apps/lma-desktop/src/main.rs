@@ -684,6 +684,8 @@ fn main() -> anyhow::Result<()> {
     let ready_proxy = proxy.clone();
     let hotkeys_hub = hub.clone();
     let ipc_hub = hub.clone();
+    #[cfg(target_os = "linux")]
+    let kwin_hub = hub.clone();
     let ipc = move |req: Request<String>| match ipc::overlay(req.body()) {
         Ok(OverlayMsg::Ready) => {
             let _ = ready_proxy.send_event(UserEvent::Ready);
@@ -1371,9 +1373,13 @@ fn main() -> anyhow::Result<()> {
                     #[cfg(target_os = "linux")]
                     if lma_core::desktop::Desktop::current() == lma_core::desktop::Desktop::Kde {
                         let app_id = if stealth { APP_ID } else { APP_ID_DEV };
+                        let hub = kwin_hub.clone();
                         rt.spawn(async move {
                             if let Err(e) = lma_core::kwin::install(app_id, stealth).await {
                                 eprintln!("lma-desktop: KDE: {e:#}");
+                                if stealth {
+                                    hub.capture_note(Some(lma_core::kwin::note(&e)));
+                                }
                             }
                         });
                     }

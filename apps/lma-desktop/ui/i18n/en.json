@@ -32,6 +32,8 @@
   "Хоткеи ждут подтверждения: найдите окно запроса сочетаний клавиш": "Hotkeys are waiting for approval: find the shortcuts request window",
   "Хоткеи не привязаны: запрос сочетаний отклонён, перезапустите приложение и подтвердите его": "Hotkeys are not bound: the shortcuts request was declined; restart the app and accept it",
   "Хоткеи не работают: портал рабочего стола их не держит, подробности в журнале": "Hotkeys do not work: the desktop portal does not hold them; see the log",
+  "Оверлей виден при демонстрации экрана: этот KWin не умеет его скрывать (нужна Plasma 6.6 или новее), показывайте одно окно или пользуйтесь страницей на телефоне": "The overlay is visible in screen sharing: this KWin cannot hide it (Plasma 6.6 or newer can); share a single window or use the phone page",
+  "Оверлей может быть виден при демонстрации экрана: KWin не принял правила окон, подробности в журнале": "The overlay may be visible in screen sharing: KWin did not accept the window rules; see the log",
   "Часть хоткеев не привязана: их держит другая программа или их нельзя разобрать": "Some hotkeys are not bound: another program holds them or they cannot be read",
   "Часть хоткеев не привязана: на вашей раскладке они набирают символ через AltGr": "Some hotkeys are not bound: your keyboard layout types a character with them through AltGr",
   "Обычный": "Normal",

@@ -44,7 +44,7 @@
     lang = code === "en" ? "en" : "ru";
     applyI18n();
     retranslateCards();
-    if (s) renderNotice(s.hotkeys_note || s.notice);
+    if (s) renderNotice(noticeOf(s));
     if (typeof moveQThumb === "function") moveQThumb();
     renderPrompter();
   }
@@ -884,6 +884,9 @@
     if (stealthTimer) clearTimeout(stealthTimer);
     stealthTimer = setTimeout(function () { b.style.display = "none"; scheduleRects(); }, 6000);
   }
+  function noticeOf(s) {
+    return s.hotkeys_note || s.capture_note || s.notice;
+  }
   function renderNotice(text) {
     var n = $("notice");
     if (!n) return;
@@ -911,7 +914,7 @@
     if (!s) return;
     document.querySelector(".seg.rec").classList.toggle("paused", !s.recording);
     applyHotkeys(s.hotkeys);
-    renderNotice(s.hotkeys_note || s.notice);
+    renderNotice(noticeOf(s));
     renderSubs(); renderAnswers(); renderShots(); updateEmpty(); tick();
   }
 

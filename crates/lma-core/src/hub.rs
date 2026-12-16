@@ -62,6 +62,8 @@ pub struct ViewState {
 
     pub hotkeys_note: Option<String>,
 
+    pub capture_note: Option<String>,
+
     pub asked_ms: u64,
 
     pub ask_seq: u64,
@@ -374,6 +376,10 @@ impl Hub {
 
     pub fn hotkeys_note(&self, text: Option<&str>) {
         self.apply_snapshot(|s| s.hotkeys_note = text.map(str::to_owned));
+    }
+
+    pub fn capture_note(&self, text: Option<&str>) {
+        self.apply_snapshot(|s| s.capture_note = text.map(str::to_owned));
     }
 
     pub fn status(&self, text: &str) {
@@ -823,6 +829,19 @@ mod tests {
         hub.notice(Some("second"));
         hub.clear_notice_if(|n| n == "first");
         assert_eq!(hub.snapshot().notice.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn the_capture_note_outlives_the_notice_and_the_record_button() {
+        let hub = Hub::new(1);
+        hub.capture_note(Some("visible in screen sharing"));
+        hub.notice(Some("audio stopped"));
+        hub.notice(None);
+        hub.clear_notice_if(|_| true);
+        assert_eq!(hub.snapshot().capture_note.as_deref(), Some("visible in screen sharing"));
+        assert_eq!(hub.snapshot().notice, None);
+        hub.capture_note(None);
+        assert_eq!(hub.snapshot().capture_note, None);
     }
 
     #[test]
