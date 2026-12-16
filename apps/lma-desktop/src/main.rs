@@ -14,7 +14,10 @@ use lma_core::control::Command;
 use lma_core::hub::{Hub, Subtitle, Update};
 use lma_core::settings::Settings;
 
+mod ipc;
 mod settings_bridge;
+
+use ipc::{NewProvider, OverlayMsg, ProfileAction, SettingsMsg};
 
 #[cfg(any(target_os = "linux", test))]
 const APP_ID: &str = "io.github.sidepanel.App";
@@ -55,8 +58,8 @@ enum UserEvent {
     Ready,
     Backend(String),
     Shell(ShellEvent),
-    OverlayRects(String),
-    OverlayGeom(String),
+    OverlayRects(Vec<[i32; 4]>),
+    OverlayGeom(i32, i32, u32),
     SettingsReady,
     SettingsSave(String),
     SettingsClose,
@@ -67,7 +70,7 @@ enum UserEvent {
     SettingsTestResult(String),
     SettingsBench(String),
     SettingsBenchResult(String),
-    SettingsProfile(String),
+    SettingsProfile(ProfileAction, String),
     SettingsPickDoc(String),
     SettingsConfigureKeys,
     SettingsSetupRefresh,
@@ -84,7 +87,7 @@ enum UserEvent {
     SettingsRebind(String, String),
     SettingsSuppress(bool),
     SettingsHistRefresh,
-    SettingsAddProvider(String),
+    SettingsAddProvider(NewProvider),
     SettingsRemoveProvider(String),
 }
 
@@ -190,83 +193,82 @@ fn open_settings(
     }
 
     let ipc = move |req: Request<String>| {
-        let body = req.body().as_str();
-        if body == "ready" {
-            let _ = proxy.send_event(UserEvent::SettingsReady);
-        } else if body == "close" {
-            let _ = proxy.send_event(UserEvent::SettingsClose);
-        } else if body == "drag" {
-            let _ = proxy.send_event(UserEvent::SettingsDrag);
-        } else if body == "reset-view" {
-            let _ = proxy.send_event(UserEvent::SettingsResetView);
-        } else if body == "reset-all" {
-            let _ = proxy.send_event(UserEvent::SettingsResetAll);
-        } else if let Some(json) = body.strip_prefix("settings ") {
-            let _ = proxy.send_event(UserEvent::SettingsSave(json.to_owned()));
-        } else if let Some(rest) = body.strip_prefix("save-key ") {
-            let (var, key) = rest.split_once(' ').unwrap_or((rest, ""));
-            let key = key.trim();
-            lma_core::save_key(var.to_owned(), (!key.is_empty()).then(|| key.to_owned()));
-        } else if let Some(name) = body.strip_prefix("test-provider ") {
-            let _ = proxy.send_event(UserEvent::SettingsTest(name.trim().to_owned()));
-        } else if let Some(name) = body.strip_prefix("bench-provider ") {
-            let _ = proxy.send_event(UserEvent::SettingsBench(name.trim().to_owned()));
-        } else if body == "open-sessions" {
-            let root = settings_bridge::sessions_root();
-            let _ = std::fs::create_dir_all(&root);
-            let _ = open_path(&root);
-        } else if let Some(name) = body.strip_prefix("open-session ")
-            && let Some(dir) = session_dir(name)
-        {
-            let _ = open_path(&dir);
-        } else if let Some(name) = body.strip_prefix("delete-session ") {
-            match session_dir(name) {
-                Some(dir) => match std::fs::remove_dir_all(&dir) {
-                    Ok(()) => eprintln!("lma-desktop: deleted session {}", dir.display()),
-                    Err(e) => eprintln!("lma-desktop: delete session {}: {e}", dir.display()),
-                },
-                None => eprintln!(
-                    "lma-desktop: delete session {:?}: not under {}",
-                    name.trim(),
-                    settings_bridge::sessions_root().display()
-                ),
+        let msg = match ipc::settings(req.body()) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("lma-desktop: settings {e}");
+                return;
             }
-        } else if body == "hist-refresh" {
-            let _ = proxy.send_event(UserEvent::SettingsHistRefresh);
-        } else if let Some(json) = body.strip_prefix("add-provider ") {
-            let _ = proxy.send_event(UserEvent::SettingsAddProvider(json.to_owned()));
-        } else if let Some(name) = body.strip_prefix("remove-provider ") {
-            let _ = proxy.send_event(UserEvent::SettingsRemoveProvider(name.trim().to_owned()));
-        } else if let Some(cmd) = body.strip_prefix("profile ") {
-            let _ = proxy.send_event(UserEvent::SettingsProfile(cmd.to_owned()));
-        } else if let Some(doc) = body.strip_prefix("pick-doc ") {
-            let _ = proxy.send_event(UserEvent::SettingsPickDoc(doc.trim().to_owned()));
-        } else if body == "open-repo" {
-            let _ = open_url(REPO_URL);
-        } else if body == "configure-keys" {
-            let _ = proxy.send_event(UserEvent::SettingsConfigureKeys);
-        } else if body == "setup-status" {
-            let _ = proxy.send_event(UserEvent::SettingsSetupRefresh);
-        } else if body == "setup-download" {
-            let _ = proxy.send_event(UserEvent::SettingsSetupDownload);
-        } else if body == "grant-screenshot" {
-            let _ = proxy.send_event(UserEvent::SettingsGrant);
-        } else if body == "local-status" {
-            let _ = proxy.send_event(UserEvent::SettingsLocalRefresh);
-        } else if let Some(tag) = body.strip_prefix("local-pull ") {
-            let _ = proxy.send_event(UserEvent::SettingsLocalPull(tag.trim().to_owned()));
-        } else if let Some(name) = body.strip_prefix("local-use ") {
-            let _ = proxy.send_event(UserEvent::SettingsLocalUse(name.trim().to_owned()));
-        } else if let Some(rest) = body.strip_prefix("rebind ")
-            && let Some((id, accel)) = rest.split_once(' ')
-        {
-            let _ =
-                proxy.send_event(UserEvent::SettingsRebind(id.to_owned(), accel.trim().to_owned()));
-        } else if let Some(on) = body.strip_prefix("keys-capture ") {
-            let _ = proxy.send_event(UserEvent::SettingsSuppress(on.trim() == "1"));
-        } else if let Some(c) = Command::parse(body) {
-            let _ = cmd.try_send(c);
-        }
+        };
+        let event = match msg {
+            SettingsMsg::Ready => UserEvent::SettingsReady,
+            SettingsMsg::Close => UserEvent::SettingsClose,
+            SettingsMsg::Drag => UserEvent::SettingsDrag,
+            SettingsMsg::ResetView => UserEvent::SettingsResetView,
+            SettingsMsg::ResetAll => UserEvent::SettingsResetAll,
+            SettingsMsg::Save { settings } => UserEvent::SettingsSave(settings.to_string()),
+            SettingsMsg::SaveKey { var, key } => {
+                lma_core::save_key(var, ipc::non_empty(&key));
+                return;
+            }
+            SettingsMsg::TestProvider { name } => UserEvent::SettingsTest(name.trim().to_owned()),
+            SettingsMsg::BenchProvider { name } => UserEvent::SettingsBench(name.trim().to_owned()),
+            SettingsMsg::OpenSessions => {
+                let root = settings_bridge::sessions_root();
+                let _ = std::fs::create_dir_all(&root);
+                let _ = open_path(&root);
+                return;
+            }
+            SettingsMsg::OpenSession { name } => {
+                if let Some(dir) = session_dir(&name) {
+                    let _ = open_path(&dir);
+                }
+                return;
+            }
+            SettingsMsg::DeleteSession { name } => {
+                match session_dir(&name) {
+                    Some(dir) => match std::fs::remove_dir_all(&dir) {
+                        Ok(()) => eprintln!("lma-desktop: deleted session {}", dir.display()),
+                        Err(e) => eprintln!("lma-desktop: delete session {}: {e}", dir.display()),
+                    },
+                    None => eprintln!(
+                        "lma-desktop: delete session {:?}: not under {}",
+                        name.trim(),
+                        settings_bridge::sessions_root().display()
+                    ),
+                }
+                return;
+            }
+            SettingsMsg::HistRefresh => UserEvent::SettingsHistRefresh,
+            SettingsMsg::AddProvider { provider } => UserEvent::SettingsAddProvider(provider),
+            SettingsMsg::RemoveProvider { name } => {
+                UserEvent::SettingsRemoveProvider(name.trim().to_owned())
+            }
+            SettingsMsg::Profile { action, name } => {
+                UserEvent::SettingsProfile(action, name.trim().to_owned())
+            }
+            SettingsMsg::PickDoc { doc } => UserEvent::SettingsPickDoc(doc.trim().to_owned()),
+            SettingsMsg::OpenRepo => {
+                let _ = open_url(REPO_URL);
+                return;
+            }
+            SettingsMsg::ConfigureKeys => UserEvent::SettingsConfigureKeys,
+            SettingsMsg::SetupStatus => UserEvent::SettingsSetupRefresh,
+            SettingsMsg::SetupDownload => UserEvent::SettingsSetupDownload,
+            SettingsMsg::GrantScreenshot => UserEvent::SettingsGrant,
+            SettingsMsg::LocalStatus => UserEvent::SettingsLocalRefresh,
+            SettingsMsg::LocalPull { tag } => UserEvent::SettingsLocalPull(tag.trim().to_owned()),
+            SettingsMsg::LocalUse { name } => UserEvent::SettingsLocalUse(name.trim().to_owned()),
+            SettingsMsg::Rebind { id, accel } => {
+                UserEvent::SettingsRebind(id, accel.trim().to_owned())
+            }
+            SettingsMsg::KeysCapture { on } => UserEvent::SettingsSuppress(on),
+            SettingsMsg::StealthTest => {
+                let _ = cmd.try_send(Command::StealthTest);
+                return;
+            }
+        };
+        let _ = proxy.send_event(event);
     };
     #[cfg(target_os = "linux")]
     let webview = {
@@ -307,26 +309,13 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
 }
 
 #[cfg(target_os = "linux")]
-fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {
-    s.split(';')
-        .filter_map(|r| {
-            let n: Vec<i32> = r.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-            if let [x, y, w, h] = n[..] { Some((x, y, w, h)) } else { None }
-        })
-        .collect()
-}
-
 fn geom_script(x: i32, y: i32, w: u32) -> String {
     format!("window.__lma.geom({{x:{x},y:{y},w:{w}}})")
 }
 
 fn monitor_title(label: &str, monitor: u32) -> String {
     let label = label.trim();
-    if label.is_empty() {
-        format!("mon={monitor}")
-    } else {
-        format!("mon={monitor} {label}")
-    }
+    if label.is_empty() { format!("mon={monitor}") } else { format!("mon={monitor} {label}") }
 }
 
 fn next_monitor(cur: u32, count: u32) -> u32 {
@@ -335,14 +324,6 @@ fn next_monitor(cur: u32, count: u32) -> u32 {
 
 fn clamp_monitor(idx: u32, count: u32) -> u32 {
     if idx < count { idx } else { 0 }
-}
-
-fn parse_geom(s: &str) -> Option<(i32, i32, u32)> {
-    let mut it = s.split_whitespace();
-    let x = it.next()?.parse().ok()?;
-    let y = it.next()?.parse().ok()?;
-    let w = it.next()?.parse().ok()?;
-    it.next().is_none().then_some((x, y, w))
 }
 
 fn view_script(opacity: f64, zoom: f64) -> String {
@@ -524,27 +505,25 @@ fn main() -> anyhow::Result<()> {
     let ready_proxy = proxy.clone();
     let hotkeys_hub = hub.clone();
     let ipc_hub = hub.clone();
-    let ipc = move |req: Request<String>| {
-        let body = req.body().as_str();
-        if body == "ready" {
+    let ipc = move |req: Request<String>| match ipc::overlay(req.body()) {
+        Ok(OverlayMsg::Ready) => {
             let _ = ready_proxy.send_event(UserEvent::Ready);
-        } else if let Some(r) = body.strip_prefix("rects ") {
-            let _ = ready_proxy.send_event(UserEvent::OverlayRects(r.to_owned()));
-        } else if let Some(g) = body.strip_prefix("geom ") {
-            let _ = ready_proxy.send_event(UserEvent::OverlayGeom(g.to_owned()));
-        } else if let Some(id) =
-            body.strip_prefix("drop-turn ").and_then(|s| s.trim().parse::<u64>().ok())
-        {
-            ipc_hub.drop_turn(id);
-        } else if let Some(id) =
-            body.strip_prefix("drop-subtitle ").and_then(|s| s.trim().parse::<u64>().ok())
-        {
-            ipc_hub.drop_subtitle(id);
-        } else if let Some(cmd) = Command::parse(body) {
-            let _ = ipc_cmd.try_send(cmd);
-        } else {
-            eprintln!("lma-desktop: unknown ipc message: {body}");
         }
+        Ok(OverlayMsg::Rects { rects }) => {
+            let _ = ready_proxy.send_event(UserEvent::OverlayRects(rects));
+        }
+        Ok(OverlayMsg::Geom { x, y, w }) => {
+            let _ = ready_proxy.send_event(UserEvent::OverlayGeom(x, y, w));
+        }
+        Ok(OverlayMsg::DropTurn { id }) => ipc_hub.drop_turn(id),
+        Ok(OverlayMsg::DropSubtitle { id }) => ipc_hub.drop_subtitle(id),
+        Ok(OverlayMsg::Command { line }) => match Command::parse(&line) {
+            Some(cmd) => {
+                let _ = ipc_cmd.try_send(cmd);
+            }
+            None => eprintln!("lma-desktop: overlay sent an unknown command"),
+        },
+        Err(e) => eprintln!("lma-desktop: overlay {e}"),
     };
 
     let init_js = {
@@ -640,7 +619,8 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::OverlayRects(r)) => {
                 #[cfg(target_os = "linux")]
                 {
-                    let parsed = parse_rects(&r);
+                    let parsed: Vec<(i32, i32, i32, i32)> =
+                        r.iter().map(|&[x, y, w, h]| (x, y, w, h)).collect();
                     if *rects.borrow() != parsed {
                         *rects.borrow_mut() = parsed.clone();
                         apply_window_region(&window, &parsed);
@@ -649,10 +629,8 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(not(target_os = "linux"))]
                 let _ = r;
             }
-            Event::UserEvent(UserEvent::OverlayGeom(g)) => {
-                if let Some((x, y, w)) = parse_geom(&g)
-                    && let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, x, y, w)
-                {
+            Event::UserEvent(UserEvent::OverlayGeom(x, y, w)) => {
+                if let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, x, y, w) {
                     eprintln!("lma-desktop: save geom: {e:#}");
                 }
             }
@@ -817,24 +795,23 @@ fn main() -> anyhow::Result<()> {
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.testResult({json})"));
                 }
             }
-            Event::UserEvent(UserEvent::SettingsProfile(cmd)) => {
+            Event::UserEvent(UserEvent::SettingsProfile(action, name)) => {
                 let mut s = Settings::load(&settings_path);
-                let changed = if let Some(name) = cmd.strip_prefix("add ") {
-                    s.add_profile(name.trim()).is_some()
-                } else if let Some(name) = cmd.strip_prefix("switch ") {
-                    let name = name.trim();
-                    s.profile =
-                        (!name.is_empty() && s.profiles.contains_key(name)).then(|| name.to_owned());
-                    true
-                } else if let Some(name) = cmd.strip_prefix("remove ") {
-                    let name = name.trim();
-                    let had = s.profiles.remove(name).is_some();
-                    if s.profile.as_deref() == Some(name) {
-                        s.profile = None;
+                let name = name.as_str();
+                let changed = match action {
+                    ProfileAction::Add => s.add_profile(name).is_some(),
+                    ProfileAction::Switch => {
+                        s.profile = (!name.is_empty() && s.profiles.contains_key(name))
+                            .then(|| name.to_owned());
+                        true
                     }
-                    had
-                } else {
-                    false
+                    ProfileAction::Remove => {
+                        let had = s.profiles.remove(name).is_some();
+                        if s.profile.as_deref() == Some(name) {
+                            s.profile = None;
+                        }
+                        had
+                    }
                 };
                 if changed {
                     if let Err(e) = s.save(&settings_path) {
@@ -872,13 +849,11 @@ fn main() -> anyhow::Result<()> {
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.hist({json})"));
                 }
             }
-            Event::UserEvent(UserEvent::SettingsAddProvider(json)) => {
-                let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-                let field = |k| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").trim();
-                let name = field("name").to_owned();
-                let base_url = field("base_url").to_owned();
-                let model = field("model").to_owned();
-                let key = field("key").to_owned();
+            Event::UserEvent(UserEvent::SettingsAddProvider(p)) => {
+                let name = p.name.trim().to_owned();
+                let base_url = p.base_url.trim().to_owned();
+                let model = p.model.trim().to_owned();
+                let key = p.key.trim().to_owned();
                 let mut s = Settings::load(&settings_path);
                 let taken = base_ui.llm.providers.iter().any(|p| p.name == name)
                     || s.custom.iter().any(|c| c.name == name);
@@ -1259,7 +1234,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, parse_geom, synth_env};
+    use super::{APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, synth_env};
     use lma_core::config::BRAND;
 
     #[test]
@@ -1290,23 +1265,6 @@ mod tests {
         assert_ne!(synth_env("my-llm"), synth_env("my_llm"));
         assert_ne!(synth_env("тест"), synth_env("прод"));
         assert_eq!(synth_env("local"), synth_env("local"));
-    }
-
-    #[test]
-    fn parse_geom_reads_a_well_formed_triple() {
-        assert_eq!(parse_geom("120 40 800"), Some((120, 40, 800)));
-        assert_eq!(parse_geom("-1 14 640"), Some((-1, 14, 640)));
-    }
-
-    #[test]
-    fn parse_geom_rejects_malformed_or_out_of_range() {
-        assert_eq!(parse_geom(""), None);
-        assert_eq!(parse_geom("120 40"), None);
-        assert_eq!(parse_geom("120 40 800 9"), None);
-        assert_eq!(parse_geom("a b c"), None);
-        assert_eq!(parse_geom("0 0 -5"), None);
-        assert_eq!(parse_geom("1 2 bad 999"), None);
-        assert_eq!(parse_geom("1 bad 999"), None);
     }
 
     #[test]

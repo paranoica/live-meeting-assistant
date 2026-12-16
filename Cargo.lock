@@ -2776,6 +2776,7 @@ dependencies = [
  "libc",
  "lma-core",
  "rfd",
+ "serde",
  "serde_json",
  "tao",
  "tokio",

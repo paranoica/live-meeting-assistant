@@ -14,7 +14,7 @@ function page() {
     runScripts: "dangerously",
     pretendToBeVisual: true,
     beforeParse(w) {
-      w.ipc = { postMessage: (m) => posted.push(m) };
+      w.ipc = { postMessage: (m) => posted.push(JSON.parse(m)) };
       const realTimeout = w.setTimeout.bind(w);
       w.__late = [];
       w.setTimeout = (fn, ms, ...a) => {
@@ -108,13 +108,13 @@ function russianLeft(doc, root) {
   assert.ok(!zoom[0].classList.contains("empty"), "a bound slot is not empty");
   zoom[0].dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
   doc.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", bubbles: true }));
-  assert.ok(posted.includes("rebind zoom_in "), "Backspace clears the binding: " + posted.join(" | "));
+  assert.ok(posted.some((m) => m.op === "rebind" && m.id === "zoom_in" && m.accel === ""), "Backspace clears the binding: " + JSON.stringify(posted));
   assert.ok(slots("zoom_in|zoom_out")[0].classList.contains("empty"));
 
   posted.length = 0;
   slots("ask")[0].dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
   doc.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", ctrlKey: true, bubbles: true }));
-  assert.ok(posted.includes("rebind ask <Control>BackSpace"), "Ctrl+Backspace is a binding, not a clear: " + posted.join(" | "));
+  assert.ok(posted.some((m) => m.op === "rebind" && m.id === "ask" && m.accel === "<Control>BackSpace"), "Ctrl+Backspace is a binding, not a clear: " + JSON.stringify(posted));
 }
 
 {
@@ -140,11 +140,11 @@ function russianLeft(doc, root) {
   posted.length = 0;
   claudeThink.click();
   await new Promise((r) => setTimeout(r, 300));
-  assert.ok(!posted.some((m) => m.startsWith("settings ")), "clicking an unavailable toggle saves nothing");
+  assert.ok(!posted.some((m) => m.op === "save"), "clicking an unavailable toggle saves nothing");
   assert.ok(!claudeThink.classList.contains("on"), "an unavailable toggle does not switch on");
   dsThink.click();
   await new Promise((r) => setTimeout(r, 300));
-  const sent = posted.filter((m) => m.startsWith("settings ")).map((m) => JSON.parse(m.slice(9)).think_on_solve);
+  const sent = posted.filter((m) => m.op === "save").map((m) => m.settings.think_on_solve);
   assert.deepEqual(sent.at(-1), { deepseek: true }, "only providers with the mode are sent");
 
   const keyBtn = row.querySelector("[data-keybtn]");
@@ -158,10 +158,10 @@ function russianLeft(doc, root) {
   const input = keyBox.querySelector("input.key");
   posted.length = 0;
   input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  assert.ok(!posted.some((m) => m.startsWith("save-key")), "Enter on an empty field does not wipe the key");
+  assert.ok(!posted.some((m) => m.op === "save-key"), "Enter on an empty field does not wipe the key");
   input.value = "sk-test";
   input.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  assert.ok(posted.includes("save-key DEEPSEEK_API_KEY sk-test"));
+  assert.ok(posted.some((m) => m.op === "save-key" && m.var === "DEEPSEEK_API_KEY" && m.key === "sk-test"));
   assert.ok(keyBox.hidden && keyBtn.classList.contains("ok"), "saving folds the field and greens the button");
   assert.match(keyBtn.title, /сохран/, "the tooltip says the key is saved");
 
@@ -210,7 +210,7 @@ function russianLeft(doc, root) {
   posted.length = 0;
   think.click();
   await wait();
-  const last = () => JSON.parse(posted.filter((m) => m.startsWith("settings ")).at(-1).slice(9));
+  const last = () => posted.filter((m) => m.op === "save").at(-1).settings;
   assert.equal(last().think_on_solve.claude, true);
   assert.equal(last().models.claude, "claude-haiku-5-5");
   pick("claude-opus-5-5");
@@ -254,7 +254,7 @@ function russianLeft(doc, root) {
   posted.length = 0;
   brain().click();
   await wait();
-  const last = () => JSON.parse(posted.filter((m) => m.startsWith("settings ")).at(-1).slice(9));
+  const last = () => posted.filter((m) => m.op === "save").at(-1).settings;
   assert.equal(last().think_on_solve.ollama, true, "the local provider's toggle is saved");
   status(qwen);
   assert.ok(brain().classList.contains("on"), "a status update before the save lands keeps the click");

@@ -11,7 +11,8 @@
   }
   function el(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
   function $(id) { return document.getElementById(id); }
-  function send(cmd) { if (window.ipc) window.ipc.postMessage(cmd); }
+  function post(m) { if (window.ipc) window.ipc.postMessage(JSON.stringify(m)); }
+  function send(line) { post({ op: "command", line: line }); }
 
   var lang = window.__lmaLang === "en" ? "en" : "ru";
   function t(k) {
@@ -332,7 +333,7 @@
       e.stopPropagation();
       if (b._deleting) return; b._deleting = true;
       var id = x.id;
-      fadeThenCollapse(b, function () { subEls.delete(id); send("drop-subtitle " + id); });
+      fadeThenCollapse(b, function () { subEls.delete(id); post({ op: "drop-subtitle", id: id }); });
     });
     fillBubble(b, x);
     return b;
@@ -634,7 +635,7 @@
     var m = el("span", "meta"); m.textContent = o.meta || "";
     var chev = el("span", "chev ic"); chev.append(mksvg("chev"));
     var del = el("span", "del ic"); del.append(mksvg("x"));
-    del.addEventListener("click", function (e) { e.stopPropagation(); send(ans._turnId != null ? "drop-turn " + ans._turnId : "dismiss"); });
+    del.addEventListener("click", function (e) { e.stopPropagation(); if (ans._turnId != null) post({ op: "drop-turn", id: ans._turnId }); else send("dismiss"); });
     ans._del = del;
     if (o.id != null) ans._turnId = o.id;
     bar.append(badge, q, m, del, chev);
@@ -997,9 +998,9 @@
       if (!e) return;
       var r = e.getBoundingClientRect();
       if (r.width > 0 && r.height > 0)
-        parts.push([r.left, r.top, r.width, r.height].map(Math.round).join(" "));
+        parts.push([r.left, r.top, r.width, r.height].map(Math.round));
     });
-    window.ipc.postMessage("rects " + parts.join(";"));
+    post({ op: "rects", rects: parts });
   }
   var rectsPending = false;
   function scheduleRects() {
@@ -1042,7 +1043,7 @@
     capAnswers();
   }
   function persistGeom() {
-    send("geom " + Math.round(gX) + " " + Math.round(gY) + " " + Math.round(gW));
+    post({ op: "geom", x: Math.round(gX), y: Math.round(gY), w: Math.round(gW) });
   }
   function nudge(dx, dy, dw) {
     var a = $("app");
@@ -1267,5 +1268,5 @@
     requestAnimationFrame(step);
   })();
 
-  if (window.ipc) window.ipc.postMessage("ready");
+  post({ op: "ready" });
 })();

@@ -41,6 +41,7 @@ function make(vw, vh) {
      function scheduleRects() {}
      function capAnswers() {}
      function send() {}
+     function post() {}
      ${consts}
      ${fns.join("\n")}
      return { geom: geom, view: view, drag: startGeomDrag };`,

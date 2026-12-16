@@ -51,9 +51,9 @@ check("the toolbar mode item cycles normal, column, prompter, shows the mode and
   assert.ok(seg, "the toolbar has a mode item");
   const label = () => seg.querySelector(".lab .t").textContent;
   const sent = [];
-  w.ipc = { postMessage: (m) => sent.push(m) };
+  w.ipc = { postMessage: (m) => sent.push(JSON.parse(m)) };
   seg.click();
-  assert.deepEqual(sent, ["read-mode"], "a click goes through the same command as the hotkey");
+  assert.deepEqual(sent, [{ op: "command", line: "read-mode" }], "a click goes through the same command as the hotkey");
   assert.equal(label(), "Обычный");
   assert.ok(doc.getElementById("prompter").hidden);
   L.readNext();
