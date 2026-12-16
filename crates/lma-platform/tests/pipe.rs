@@ -2,7 +2,7 @@
 
 use std::os::windows::io::RawHandle;
 
-use lma_platform::pipe::{OwnerOnly, client_is_mine, server_is_mine, user_sid};
+use lma_platform::pipe::{OwnerOnly, client_is_mine, owned_by_me, user_sid};
 use windows::Win32::Foundation::{
     CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, LocalFree,
 };
@@ -121,7 +121,35 @@ fn both_ends_see_a_process_of_the_same_user() {
     }
     .unwrap());
     assert!(client_is_mine(server.0.0 as RawHandle));
-    assert!(server_is_mine(client.0.0 as RawHandle));
+    assert!(owned_by_me(client.0.0 as RawHandle));
+    assert!(owned_by_me(server.0.0 as RawHandle));
     assert!(!client_is_mine(std::ptr::null_mut()));
-    assert!(!server_is_mine(std::ptr::null_mut()));
+    assert!(!owned_by_me(std::ptr::null_mut()));
+}
+
+#[test]
+fn a_pipe_owned_by_someone_else_is_not_mine() {
+    let sddl = HSTRING::from("O:BAD:(A;;GA;;;WD)");
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            &sddl,
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+    }
+    .unwrap();
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: false.into(),
+    };
+    let n = name("admins");
+    let server = pipe(&n, Some(&attrs));
+    assert!(!owned_by_me(server.0.0 as RawHandle), "a pipe owned by Administrators is not ours");
+    let guard = OwnerOnly::new().unwrap();
+    let mine = pipe(&name("mine"), Some(guard.attributes().cast_const().cast()));
+    assert!(owned_by_me(mine.0.0 as RawHandle), "a pipe this process made owner-only is ours");
+    unsafe { LocalFree(Some(HLOCAL(sd.0))) };
 }

@@ -4,13 +4,14 @@ use std::os::windows::io::RawHandle;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
-use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
+use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -43,11 +44,15 @@ fn sid_of(process: HANDLE) -> io::Result<String> {
     }
     .map_err(os)?;
     let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
+    sid_text(user.User.Sid)
+}
+
+fn sid_text(sid: PSID) -> io::Result<String> {
     let mut text = PWSTR::null();
-    unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) }.map_err(os)?;
-    let sid = unsafe { text.to_string() };
+    unsafe { ConvertSidToStringSidW(sid, &mut text) }.map_err(os)?;
+    let out = unsafe { text.to_string() };
     unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
-    sid.map_err(|_| io::Error::other("the user SID is not valid UTF-16"))
+    out.map_err(|_| io::Error::other("the SID is not valid UTF-16"))
 }
 
 pub fn user_sid() -> io::Result<String> {
@@ -68,9 +73,28 @@ pub fn client_is_mine(pipe: RawHandle) -> bool {
     unsafe { GetNamedPipeClientProcessId(HANDLE(pipe), &mut pid) }.is_ok() && process_is_mine(pid)
 }
 
-pub fn server_is_mine(pipe: RawHandle) -> bool {
-    let mut pid = 0u32;
-    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe), &mut pid) }.is_ok() && process_is_mine(pid)
+pub fn owned_by_me(handle: RawHandle) -> bool {
+    let Ok(me) = user_sid() else { return false };
+    let mut owner = PSID::default();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let rc = unsafe {
+        GetSecurityInfo(
+            HANDLE(handle),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut descriptor),
+        )
+    };
+    if rc.0 != 0 {
+        return false;
+    }
+    let same = sid_text(owner).is_ok_and(|sid| sid == me);
+    unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    same
 }
 
 pub struct OwnerOnly {
@@ -83,7 +107,8 @@ unsafe impl Sync for OwnerOnly {}
 
 impl OwnerOnly {
     pub fn new() -> io::Result<Self> {
-        let sddl = HSTRING::from(format!("D:P(A;;GA;;;{})", user_sid()?));
+        let sid = user_sid()?;
+        let sddl = HSTRING::from(format!("O:{sid}D:P(A;;GA;;;{sid})"));
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(

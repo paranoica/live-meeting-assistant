@@ -182,8 +182,41 @@ pub type Request = (Command, oneshot::Sender<String>);
 
 #[cfg(windows)]
 pub fn socket_path() -> anyhow::Result<PathBuf> {
-    let sid = lma_platform::pipe::user_sid()?;
-    Ok(PathBuf::from(format!(r"\\.\pipe\sidepanel-control-{sid}")))
+    let base = lma_platform::paths::Paths::current()
+        .data_home()
+        .ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA is not set"))?;
+    Ok(base.join(crate::config::BRAND).join("control-pipe"))
+}
+
+#[cfg(windows)]
+const PIPE_PREFIX: &str = r"\\.\pipe\sidepanel-control-";
+
+#[cfg(windows)]
+fn read_pipe_name(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let name = text.trim();
+    let tail = name.strip_prefix(PIPE_PREFIX)?;
+    let plain = !tail.is_empty() && tail.len() < 200 && !tail.contains(['\\', '/']);
+    plain.then(|| name.to_owned())
+}
+
+#[cfg(windows)]
+async fn open_pipe(
+    name: &str,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    const PIPE_BUSY: i32 = 231;
+    let began = std::time::Instant::now();
+    loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(name) {
+            Err(e)
+                if e.raw_os_error() == Some(PIPE_BUSY)
+                    && began.elapsed() < Duration::from_secs(2) =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            other => return other,
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -222,16 +255,24 @@ fn pipe_instance(
 
 #[cfg(windows)]
 pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
+    use std::os::windows::io::AsRawHandle;
+    if let Some(old) = read_pipe_name(path)
+        && let Ok(client) = open_pipe(&old).await
+        && lma_platform::pipe::owned_by_me(client.as_raw_handle())
+    {
+        anyhow::bail!("another LMA instance is running ({})", path.display());
+    }
     let guard = lma_platform::pipe::OwnerOnly::new()?;
-    let name = path.as_os_str().to_owned();
-    let next = pipe_instance(&name, &guard, true).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
-            anyhow::anyhow!("another LMA instance is running ({})", path.display())
-        } else {
-            anyhow::anyhow!("command pipe {}: {e}", path.display())
-        }
-    })?;
-    Ok(Listener { name, guard, next })
+    let secret = crate::web::new_token();
+    let name = format!("{PIPE_PREFIX}{}-{}", lma_platform::pipe::user_sid()?, &secret[..32]);
+    let next = pipe_instance(name.as_ref(), &guard, true)
+        .map_err(|e| anyhow::anyhow!("command pipe: {e}"))?;
+    let dir = path.parent().ok_or_else(|| anyhow::anyhow!("pipe name file has no parent"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("new");
+    std::fs::write(&tmp, &name)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(Listener { name: name.into(), guard, next })
 }
 
 #[cfg(windows)]
@@ -267,23 +308,14 @@ pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
 #[cfg(windows)]
 pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
     use std::os::windows::io::AsRawHandle;
-    const PIPE_BUSY: i32 = 231;
-    let began = std::time::Instant::now();
-    let stream = loop {
-        match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
-            Ok(c) => break c,
-            Err(e)
-                if e.raw_os_error() == Some(PIPE_BUSY)
-                    && began.elapsed() < Duration::from_secs(2) =>
-            {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(e) => anyhow::bail!("LMA is not running ({}): {e}", path.display()),
-        }
-    };
+    let name = read_pipe_name(path)
+        .ok_or_else(|| anyhow::anyhow!("LMA is not running ({} names no pipe)", path.display()))?;
+    let stream = open_pipe(&name)
+        .await
+        .map_err(|e| anyhow::anyhow!("LMA is not running ({}): {e}", path.display()))?;
     anyhow::ensure!(
-        lma_platform::pipe::server_is_mine(stream.as_raw_handle()),
-        "the command pipe {} is held by another user",
+        lma_platform::pipe::owned_by_me(stream.as_raw_handle()),
+        "the command pipe named in {} is held by another user",
         path.display()
     );
     exchange(stream, cmd).await
@@ -546,7 +578,9 @@ mod tests {
 
     #[cfg(windows)]
     fn tmp_pipe(name: &str) -> PathBuf {
-        PathBuf::from(format!(r"\\.\pipe\lma-test-{}-{name}", std::process::id()))
+        std::env::temp_dir()
+            .join(format!("lma-test-{}-{name}", std::process::id()))
+            .join("control-pipe")
     }
 
     #[cfg(windows)]
@@ -570,38 +604,66 @@ mod tests {
         for h in all.collect::<Vec<_>>() {
             assert_eq!(h.await.unwrap().unwrap(), "ok status");
         }
-        let mut raw = tokio::net::windows::named_pipe::ClientOptions::new().open(&path).unwrap();
+        let name = read_pipe_name(&path).unwrap();
+        let mut raw = tokio::net::windows::named_pipe::ClientOptions::new().open(&name).unwrap();
         raw.write_all(b"format-disk\n").await.unwrap();
         let mut reply = String::new();
         BufReader::new(raw).read_line(&mut reply).await.unwrap();
         assert_eq!(reply.trim(), "err unknown command");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn a_second_pipe_server_is_refused_and_the_name_frees_on_drop() {
+    async fn a_second_pipe_server_is_refused_and_a_restart_gets_a_new_name() {
         let path = tmp_pipe("dup");
         let first = bind(&path).await.unwrap();
+        let first_name = read_pipe_name(&path).unwrap();
         let err = bind(&path).await.err().expect("a second server must be refused");
         assert!(err.to_string().contains("another LMA instance"), "{err}");
+        assert!(!err.to_string().contains(&first_name[PIPE_PREFIX.len()..]), "{err}");
+        assert_eq!(read_pipe_name(&path).unwrap(), first_name, "the refused start left the file");
         drop(first);
-        assert!(bind(&path).await.is_ok());
+        let _second = bind(&path).await.unwrap();
+        assert_ne!(read_pipe_name(&path).unwrap(), first_name);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[cfg(windows)]
-    #[test]
-    fn the_pipe_name_is_per_user() {
-        let p = socket_path().unwrap();
-        let s = p.to_str().unwrap();
+    #[tokio::test]
+    async fn the_pipe_name_is_unguessable_and_lives_in_the_users_data() {
+        let base = lma_platform::paths::Paths::current().data_home().unwrap();
+        assert_eq!(socket_path().unwrap(), base.join("sidepanel").join("control-pipe"));
+        let path = tmp_pipe("name");
+        let _l = bind(&path).await.unwrap();
+        let name = read_pipe_name(&path).unwrap();
         let sid = lma_platform::pipe::user_sid().unwrap();
-        assert_eq!(s, format!(r"\\.\pipe\sidepanel-control-{sid}"));
+        let tail = name.strip_prefix(&format!("{PIPE_PREFIX}{sid}-")).unwrap();
+        assert_eq!(tail.len(), 32, "{name}");
+        assert!(tail.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[cfg(windows)]
     #[tokio::test]
     async fn pipe_client_reports_when_nothing_runs() {
-        let err = send(&tmp_pipe("nobody"), Command::Status).await.unwrap_err();
+        let path = tmp_pipe("nobody");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let err = send(&path, Command::Status).await.unwrap_err();
         assert!(err.to_string().contains("not running"), "{err}");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for body in [
+            format!("{PIPE_PREFIX}gone-0000"),
+            String::from(r"\\.\pipe\someone-else"),
+            String::from(r"C:\Windows\win.ini"),
+            format!("{PIPE_PREFIX}..\\x"),
+            String::new(),
+        ] {
+            std::fs::write(&path, &body).unwrap();
+            let err = send(&path, Command::Status).await.unwrap_err();
+            assert!(err.to_string().contains("not running"), "{body}: {err}");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[cfg(unix)]
