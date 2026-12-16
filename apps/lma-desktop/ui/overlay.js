@@ -1003,7 +1003,14 @@
         parts.push([r.left, r.top, r.width, r.height].map(Math.round));
     });
     post({ op: "rects", rects: parts });
-    if (window.__lmaShape) post({ op: "shape", rects: shapeRects() });
+    if (window.__lmaShape) post({ op: "shape", rects: physicalRects(shapeRects(), window.devicePixelRatio) });
+  }
+  function physicalRects(list, dpr) {
+    var s = isFinite(dpr) && dpr > 0 ? dpr : 1;
+    return list.map(function (r) {
+      var x = Math.floor(r[0] * s), y = Math.floor(r[1] * s);
+      return [x, y, Math.ceil((r[0] + r[2]) * s) - x, Math.ceil((r[1] + r[3]) * s) - y];
+    });
   }
   function shapeRects() {
     var out = [];
@@ -1015,8 +1022,10 @@
         out.push([r.left - pad, r.top - pad, r.width + 2 * pad, r.height + 2 * pad].map(Math.round));
     }
     add($("app"), 18);
+    add($("toolbar"), 42);
+    add($("qwin"), 62);
     var sp = $("splash");
-    if (shown(sp)) add(sp.querySelector(".bcard"), 40);
+    if (shown(sp)) add(sp.querySelector(".bcard"), 96);
     if (shown($("stealth-probe"))) out.push([0, 0, innerWidth, innerHeight]);
     add($("stealth-result"), 4);
     return out;
@@ -1088,6 +1097,8 @@
     var a = $("app");
     a.classList.remove("animating");
     dragging = true;
+    if (window.__lmaShape)
+      post({ op: "shape", rects: physicalRects([[0, 0, innerWidth, innerHeight]], window.devicePixelRatio) });
     var sx = e.clientX, sy = e.clientY, ow = gW, dx = 0, dy = 0, raf = 0;
     if (mode === "move" && gX < 0) { anchorX(); applyGeom(); }
     var baseX = gX, baseY = gY;
@@ -1266,6 +1277,10 @@
     }).observe($("subs"));
   } catch (e) {}
   window.addEventListener("resize", capAnswers);
+  window.addEventListener("resize", scheduleRects);
+  ["transitionend", "transitioncancel"].forEach(function (ev) {
+    $("app").addEventListener(ev, function (e) { if (e.target === $("app")) scheduleRects(); });
+  });
 
   if (window.ResizeObserver) { try { new ResizeObserver(function () { scheduleRects(); }).observe($("app")); } catch (e) {} }
   scheduleRects();

@@ -310,17 +310,10 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
 }
 
 #[cfg(any(windows, test))]
-fn physical_rects(rects: &[[i32; 4]], scale: f64) -> Vec<[i32; 4]> {
-    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-    let px = |v: f64| v.clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+fn window_rects(rects: &[[i32; 4]], client: (i32, i32)) -> Vec<[i32; 4]> {
     rects
         .iter()
-        .map(|&[x, y, w, h]| {
-            let (x0, y0) = (px((x as f64 * s).floor()), px((y as f64 * s).floor()));
-            let x1 = px(((x as f64 + w as f64) * s).ceil());
-            let y1 = px(((y as f64 + h as f64) * s).ceil());
-            [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]
-        })
+        .map(|&[x, y, w, h]| [x.saturating_add(client.0), y.saturating_add(client.1), w, h])
         .collect()
 }
 
@@ -601,6 +594,8 @@ fn main() -> anyhow::Result<()> {
     let clickable = Rc::new(Cell::new(false));
     #[cfg(target_os = "linux")]
     let rects: RectList = Rc::new(std::cell::RefCell::new(Vec::new()));
+    #[cfg(windows)]
+    let shape = std::cell::RefCell::new(Vec::<[i32; 4]>::new());
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::WidgetExt;
@@ -675,9 +670,16 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(windows)]
                 {
                     use tao::platform::windows::WindowExtWindows;
-                    let px = physical_rects(&r, window.scale_factor());
-                    if let Err(e) = lma_platform::shape::set_window_shape(window.hwnd(), &px) {
-                        eprintln!("lma-desktop: overlay shape: {e}");
+                    let client = match (window.inner_position(), window.outer_position()) {
+                        (Ok(i), Ok(o)) => (i.x - o.x, i.y - o.y),
+                        _ => (0, 0),
+                    };
+                    let px = window_rects(&r, client);
+                    if *shape.borrow() != px {
+                        match lma_platform::shape::set_window_shape(window.hwnd(), &px) {
+                            Ok(()) => *shape.borrow_mut() = px,
+                            Err(e) => eprintln!("lma-desktop: overlay shape: {e}"),
+                        }
                     }
                 }
                 #[cfg(not(windows))]
@@ -1295,7 +1297,7 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, physical_rects, synth_env,
+        APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, synth_env, window_rects,
     };
     use lma_core::config::BRAND;
 
@@ -1330,17 +1332,17 @@ mod tests {
     }
 
     #[test]
-    fn shape_rects_cover_every_css_pixel_at_any_scale() {
-        assert_eq!(physical_rects(&[[10, 20, 30, 40]], 1.0), vec![[10, 20, 30, 40]]);
-        assert_eq!(physical_rects(&[[10, 20, 30, 40]], 2.0), vec![[20, 40, 60, 80]]);
-        assert_eq!(physical_rects(&[[1, 1, 1, 1]], 1.5), vec![[1, 1, 2, 2]]);
-        assert_eq!(physical_rects(&[[-18, -3, 5, 5]], 1.25), vec![[-23, -4, 7, 7]]);
-        assert_eq!(physical_rects(&[], 2.0), Vec::<[i32; 4]>::new());
-        assert_eq!(physical_rects(&[[0, 0, 10, 10]], 0.0), vec![[0, 0, 10, 10]]);
-        assert_eq!(physical_rects(&[[0, 0, 10, 10]], f64::NAN), vec![[0, 0, 10, 10]]);
+    fn the_shape_moves_by_the_client_area_offset() {
+        assert_eq!(window_rects(&[[10, 20, 30, 40]], (0, 0)), vec![[10, 20, 30, 40]]);
+        assert_eq!(window_rects(&[[10, 20, 30, 40]], (8, 8)), vec![[18, 28, 30, 40]]);
         assert_eq!(
-            physical_rects(&[[i32::MAX - 1, 0, i32::MAX, 1]], 4.0),
-            vec![[i32::MAX, 0, 0, 4]]
+            window_rects(&[[-23, -4, 7, 7], [0, 0, 1, 1]], (8, 31)),
+            vec![[-15, 27, 7, 7], [8, 31, 1, 1]]
+        );
+        assert_eq!(window_rects(&[], (8, 8)), Vec::<[i32; 4]>::new());
+        assert_eq!(
+            window_rects(&[[i32::MAX, i32::MIN, 1, 1]], (8, -8)),
+            vec![[i32::MAX, i32::MIN, 1, 1]]
         );
     }
 
