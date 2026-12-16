@@ -1085,15 +1085,8 @@ impl Core {
         let shell = self.shell.clone();
         let hub = self.hub.clone();
         let probing = self.probing.clone();
-        if let Some(ui) = &shell {
-            let _ = ui.send(ShellEvent::StealthProbe(true));
-        }
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(220)).await;
-            let frame = grab_screen(&portal, None, 0, false).await;
-            if let Some(ui) = &shell {
-                let _ = ui.send(ShellEvent::StealthProbe(false));
-            }
+            let frame = grab_screen(&portal, shell.as_ref(), 0, ask::Cover::ShowProbe).await;
             let verdict = frame.and_then(|png| {
                 stealth::marker_pixels(&png, stealth::MARKER_RGB, stealth::MARKER_TOLERANCE)
                     .ok()
@@ -1118,7 +1111,13 @@ impl Core {
         let cap = self.cfg.llm.max_screenshots;
         tokio::spawn(async move {
             let edge = llm.max_image_edge;
-            if let Some(png) = grab_screen(&portal, ui.as_ref(), edge, llm.hide_overlay_on_shot).await
+            if let Some(png) = grab_screen(
+                &portal,
+                ui.as_ref(),
+                edge,
+                ask::Cover::hiding(llm.hide_overlay_on_shot),
+            )
+            .await
             {
                 let n = {
                     let mut s = shots.lock().expect("shots lock");
@@ -1192,12 +1191,15 @@ impl Core {
                     return Vec::new();
                 }
                 match portal.as_ref() {
-                    Some(conn) => {
-                        grab_screen(conn, ui.as_ref(), llm.max_image_edge, llm.hide_overlay_on_shot)
-                            .await
-                            .into_iter()
-                            .collect()
-                    }
+                    Some(conn) => grab_screen(
+                        conn,
+                        ui.as_ref(),
+                        llm.max_image_edge,
+                        ask::Cover::hiding(llm.hide_overlay_on_shot),
+                    )
+                    .await
+                    .into_iter()
+                    .collect(),
                     None => Vec::new(),
                 }
             };

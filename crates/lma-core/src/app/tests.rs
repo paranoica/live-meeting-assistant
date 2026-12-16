@@ -2277,7 +2277,10 @@ fn a_captured_frame_becomes_a_png_with_the_same_pixels() {
 async fn two_shots_at_once_hide_and_show_the_overlay_in_turn() {
     let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
     let take = || tokio::time::sleep(Duration::from_millis(60));
-    tokio::join!(ask::hidden_while(Some(&ui), take()), ask::hidden_while(Some(&ui), take()));
+    tokio::join!(
+        ask::covered_while(Some(&ui), ask::Cover::HideOverlay, take()),
+        ask::covered_while(Some(&ui), ask::Cover::HideOverlay, take())
+    );
     let mut seen = Vec::new();
     while let Ok(e) = rx.try_recv() {
         seen.push(format!("{e:?}"));
@@ -2298,17 +2301,79 @@ async fn a_plain_shot_waits_while_another_one_has_the_overlay_hidden() {
     };
     let plain = async {
         tokio::time::sleep(Duration::from_millis(160)).await;
-        ask::hidden_while(None, take()).await
+        ask::covered_while(None, ask::Cover::Plain, take()).await
     };
-    tokio::join!(ask::hidden_while(Some(&ui), take()), plain);
+    tokio::join!(ask::covered_while(Some(&ui), ask::Cover::HideOverlay, take()), plain);
     assert_eq!(most.load(Ordering::SeqCst), 1, "the two captures overlapped");
     assert_eq!(busy.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
+async fn a_stealth_probe_shows_the_overlay_only_in_its_own_turn() {
+    let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
+    let probe = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        ask::covered_while(Some(&ui), ask::Cover::ShowProbe, async {}).await
+    };
+    tokio::join!(
+        ask::covered_while(
+            Some(&ui),
+            ask::Cover::HideOverlay,
+            tokio::time::sleep(Duration::from_millis(80))
+        ),
+        probe
+    );
+    let mut seen = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        seen.push(format!("{e:?}"));
+    }
+    assert_eq!(seen, ["ShotHide", "ShotShow", "StealthProbe(true)", "StealthProbe(false)"]);
+}
+
+#[tokio::test]
+async fn the_probe_captures_only_after_the_overlay_had_time_to_show() {
+    let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
+    let watcher = tokio::spawn(async move {
+        let mut shown = None;
+        while let Some(e) = rx.recv().await {
+            if matches!(e, ShellEvent::StealthProbe(true)) {
+                shown = Some(std::time::Instant::now());
+            }
+        }
+        shown
+    });
+    let taken =
+        ask::covered_while(Some(&ui), ask::Cover::ShowProbe, async { std::time::Instant::now() })
+            .await;
+    drop(ui);
+    let shown = watcher.await.unwrap().expect("the probe never showed the overlay");
+    let waited = taken.saturating_duration_since(shown);
+    assert!(waited >= Duration::from_millis(190), "captured {waited:?} after showing");
+}
+
+#[tokio::test]
+async fn a_probe_cut_short_still_hides_the_overlay_again() {
+    let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
+    let probe = tokio::spawn(async move {
+        ask::covered_while(
+            Some(&ui),
+            ask::Cover::ShowProbe,
+            tokio::time::sleep(Duration::from_secs(30)),
+        )
+        .await
+    });
+    let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap();
+    assert_eq!(format!("{first:?}"), "Some(StealthProbe(true))");
+    probe.abort();
+    let next = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap();
+    assert_eq!(format!("{next:?}"), "Some(StealthProbe(false))");
+    assert!(tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn a_lone_shot_without_hiding_sends_nothing_to_the_shell() {
     let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
-    assert_eq!(ask::hidden_while(None, async { 7 }).await, 7);
+    assert_eq!(ask::covered_while(None, ask::Cover::HideOverlay, async { 7 }).await, 7);
     drop(ui);
     assert!(rx.recv().await.is_none());
 }

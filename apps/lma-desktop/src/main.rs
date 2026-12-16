@@ -334,6 +334,56 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
     gw.queue_draw();
 }
 
+fn raise(window: &tao::window::Window, stealth: bool) {
+    keep_hidden(window, stealth, "overlay");
+    window.set_visible(true);
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::GtkWindowExt;
+        use tao::platform::unix::WindowExtUnix;
+        if let Some(token) = lma_core::portal::take_activation_token() {
+            window.gtk_window().set_startup_id(&token);
+        }
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u32)
+            .unwrap_or(1)
+            .max(1);
+        window.gtk_window().present_with_time(t);
+    }
+    window.set_focus();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shown {
+    user: bool,
+    shot: bool,
+    probe: bool,
+}
+
+impl Shown {
+    const START: Shown = Shown { user: true, shot: false, probe: false };
+
+    fn after(self, e: &ShellEvent) -> Shown {
+        match *e {
+            ShellEvent::ShotHide => Shown { shot: true, ..self },
+            ShellEvent::ShotShow => Shown { shot: false, ..self },
+            ShellEvent::StealthProbe(on) => Shown { probe: on, ..self },
+            ShellEvent::Toggle => Shown { user: !self.user, ..self },
+            ShellEvent::OpenQuestion => self.wanted(),
+            _ => self,
+        }
+    }
+
+    fn wanted(self) -> Shown {
+        Shown { user: true, ..self }
+    }
+
+    fn visible(self) -> bool {
+        self.probe || (self.user && !self.shot)
+    }
+}
+
 #[cfg(any(windows, test))]
 fn window_rects(rects: &[[i32; 4]], client: (i32, i32)) -> Vec<[i32; 4]> {
     rects
@@ -657,7 +707,7 @@ fn main() -> anyhow::Result<()> {
 
     let mut ready = false;
     let mut pending: Vec<String> = Vec::new();
-    let mut visible = true;
+    let mut shown = Shown::START;
     let mut opacity = init_opacity;
     let mut zoom = 1.0f64;
 
@@ -1227,63 +1277,35 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(UserEvent::Shell(e)) => match e {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
-                    #[cfg(target_os = "linux")]
-                    {
-                        use gtk::prelude::GtkWindowExt;
-                        use tao::platform::unix::WindowExtUnix;
-                        if let Some(token) = lma_core::portal::take_activation_token() {
-                            window.gtk_window().set_startup_id(&token);
-                        }
-                        let t = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_millis() as u32)
-                            .unwrap_or(1)
-                            .max(1);
-                        window.gtk_window().present_with_time(t);
+                    shown = shown.after(&e);
+                    if shown.visible() {
+                        raise(&window, stealth);
                     }
-                    window.set_focus();
                     let _ = webview.focus();
                     let _ = webview.evaluate_script("window.__lma.ask()");
                 }
-                ShellEvent::ShotHide => {
-                    visible = false;
-                    window.set_visible(false);
-                }
-                ShellEvent::ShotShow => {
-                    visible = true;
-                    keep_hidden(&window, stealth, "overlay");
-                    window.set_visible(true);
-                }
-                ShellEvent::StealthProbe(on) => {
-                    keep_hidden(&window, stealth, "overlay");
-                    window.set_visible(if on { true } else { visible });
-                    let _ = webview.evaluate_script(&format!("window.__lma.stealth({on})"));
-                }
-                ShellEvent::Toggle => {
-                    visible = !visible;
-                    keep_hidden(&window, stealth, "overlay");
-                    window.set_visible(visible);
+                ShellEvent::ShotHide
+                | ShellEvent::ShotShow
+                | ShellEvent::StealthProbe(_)
+                | ShellEvent::Toggle => {
+                    shown = shown.after(&e);
+                    if shown.visible() {
+                        keep_hidden(&window, stealth, "overlay");
+                    }
+                    window.set_visible(shown.visible());
+                    if let ShellEvent::StealthProbe(on) = e {
+                        let _ = webview.evaluate_script(&format!("window.__lma.stealth({on})"));
+                    }
                 }
                 ShellEvent::Focus => {
                     let on = !clickable.get();
                     clickable.set(on);
                     let _ = webview.evaluate_script(&format!("window.__lma.focus({on})"));
                     if on {
-                        #[cfg(target_os = "linux")]
-                        {
-                            use gtk::prelude::GtkWindowExt;
-                            use tao::platform::unix::WindowExtUnix;
-                            if let Some(token) = lma_core::portal::take_activation_token() {
-                                window.gtk_window().set_startup_id(&token);
-                            }
-                            let t = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as u32)
-                                .unwrap_or(1)
-                                .max(1);
-                            window.gtk_window().present_with_time(t);
+                        shown = shown.wanted();
+                        if shown.visible() {
+                            raise(&window, stealth);
                         }
-                        window.set_focus();
                         let _ = webview.focus();
                     }
                 }
@@ -1365,8 +1387,8 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, plain_name, session_in,
-        synth_env, window_rects,
+        APP_ID, APP_ID_DEV, Shown, clamp_monitor, monitor_title, next_monitor, plain_name,
+        session_in, synth_env, window_rects,
     };
     use lma_core::config::BRAND;
 
@@ -1453,6 +1475,32 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_shot_or_a_probe_gives_back_what_the_user_chose() {
+        use lma_core::app::ShellEvent::{
+            self, OpenQuestion, ShotHide, ShotShow, StealthProbe, Toggle,
+        };
+        let run =
+            |events: &[ShellEvent]| events.iter().fold(Shown::START, |s, e| s.after(e)).visible();
+        assert!(run(&[]), "the overlay starts shown");
+        assert!(!run(&[ShotHide]), "a shot hides it");
+        assert!(run(&[ShotHide, ShotShow]), "and brings it back");
+        assert!(!run(&[Toggle, ShotHide, ShotShow]), "a shot keeps it hidden if the user hid it");
+        assert!(!run(&[ShotHide, Toggle, ShotShow]), "hiding during a shot holds after it");
+        assert!(!run(&[Toggle, ShotHide, Toggle]), "showing during a shot waits for the shot");
+        assert!(run(&[Toggle, ShotHide, Toggle, ShotShow]));
+        assert!(run(&[Toggle, StealthProbe(true)]), "the probe shows even a hidden overlay");
+        assert!(!run(&[Toggle, StealthProbe(true), StealthProbe(false)]), "and hides it again");
+        assert!(run(&[StealthProbe(true), StealthProbe(false)]));
+        assert!(run(&[Toggle, Toggle]));
+        assert!(run(&[Toggle, OpenQuestion]), "asking a question shows a hidden overlay");
+        assert!(run(&[Toggle, OpenQuestion, ShotHide, ShotShow]), "and a shot gives it back");
+        assert!(!run(&[ShotHide, OpenQuestion]), "a question waits for the shot to end");
+        assert!(run(&[Toggle, ShotHide, OpenQuestion, ShotShow]));
+        assert!(Shown::START.after(&Toggle).wanted().visible(), "focus on shows it too");
+        assert!(!Shown::START.after(&ShotHide).wanted().visible());
     }
 
     #[test]

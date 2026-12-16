@@ -386,27 +386,48 @@ pub(super) async fn stream(
     Some(result.unwrap_or(Ok(())))
 }
 
-pub(super) struct ShowOnDrop<'a>(Option<&'a Shell>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cover {
+    Plain,
+    HideOverlay,
+    ShowProbe,
+}
 
-impl Drop for ShowOnDrop<'_> {
+struct UndoOnDrop<'a>(Option<&'a Shell>, ShellEvent);
+
+impl Drop for UndoOnDrop<'_> {
     fn drop(&mut self) {
         if let Some(ui) = self.0 {
-            let _ = ui.send(ShellEvent::ShotShow);
+            let _ = ui.send(self.1);
         }
+    }
+}
+
+impl Cover {
+    pub(super) fn hiding(hide: bool) -> Self {
+        if hide { Cover::HideOverlay } else { Cover::Plain }
     }
 }
 
 static SHOOTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) async fn hidden_while<T>(ui: Option<&Shell>, take: impl Future<Output = T>) -> T {
+pub(super) async fn covered_while<T>(
+    ui: Option<&Shell>,
+    cover: Cover,
+    take: impl Future<Output = T>,
+) -> T {
     let _turn = SHOOTING.lock().await;
-    let shown = ShowOnDrop(ui);
-    if let Some(ui) = ui {
-        let _ = ui.send(ShellEvent::ShotHide);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-    }
+    let (start, undo, settle) = match cover {
+        Cover::Plain => return take.await,
+        Cover::HideOverlay => (ShellEvent::ShotHide, ShellEvent::ShotShow, 120),
+        Cover::ShowProbe => (ShellEvent::StealthProbe(true), ShellEvent::StealthProbe(false), 220),
+    };
+    let Some(ui) = ui else { return take.await };
+    let undo = UndoOnDrop(Some(ui), undo);
+    let _ = ui.send(start);
+    tokio::time::sleep(Duration::from_millis(settle)).await;
     let out = take.await;
-    drop(shown);
+    drop(undo);
     out
 }
 
@@ -414,14 +435,13 @@ pub(super) async fn grab_screen(
     conn: &portal::Portal,
     ui: Option<&Shell>,
     max_edge: u32,
-    hide_overlay: bool,
+    cover: Cover,
 ) -> Option<Vec<u8>> {
     if !conn.usable().await {
         tracing::warn!("screenshot skipped: xdg-desktop-portal is not answering");
         return None;
     }
-    let ui = if hide_overlay { ui } else { None };
-    let shot = hidden_while(ui, async {
+    let shot = covered_while(ui, cover, async {
         tokio::time::timeout(Duration::from_secs(10), portal::screenshot(conn)).await
     })
     .await;
