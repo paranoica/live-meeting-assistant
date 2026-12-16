@@ -38,6 +38,8 @@ pub enum ShellEvent {
 
 pub type Shell = mpsc::UnboundedSender<ShellEvent>;
 
+const QUIT_GRACE: Duration = Duration::from_secs(5);
+
 pub struct Options {
     pub config: Config,
 
@@ -109,7 +111,7 @@ pub async fn core(
     let sock = control::socket_path()?;
     let listener = control::bind(&sock).await?;
     let (req_tx, mut req_rx) = mpsc::channel::<control::Request>(16);
-    tokio::spawn(control::serve(listener, req_tx));
+    let mut serving = control::Serving::start(listener, &sock, req_tx);
 
     let vars: Vec<String> =
         cfg.llm.providers.iter().filter_map(|p| p.api_key_env.clone()).collect();
@@ -407,7 +409,11 @@ pub async fn core(
                 let _ = reply.send(text);
                 if quit { break; }
             }
-            Some(cmd) = cmd_rx.recv() => { core.handle(cmd); }
+            Some(cmd) = cmd_rx.recv() => {
+                let quit = cmd == Command::Quit;
+                core.handle(cmd);
+                if quit { break; }
+            }
             Some(s) = settings_rx.recv() => core.apply_settings(&s),
             Some(err) = audio_err_rx.recv() => {
                 tracing::error!("{err}");
@@ -420,6 +426,7 @@ pub async fn core(
             _ = stop.recv() => break,
         }
     }
+    serving.close();
     if let Some(h) = core.asking.take() {
         h.abort();
     }
@@ -432,7 +439,6 @@ pub async fn core(
         j.finish();
     }
     drop(core.audio.take());
-    let _ = std::fs::remove_file(&sock);
     let _ = core.to_shell(ShellEvent::Quit);
     tracing::info!("shutting down");
     Ok(())
@@ -792,7 +798,12 @@ impl Core {
                 )
             }
             Command::Quit => {
-                let _ = self.to_shell(ShellEvent::Quit);
+                if let Some(shell) = self.shell.clone() {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(QUIT_GRACE).await;
+                        let _ = shell.send(ShellEvent::Quit);
+                    });
+                }
                 "ok bye".into()
             }
         }

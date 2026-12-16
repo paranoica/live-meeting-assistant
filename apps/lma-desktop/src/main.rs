@@ -1294,7 +1294,9 @@ fn main() -> anyhow::Result<()> {
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
                 if window_id == main_id {
-                    exit_now();
+                    if settings_cmd.try_send(Command::Quit).is_err() {
+                        exit_now();
+                    }
                 } else if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) {
                     settings = None;
                 }

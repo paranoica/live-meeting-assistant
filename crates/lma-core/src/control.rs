@@ -258,11 +258,33 @@ fn pipe_instance(
 #[error("another LMA instance is running ({0})")]
 pub struct AnotherInstance(pub String);
 
+pub struct Serving {
+    path: PathBuf,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Serving {
+    pub fn start(listener: Listener, path: &Path, tx: mpsc::Sender<Request>) -> Self {
+        Self { path: path.to_owned(), task: Some(tokio::spawn(serve(listener, tx))) }
+    }
+
+    pub fn close(&mut self) {
+        if let Some(task) = self.task.take() {
+            let _ = std::fs::remove_file(&self.path);
+            task.abort();
+        }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 pub async fn running(path: &Path) -> bool {
-    matches!(
-        tokio::time::timeout(Duration::from_secs(2), send(path, Command::Status)).await,
-        Ok(Ok(_))
-    )
+    let reply = tokio::time::timeout(Duration::from_secs(2), send(path, Command::Status)).await;
+    matches!(reply, Ok(Ok(r)) if r.starts_with("ok "))
 }
 
 #[cfg(windows)]
@@ -626,6 +648,74 @@ mod tests {
         assert!(!running(&path).await, "a stopped instance leaves only a stale entry");
         let err = bind(&path).await.map(drop);
         assert!(err.is_ok(), "the stale entry does not block a restart: {err:?}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn an_instance_that_only_refuses_or_drops_requests_is_not_running() {
+        #[cfg(unix)]
+        let path = tmp_sock("dying");
+        #[cfg(windows)]
+        let path = tmp_pipe("dying");
+        let listener = bind(&path).await.unwrap();
+        let (tx, mut rx) = mpsc::channel::<Request>(4);
+        let _serving = Serving::start(listener, &path, tx);
+        let answers = tokio::spawn(async move {
+            let mut n = 0;
+            while let Some((_, reply)) = rx.recv().await {
+                n += 1;
+                match n {
+                    1 => drop(reply),
+                    2 => drop(reply.send("err shutting down".into())),
+                    _ => drop(reply.send("ok listening".into())),
+                }
+            }
+        });
+        assert!(!running(&path).await, "a request that is never answered");
+        assert!(!running(&path).await, "an instance on its way out");
+        assert!(running(&path).await, "a working instance");
+        answers.abort();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_closed_or_dropped_server_frees_its_name_for_the_next_start() {
+        #[cfg(unix)]
+        let path = tmp_sock("closing");
+        #[cfg(windows)]
+        let path = tmp_pipe("closing");
+        for close in [true, false] {
+            let listener = bind(&path).await.unwrap();
+            let (tx, mut rx) = mpsc::channel::<Request>(4);
+            let mut serving = Serving::start(listener, &path, tx);
+            let answers = tokio::spawn(async move {
+                while let Some((_, reply)) = rx.recv().await {
+                    let _ = reply.send("ok listening".into());
+                }
+            });
+            assert!(running(&path).await);
+            if close {
+                serving.close();
+            } else {
+                drop(serving);
+            }
+            assert!(!path.exists(), "the name is gone at once (close={close})");
+            assert!(!running(&path).await, "close={close}");
+            let mut next = bind(&path).await;
+            for _ in 0..20 {
+                if next.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                next = bind(&path).await;
+            }
+            assert!(next.is_ok(), "a new start binds (close={close}): {:?}", next.err());
+            drop(next);
+            answers.abort();
+            let _ = std::fs::remove_file(&path);
+        }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

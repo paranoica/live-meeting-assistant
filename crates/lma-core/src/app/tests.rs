@@ -2232,3 +2232,19 @@ async fn a_start_asked_for_before_a_release_starts_nothing() {
     tokio::task::spawn_blocking(move || s.stop()).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_lets_the_core_close_the_session_before_the_shell_exits() {
+    let mut cfg = Config::default();
+    cfg.stt.engine = "placeholder".into();
+    let mut c = core(cfg);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    c.shell = Some(tx);
+    let asked = Instant::now();
+    assert_eq!(c.handle(Command::Quit), "ok bye");
+    assert!(rx.try_recv().is_err(), "the shell must wait for the core to close the session");
+    let late = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await;
+    assert!(matches!(late, Ok(Some(ShellEvent::Quit))), "a stuck core still lets the app close");
+    let waited = asked.elapsed();
+    assert!(waited >= Duration::from_secs(4), "a core that shuts down in time decides: {waited:?}");
+}
