@@ -76,6 +76,7 @@ enum UserEvent {
     SettingsProfile(ProfileAction, String),
     SettingsPickDoc(String),
     SettingsDocImported(String, String, Imported),
+    SettingsPicked,
     SettingsConfigureKeys,
     SettingsSetupRefresh,
     SettingsSetupStatus(String),
@@ -167,20 +168,6 @@ fn plain_name(name: &str) -> bool {
 }
 
 type Imported = Option<(String, Result<usize, String>)>;
-
-type SettingsWindow = (tao::window::Window, wry::WebView);
-
-fn close_settings(
-    settings: &mut Option<SettingsWindow>,
-    parked: &mut Option<SettingsWindow>,
-    importing: bool,
-) {
-    let Some(open) = settings.take() else { return };
-    if importing && parked.is_none() {
-        open.0.set_visible(false);
-        *parked = Some(open);
-    }
-}
 
 struct Report<F: FnOnce(Imported)>(Option<F>);
 
@@ -776,7 +763,8 @@ fn main() -> anyhow::Result<()> {
     };
 
     let mut settings: Option<(tao::window::Window, wry::WebView)> = None;
-    let mut parked: Option<(tao::window::Window, wry::WebView)> = None;
+    let mut picking = false;
+    let mut close_after_pick = false;
     let mut keys_released = false;
     let mut ollama: Option<lma_core::local::Ollama> = None;
     let main_id = window.id();
@@ -880,8 +868,15 @@ fn main() -> anyhow::Result<()> {
                     Err(e) => eprintln!("lma-desktop: save settings: {e:#}"),
                 }
             }
+            Event::UserEvent(UserEvent::SettingsClose) if picking => close_after_pick = true,
+            Event::UserEvent(UserEvent::SettingsPicked) => {
+                picking = false;
+                if std::mem::take(&mut close_after_pick) {
+                    let _ = proxy.send_event(UserEvent::SettingsClose);
+                }
+            }
             Event::UserEvent(UserEvent::SettingsClose) => {
-                close_settings(&mut settings, &mut parked, importing);
+                settings = None;
                 let _ = settings_cmd.try_send(Command::SuppressInput(false));
                 if keys_released {
                     let mut hk = base_ui.hotkeys.clone();
@@ -1278,9 +1273,9 @@ fn main() -> anyhow::Result<()> {
                     importing = true;
                     let profile = Settings::load(&settings_path).profile.unwrap_or_default();
                     let dir = lma_core::context::dir_for(&profile);
-                    let proxy = proxy.clone();
+                    let done = proxy.clone();
                     let report = Report(Some(move |r: Imported| {
-                        let _ = proxy.send_event(UserEvent::SettingsDocImported(which, profile, r));
+                        let _ = done.send_event(UserEvent::SettingsDocImported(which, profile, r));
                     }));
                     #[cfg(target_os = "linux")]
                     {
@@ -1289,8 +1284,12 @@ fn main() -> anyhow::Result<()> {
                         if let Some((w, _)) = &settings {
                             fd = fd.set_parent(w);
                         }
+                        picking = true;
+                        let picked_proxy = proxy.clone();
                         rt.spawn(async move {
-                            match fd.pick_file().await {
+                            let picked = fd.pick_file().await;
+                            let _ = picked_proxy.send_event(UserEvent::SettingsPicked);
+                            match picked {
                                 Some(f) => {
                                     import_in_background(dir, doc, f.path().to_path_buf(), report)
                                 }
@@ -1305,7 +1304,9 @@ fn main() -> anyhow::Result<()> {
                         if let Some((w, _)) = &settings {
                             fd = fd.set_parent(w);
                         }
-                        match fd.pick_file() {
+                        let picked = fd.pick_file();
+                        let _ = proxy.send_event(UserEvent::SettingsPicked);
+                        match picked {
                             Some(path) => import_in_background(dir, doc, path, report),
                             None => report.send(None),
                         }
@@ -1314,7 +1315,6 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(UserEvent::SettingsDocImported(which, profile, imported)) => {
                 importing = false;
-                parked = None;
                 let now = Settings::load(&settings_path).profile.unwrap_or_default();
                 if imported.is_some() && now != profile {
                     eprintln!(
@@ -1454,7 +1454,11 @@ fn main() -> anyhow::Result<()> {
                 if window_id == main_id {
                     let _ = proxy.send_event(UserEvent::QuitRequested);
                 } else if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) {
-                    close_settings(&mut settings, &mut parked, importing);
+                    if picking {
+                        close_after_pick = true;
+                    } else {
+                        settings = None;
+                    }
                 }
             }
             _ => {}
