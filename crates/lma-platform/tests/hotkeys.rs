@@ -94,4 +94,10 @@ fn keys_that_altgr_types_with_are_spotted_per_layout() {
     assert!(!types_with(german, ctrl_alt, 0x7C), "function keys type nothing");
     assert!(!types_with(us, ctrl_alt, 0x51), "US has no AltGr layer");
     assert!(!types_with(us, ctrl_alt, 0xDB));
+    let polish =
+        unsafe { LoadKeyboardLayoutW(w!("00000415"), KLF_NOTELLSHELL) }.unwrap().0 as isize;
+    assert!(types_with(polish, ctrl_alt, 0x53), "AltGr+S is ś on Polish Programmers");
+    for layout in [german, polish, us] {
+        assert!(!types_with(layout, ctrl_alt, 0x20), "Ctrl+Alt+Space, the ask default, stays free");
+    }
 }

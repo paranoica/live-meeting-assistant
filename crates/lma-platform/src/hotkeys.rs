@@ -140,12 +140,15 @@ mod imp {
                 let mut msg = MSG::default();
                 let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
                 let _ = ready_tx.send(unsafe { GetCurrentThreadId() });
-                let mut held: Vec<T> = Vec::new();
+                let mut held: Vec<((u32, u32), T)> = Vec::new();
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                     match msg.message {
                         WM_HOTKEY => {
-                            if let Some(what) =
-                                msg.wParam.0.checked_sub(1).and_then(|i| held.get(i))
+                            let l = msg.lParam.0 as u32;
+                            let pressed = (l & 0xFFFF, l >> 16);
+                            let hit = msg.wParam.0.checked_sub(1).and_then(|i| held.get(i));
+                            if let Some(((mods, vk), what)) = hit
+                                && (mods & 0xF, *vk) == pressed
                             {
                                 on_hit(what.clone());
                             }
@@ -157,7 +160,7 @@ mod imp {
                             };
                             release(held.len());
                             let ok = register(&keys);
-                            held = keys.into_iter().map(|(_, what)| what).collect();
+                            held = keys;
                             let _ = reply.send(ok);
                         }
                         _ => {}
