@@ -10,7 +10,7 @@ pub fn silence_owed(since_start: Duration, since_packet: Duration, delivered: u6
     due.saturating_sub(delivered)
 }
 
-pub const MAX_PAD: u64 = 2 * RATE as u64;
+pub const MAX_PAD: u64 = 60 * RATE as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pace {
@@ -192,10 +192,7 @@ mod imp {
                     break;
                 }
                 polls += 1;
-                if polls.is_multiple_of(100) && default_id(source) != opened {
-                    tracing::info!("{source:?} audio: the default device changed, reopening");
-                    break;
-                }
+                let moved = polls.is_multiple_of(100) && default_id(source) != opened;
                 let now = Instant::now();
                 if !block.is_empty() {
                     last_packet = now;
@@ -211,6 +208,10 @@ mod imp {
                 if !block.is_empty() {
                     delivered += block.len() as u64;
                     on_samples(std::mem::take(&mut block));
+                }
+                if moved {
+                    tracing::info!("{source:?} audio: the default device changed, reopening");
+                    break;
                 }
             }
             let _ = unsafe { open.client.Stop() };
@@ -284,8 +285,9 @@ mod tests {
     #[test]
     fn a_short_gap_is_padded_and_a_long_one_moves_the_timeline() {
         assert_eq!(pace(MS(1000), MS(1000), 0), Pace::Pad(16_000));
-        assert_eq!(pace(MS(2000), MS(2000), 0), Pace::Pad(MAX_PAD), "two seconds is still padded");
-        assert_eq!(pace(MS(2001), MS(2001), 0), Pace::Rebase, "past two seconds the clock moves");
+        assert_eq!(pace(MS(8000), MS(8000), 0), Pace::Pad(128_000), "a lost device is padded");
+        assert_eq!(pace(MS(60_000), MS(60_000), 0), Pace::Pad(MAX_PAD), "a minute is still padded");
+        assert_eq!(pace(MS(60_001), MS(60_001), 0), Pace::Rebase, "past a minute the clock moves");
         assert_eq!(pace(MS(600_000), MS(600_000), 0), Pace::Rebase, "a laptop sleep");
         assert_eq!(pace(MS(596_000), MS(1_000), 9_520_000), Pace::Pad(16_000), "after a rebase");
         assert_eq!(pace(MS(1000), MS(10), 0), Pace::Pad(0), "data is flowing");

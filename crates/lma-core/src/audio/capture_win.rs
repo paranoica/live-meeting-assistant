@@ -35,7 +35,9 @@ impl Capture {
                     }
                 },
                 move |e| {
-                    let _ = errors.blocking_send(format!("audio capture failed: {e}"));
+                    if errors.try_send(format!("audio capture failed: {e}")).is_err() {
+                        tracing::error!("audio capture failed: {e}");
+                    }
                 },
             )?;
             streams.push(stream);
