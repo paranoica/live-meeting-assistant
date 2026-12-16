@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use lma_platform::hotkeys::{HotkeyThread, types_with};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KLF_NOTELLSHELL, LoadKeyboardLayoutW, SendInput, VIRTUAL_KEY,
+    GetKeyboardLayoutList, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, KLF_NOTELLSHELL, LoadKeyboardLayoutW, SendInput, UnloadKeyboardLayout,
+    VIRTUAL_KEY,
 };
 use windows::core::w;
 
@@ -79,11 +80,32 @@ fn registered_keys_fire_by_index_and_follow_every_change() {
     assert_eq!(again.set(vec![(A, "ask")]), vec![true], "dropping the thread releases its keys");
 }
 
+fn layouts() -> Vec<isize> {
+    let n = unsafe { GetKeyboardLayoutList(None) }.max(0) as usize;
+    let mut list = vec![HKL::default(); n];
+    let got = unsafe { GetKeyboardLayoutList(Some(&mut list)) }.max(0) as usize;
+    list[..got].iter().map(|h| h.0 as isize).collect()
+}
+
+struct Borrowed(Vec<isize>);
+
+impl Drop for Borrowed {
+    fn drop(&mut self) {
+        for &h in &self.0 {
+            let _ = unsafe { UnloadKeyboardLayout(HKL(h as *mut core::ffi::c_void)) };
+        }
+    }
+}
+
 #[test]
 fn keys_that_altgr_types_with_are_spotted_per_layout() {
-    let german =
-        unsafe { LoadKeyboardLayoutW(w!("00000407"), KLF_NOTELLSHELL) }.unwrap().0 as isize;
-    let us = unsafe { LoadKeyboardLayoutW(w!("00000409"), KLF_NOTELLSHELL) }.unwrap().0 as isize;
+    let before = layouts();
+    let load = |id| unsafe { LoadKeyboardLayoutW(id, KLF_NOTELLSHELL) }.unwrap().0 as isize;
+    let german = load(w!("00000407"));
+    let us = load(w!("00000409"));
+    let polish = load(w!("00000415"));
+    let _undo =
+        Borrowed([german, us, polish].into_iter().filter(|h| !before.contains(h)).collect());
     let ctrl_alt = 0x1 | 0x2;
     assert!(types_with(german, ctrl_alt, 0x51), "AltGr+Q is @ on German");
     assert!(types_with(german, ctrl_alt, 0xDB), "AltGr+ß is a backslash on German");
@@ -94,8 +116,6 @@ fn keys_that_altgr_types_with_are_spotted_per_layout() {
     assert!(!types_with(german, ctrl_alt, 0x7C), "function keys type nothing");
     assert!(!types_with(us, ctrl_alt, 0x51), "US has no AltGr layer");
     assert!(!types_with(us, ctrl_alt, 0xDB));
-    let polish =
-        unsafe { LoadKeyboardLayoutW(w!("00000415"), KLF_NOTELLSHELL) }.unwrap().0 as isize;
     assert!(types_with(polish, ctrl_alt, 0x53), "AltGr+S is ś on Polish Programmers");
     for layout in [german, polish, us] {
         assert!(!types_with(layout, ctrl_alt, 0x20), "Ctrl+Alt+Space, the ask default, stays free");
