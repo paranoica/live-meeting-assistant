@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 lma-core = { path = "../../crates/lma-core", default-features = false }
+lma-platform = { path = "../../crates/lma-platform" }
 anyhow = "1.0.104"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.133"

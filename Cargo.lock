@@ -2775,6 +2775,7 @@ dependencies = [
  "gtk",
  "libc",
  "lma-core",
+ "lma-platform",
  "rfd",
  "serde",
  "serde_json",

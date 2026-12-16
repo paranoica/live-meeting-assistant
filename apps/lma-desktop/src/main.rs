@@ -308,9 +308,25 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
     gw.queue_draw();
 }
 
-#[cfg(target_os = "linux")]
 fn geom_script(x: i32, y: i32, w: u32) -> String {
     format!("window.__lma.geom({{x:{x},y:{y},w:{w}}})")
+}
+
+fn keep_hidden(window: &tao::window::Window, stealth: bool, label: &str) {
+    #[cfg(windows)]
+    {
+        use lma_platform::capture::{hidden_from_capture, hide_from_capture};
+        use tao::platform::windows::WindowExtWindows;
+        let hwnd = window.hwnd();
+        if !stealth || hidden_from_capture(hwnd) {
+            return;
+        }
+        if let Err(e) = hide_from_capture(hwnd) {
+            eprintln!("lma-desktop: {label} stays visible to screen capture: {e}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, stealth, label);
 }
 
 fn monitor_title(label: &str, monitor: u32) -> String {
@@ -401,6 +417,7 @@ fn main() -> anyhow::Result<()> {
     let win_label = config.overlay.window_label.clone();
     let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
     let stream_fast = config.overlay.stream_fast;
+    let stealth = config.overlay.stealth;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     if let Ok(v) = std::env::var("LMA_DEMO_SUBS") {
         let n: u64 = v.parse().unwrap_or(4);
@@ -499,6 +516,7 @@ fn main() -> anyhow::Result<()> {
         .with_maximized(true)
         .build(&event_loop)
         .unwrap();
+    keep_hidden(&window, stealth, "overlay");
     let monitor_count = window.available_monitors().count().max(1) as u32;
     let mut cur_monitor = clamp_monitor(init_monitor, monitor_count);
 
@@ -640,6 +658,7 @@ fn main() -> anyhow::Result<()> {
                         wv.evaluate_script(&format!("window.__lmaMonitors={monitor_count}"));
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                    keep_hidden(w, stealth, "settings");
                     w.set_visible(true);
                     w.set_focus();
                 }
@@ -1126,14 +1145,17 @@ fn main() -> anyhow::Result<()> {
                 }
                 ShellEvent::ShotShow => {
                     visible = true;
+                    keep_hidden(&window, stealth, "overlay");
                     window.set_visible(true);
                 }
                 ShellEvent::StealthProbe(on) => {
+                    keep_hidden(&window, stealth, "overlay");
                     window.set_visible(if on { true } else { visible });
                     let _ = webview.evaluate_script(&format!("window.__lma.stealth({on})"));
                 }
                 ShellEvent::Toggle => {
                     visible = !visible;
+                    keep_hidden(&window, stealth, "overlay");
                     window.set_visible(visible);
                 }
                 ShellEvent::Focus => {
@@ -1161,11 +1183,13 @@ fn main() -> anyhow::Result<()> {
                 }
                 ShellEvent::OpenSettings => match &settings {
                     Some((w, _)) => {
+                        keep_hidden(w, stealth, "settings");
                         w.set_visible(true);
                         w.set_focus();
                     }
                     None => match open_settings(target, proxy.clone(), &window, settings_cmd.clone()) {
                         Ok(pair) => {
+                            keep_hidden(&pair.0, stealth, "settings");
                             let sz = pair.0.inner_size();
                             eprintln!(
                                 "lma-desktop: settings window opened id={:?} size={}x{}",
