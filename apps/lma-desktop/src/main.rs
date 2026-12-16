@@ -56,6 +56,7 @@ impl Drop for BenchGuard {
 
 enum UserEvent {
     Ready,
+    QuitRequested,
     Backend(String),
     Shell(ShellEvent),
     OverlayRects(Vec<[i32; 4]>),
@@ -355,6 +356,8 @@ fn view_script(opacity: f64, zoom: f64) -> String {
     format!("window.__lma.view({opacity:.3},{zoom:.3})")
 }
 
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn exit_now() -> ! {
     lma_core::local::unload_all_blocking();
     #[cfg(target_os = "linux")]
@@ -562,6 +565,9 @@ fn main() -> anyhow::Result<()> {
         Ok(OverlayMsg::DropTurn { id }) => ipc_hub.drop_turn(id),
         Ok(OverlayMsg::DropSubtitle { id }) => ipc_hub.drop_subtitle(id),
         Ok(OverlayMsg::Command { line }) => match Command::parse(&line) {
+            Some(Command::Quit) => {
+                let _ = ready_proxy.send_event(UserEvent::QuitRequested);
+            }
             Some(cmd) => {
                 let _ = ipc_cmd.try_send(cmd);
             }
@@ -1166,6 +1172,17 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
             }
+            Event::UserEvent(UserEvent::QuitRequested) => {
+                window.set_visible(false);
+                if settings_cmd.try_send(Command::Quit).is_err() {
+                    exit_now();
+                }
+                let proxy = proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(QUIT_GRACE);
+                    let _ = proxy.send_event(UserEvent::Shell(ShellEvent::Quit));
+                });
+            }
             Event::UserEvent(UserEvent::Shell(e)) => match e {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::OpenQuestion => {
@@ -1294,9 +1311,7 @@ fn main() -> anyhow::Result<()> {
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
                 if window_id == main_id {
-                    if settings_cmd.try_send(Command::Quit).is_err() {
-                        exit_now();
-                    }
+                    let _ = proxy.send_event(UserEvent::QuitRequested);
                 } else if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) {
                     settings = None;
                 }

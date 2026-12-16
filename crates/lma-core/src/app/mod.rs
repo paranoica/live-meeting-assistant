@@ -434,11 +434,11 @@ pub async fn core(
         h.abort();
     }
 
-    tokio::task::block_in_place(|| core.ollama.stop());
     if let Some(j) = core.feed.journal.lock().expect("journal lock").take() {
         j.finish();
     }
     drop(core.audio.take());
+    tokio::task::block_in_place(|| core.ollama.stop());
     let _ = core.to_shell(ShellEvent::Quit);
     tracing::info!("shutting down");
     Ok(())
