@@ -59,7 +59,7 @@ pub enum SettingsMsg {
 pub enum OverlayMsg {
     Ready,
     Rects { rects: Vec<[i32; 4]> },
-    Shape { rects: Vec<[i32; 4]> },
+    Shape { rects: Vec<[i32; 4]>, click: Vec<[i32; 4]> },
     Geom { x: i32, y: i32, w: u32 },
     DropTurn { id: u64 },
     DropSubtitle { id: u64 },
@@ -273,10 +273,14 @@ mod tests {
         );
         assert_eq!(o(json!({"op": "rects", "rects": []})), OverlayMsg::Rects { rects: vec![] });
         assert_eq!(
-            o(json!({"op": "shape", "rects": [[-18, -4, 736, 300]]})),
-            OverlayMsg::Shape { rects: vec![[-18, -4, 736, 300]] }
+            o(json!({"op": "shape", "rects": [[-18, -4, 736, 300]], "click": [[0, 0, 9, 2]]})),
+            OverlayMsg::Shape { rects: vec![[-18, -4, 736, 300]], click: vec![[0, 0, 9, 2]] }
         );
-        assert_eq!(o(json!({"op": "shape", "rects": []})), OverlayMsg::Shape { rects: vec![] });
+        assert_eq!(
+            o(json!({"op": "shape", "rects": [], "click": []})),
+            OverlayMsg::Shape { rects: vec![], click: vec![] }
+        );
+        assert!(overlay(&json!({"op": "shape", "rects": []}).to_string()).is_err());
         assert_eq!(
             o(json!({"op": "geom", "x": -1, "y": 14, "w": 640})),
             OverlayMsg::Geom { x: -1, y: 14, w: 640 }

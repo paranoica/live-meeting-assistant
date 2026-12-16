@@ -1,5 +1,7 @@
 pub mod audio_in;
 pub mod capture;
+#[cfg(windows)]
+pub mod clickthrough;
 pub mod hotkeys;
 pub mod net;
 pub mod paths;

@@ -60,7 +60,7 @@ enum UserEvent {
     Backend(String),
     Shell(ShellEvent),
     OverlayRects(Vec<[i32; 4]>),
-    OverlayShape(Vec<[i32; 4]>),
+    OverlayShape(Vec<[i32; 4]>, Vec<[i32; 4]>),
     OverlayGeom(i32, i32, u32),
     SettingsReady,
     SettingsSave(String),
@@ -570,6 +570,10 @@ fn main() -> anyhow::Result<()> {
     };
     let window = builder.build(&event_loop).unwrap();
     keep_hidden(&window, stealth, "overlay");
+    #[cfg(windows)]
+    let _click_hook = lma_platform::clickthrough::install()
+        .map_err(|e| eprintln!("lma-desktop: overlay clicks will not pass through: {e}"))
+        .ok();
     let monitor_count = window.available_monitors().count().max(1) as u32;
     let mut cur_monitor = clamp_monitor(init_monitor, monitor_count);
 
@@ -583,8 +587,8 @@ fn main() -> anyhow::Result<()> {
         Ok(OverlayMsg::Rects { rects }) => {
             let _ = ready_proxy.send_event(UserEvent::OverlayRects(rects));
         }
-        Ok(OverlayMsg::Shape { rects }) => {
-            let _ = ready_proxy.send_event(UserEvent::OverlayShape(rects));
+        Ok(OverlayMsg::Shape { rects, click }) => {
+            let _ = ready_proxy.send_event(UserEvent::OverlayShape(rects, click));
         }
         Ok(OverlayMsg::Geom { x, y, w }) => {
             let _ = ready_proxy.send_event(UserEvent::OverlayGeom(x, y, w));
@@ -639,8 +643,6 @@ fn main() -> anyhow::Result<()> {
     let clickable = Rc::new(Cell::new(false));
     #[cfg(target_os = "linux")]
     let rects: RectList = Rc::new(std::cell::RefCell::new(Vec::new()));
-    #[cfg(windows)]
-    let shape = std::cell::RefCell::new(Vec::<[i32; 4]>::new());
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::WidgetExt;
@@ -711,7 +713,7 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(not(target_os = "linux"))]
                 let _ = r;
             }
-            Event::UserEvent(UserEvent::OverlayShape(r)) => {
+            Event::UserEvent(UserEvent::OverlayShape(r, click)) => {
                 #[cfg(windows)]
                 {
                     use tao::platform::windows::WindowExtWindows;
@@ -720,15 +722,13 @@ fn main() -> anyhow::Result<()> {
                         _ => (0, 0),
                     };
                     let px = window_rects(&r, client);
-                    if *shape.borrow() != px {
-                        match lma_platform::shape::set_window_shape(window.hwnd(), &px) {
-                            Ok(()) => *shape.borrow_mut() = px,
-                            Err(e) => eprintln!("lma-desktop: overlay shape: {e}"),
-                        }
+                    let click = window_rects(&click, client);
+                    if let Err(e) = lma_platform::clickthrough::set(window.hwnd(), px, click) {
+                        eprintln!("lma-desktop: overlay shape: {e}");
                     }
                 }
                 #[cfg(not(windows))]
-                let _ = r;
+                let _ = (r, click);
             }
             Event::UserEvent(UserEvent::OverlayGeom(x, y, w)) => {
                 if let Err(e) = settings_bridge::save_geom(&base_ui, &settings_path, x, y, w) {

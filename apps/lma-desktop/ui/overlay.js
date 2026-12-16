@@ -1005,8 +1005,13 @@
     });
     post({ op: "rects", rects: parts });
     if (window.__lmaShape) {
-      var shape = dragging ? [[0, 0, innerWidth, innerHeight]] : shapeRects();
-      post({ op: "shape", rects: physicalRects(shape, window.devicePixelRatio) });
+      var full = [[0, 0, innerWidth, innerHeight]];
+      var dpr = window.devicePixelRatio;
+      post({
+        op: "shape",
+        rects: physicalRects(dragging ? full : shapeRects(), dpr),
+        click: physicalRects(dragging ? full : parts, dpr)
+      });
     }
   }
   function physicalRects(list, dpr) {
@@ -1101,8 +1106,10 @@
     var a = $("app");
     a.classList.remove("animating");
     dragging = true;
-    if (window.__lmaShape)
-      post({ op: "shape", rects: physicalRects([[0, 0, innerWidth, innerHeight]], window.devicePixelRatio) });
+    if (window.__lmaShape) {
+      var all = physicalRects([[0, 0, innerWidth, innerHeight]], window.devicePixelRatio);
+      post({ op: "shape", rects: all, click: all });
+    }
     var sx = e.clientX, sy = e.clientY, ow = gW, dx = 0, dy = 0, raf = 0;
     if (mode === "move" && gX < 0) { anchorX(); applyGeom(); }
     var baseX = gX, baseY = gY;
