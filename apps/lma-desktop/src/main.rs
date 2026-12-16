@@ -1140,13 +1140,25 @@ fn main() -> anyhow::Result<()> {
                 if let Some(doc) = doc {
                     let profile = Settings::load(&settings_path).profile.unwrap_or_default();
                     let dir = lma_core::context::dir_for(&profile);
-                    let mut fd =
-                        rfd::AsyncFileDialog::new().add_filter("Документы", &["pdf", "txt", "md"]);
-                    if let Some((w, _)) = &settings {
-                        fd = fd.set_parent(w);
-                    }
-                    if let Some(file) = rt.block_on(fd.pick_file()) {
-                        let path = file.path().to_path_buf();
+                    #[cfg(not(windows))]
+                    let picked = {
+                        let mut fd = rfd::AsyncFileDialog::new()
+                            .add_filter("Документы", &["pdf", "txt", "md"]);
+                        if let Some((w, _)) = &settings {
+                            fd = fd.set_parent(w);
+                        }
+                        rt.block_on(fd.pick_file()).map(|f| f.path().to_path_buf())
+                    };
+                    #[cfg(windows)]
+                    let picked = {
+                        let mut fd =
+                            rfd::FileDialog::new().add_filter("Документы", &["pdf", "txt", "md"]);
+                        if let Some((w, _)) = &settings {
+                            fd = fd.set_parent(w);
+                        }
+                        fd.pick_file()
+                    };
+                    if let Some(path) = picked {
                         let res = lma_core::context::import(&dir, doc, &path);
                         let _ = settings_tx.try_send(Settings::load(&settings_path));
                         let name = path
