@@ -10,6 +10,35 @@ pub fn silence_owed(since_start: Duration, since_packet: Duration, delivered: u6
     due.saturating_sub(delivered)
 }
 
+pub const MAX_PAD: u64 = 2 * RATE as u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    Pad(u64),
+    Rebase,
+}
+
+pub fn pace(since_start: Duration, since_packet: Duration, delivered: u64) -> Pace {
+    match silence_owed(since_start, since_packet, delivered) {
+        n if n > MAX_PAD => Pace::Rebase,
+        n => Pace::Pad(n),
+    }
+}
+
+pub fn describe(code: i32, source: Source) -> String {
+    match (code as u32, source) {
+        (0x8889_000A, Source::Mic) => "the microphone is in exclusive use by another app".into(),
+        (0x8889_000A, Source::System) => "the speakers are in exclusive use by another app".into(),
+        (0x8007_0005, Source::Mic) => {
+            "Windows blocks microphone access for desktop apps: Settings > Privacy & security > Microphone"
+                .into()
+        }
+        (0x8007_0490 | 0x8889_0004, Source::Mic) => "no microphone found".into(),
+        (0x8007_0490 | 0x8889_0004, Source::System) => "no speakers or headphones found".into(),
+        (other, _) => format!("{source:?} audio error 0x{other:08X}"),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Mic,
@@ -32,12 +61,14 @@ mod imp {
         eRender,
     };
     use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+        CoUninitialize,
     };
 
-    use super::{RATE, Source, silence_owed};
+    use super::{Pace, RATE, Source, describe, pace};
 
     const POLL: Duration = Duration::from_millis(10);
+    const GRACE: Duration = Duration::from_secs(5);
     const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 
     pub struct Capture {
@@ -50,14 +81,17 @@ mod imp {
         capture: IAudioCaptureClient,
     }
 
+    fn flow(source: Source) -> windows::Win32::Media::Audio::EDataFlow {
+        match source {
+            Source::Mic => eCapture,
+            Source::System => eRender,
+        }
+    }
+
     fn open(source: Source) -> windows::core::Result<Open> {
         let devices: IMMDeviceEnumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
-        let flow = match source {
-            Source::Mic => eCapture,
-            Source::System => eRender,
-        };
-        let device = unsafe { devices.GetDefaultAudioEndpoint(flow, eConsole)? };
+        let device = unsafe { devices.GetDefaultAudioEndpoint(flow(source), eConsole)? };
         let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None)? };
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
@@ -101,43 +135,78 @@ mod imp {
         }
     }
 
+    fn default_id(source: Source) -> Option<String> {
+        let devices: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+        let device = unsafe { devices.GetDefaultAudioEndpoint(flow(source), eConsole) }.ok()?;
+        let id = unsafe { device.GetId() }.ok()?;
+        let text = unsafe { id.to_string() }.ok();
+        unsafe { CoTaskMemFree(Some(id.0 as *const core::ffi::c_void)) };
+        text
+    }
+
+    fn nap(quit: &AtomicBool, total: Duration) {
+        let until = Instant::now() + total;
+        while !quit.load(Ordering::Relaxed) && Instant::now() < until {
+            std::thread::sleep(POLL);
+        }
+    }
+
     fn run(
         source: Source,
         quit: &AtomicBool,
         on_samples: &mut dyn FnMut(Vec<f32>),
         on_error: &dyn Fn(String),
     ) {
-        let started = Instant::now();
+        let mut started = Instant::now();
         let mut delivered = 0u64;
         let mut last_packet = Instant::now();
+        let mut ever_open = false;
+        let mut failing_since: Option<Instant> = None;
         let mut reported = false;
         while !quit.load(Ordering::Relaxed) {
+            let opened = default_id(source);
             let open = match open(source) {
                 Ok(o) => o,
                 Err(e) => {
-                    if !reported {
-                        on_error(format!("{source:?} audio: {e}"));
+                    let since = *failing_since.get_or_insert_with(Instant::now);
+                    if !reported && (!ever_open || since.elapsed() >= GRACE) {
+                        on_error(describe(e.code().0, source));
                         reported = true;
                     }
-                    std::thread::sleep(Duration::from_millis(500));
+                    nap(quit, Duration::from_millis(500));
                     continue;
                 }
             };
+            ever_open = true;
+            failing_since = None;
             reported = false;
             let mut block = Vec::new();
+            let mut polls = 0u32;
             while !quit.load(Ordering::Relaxed) {
                 std::thread::sleep(POLL);
                 if let Err(e) = drain(&open, &mut block) {
                     tracing::warn!("{source:?} audio stream lost, reopening: {e}");
+                    failing_since = Some(Instant::now());
+                    nap(quit, Duration::from_millis(100));
+                    break;
+                }
+                polls += 1;
+                if polls.is_multiple_of(100) && default_id(source) != opened {
+                    tracing::info!("{source:?} audio: the default device changed, reopening");
                     break;
                 }
                 let now = Instant::now();
                 if !block.is_empty() {
                     last_packet = now;
                 } else {
-                    let owed =
-                        silence_owed(now - started, now - last_packet, delivered).min(RATE as u64);
-                    block.resize(owed as usize, 0.0);
+                    match pace(now - started, now - last_packet, delivered) {
+                        Pace::Pad(n) => block.resize(n as usize, 0.0),
+                        Pace::Rebase => {
+                            started =
+                                now - Duration::from_secs_f64(delivered as f64 / f64::from(RATE));
+                        }
+                    }
                 }
                 if !block.is_empty() {
                     delivered += block.len() as u64;
@@ -167,6 +236,12 @@ mod imp {
                     unsafe { CoUninitialize() };
                 })?;
             Ok(Self { quit, thread: Some(thread) })
+        }
+    }
+
+    impl Capture {
+        pub fn request_stop(&self) {
+            self.quit.store(true, Ordering::Relaxed);
         }
     }
 
@@ -204,5 +279,28 @@ mod tests {
         assert_eq!(silence_owed(MS(1000), MS(1000), 20_000), 0, "ahead of the clock");
         assert_eq!(silence_owed(MS(1000), MS(1000), 16_000), 0);
         assert_eq!(silence_owed(Duration::ZERO, Duration::ZERO, 0), 0);
+    }
+
+    #[test]
+    fn a_short_gap_is_padded_and_a_long_one_moves_the_timeline() {
+        assert_eq!(pace(MS(1000), MS(1000), 0), Pace::Pad(16_000));
+        assert_eq!(pace(MS(2000), MS(2000), 0), Pace::Pad(MAX_PAD), "two seconds is still padded");
+        assert_eq!(pace(MS(2001), MS(2001), 0), Pace::Rebase, "past two seconds the clock moves");
+        assert_eq!(pace(MS(600_000), MS(600_000), 0), Pace::Rebase, "a laptop sleep");
+        assert_eq!(pace(MS(596_000), MS(1_000), 9_520_000), Pace::Pad(16_000), "after a rebase");
+        assert_eq!(pace(MS(1000), MS(10), 0), Pace::Pad(0), "data is flowing");
+    }
+
+    #[test]
+    fn common_audio_errors_say_what_to_do() {
+        let code = |c: u32| c as i32;
+        assert!(describe(code(0x8889_000A), Source::Mic).contains("another app"));
+        assert!(describe(code(0x8007_0005), Source::Mic).contains("Privacy"));
+        assert!(describe(code(0x8007_0490), Source::Mic).contains("no microphone"));
+        assert!(describe(code(0x8889_0004), Source::System).contains("no speakers"));
+        assert!(describe(code(0x8007_0490), Source::System).contains("no speakers"));
+        let other = describe(code(0x8000_4005), Source::System);
+        assert!(other.contains("0x80004005"), "{other}");
+        assert!(other.contains("System"), "{other}");
     }
 }

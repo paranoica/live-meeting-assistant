@@ -35,12 +35,20 @@ impl Capture {
                     }
                 },
                 move |e| {
-                    let _ = errors.try_send(format!("audio capture failed: {e}"));
+                    let _ = errors.blocking_send(format!("audio capture failed: {e}"));
                 },
             )?;
             streams.push(stream);
         }
         tracing::info!(?plan, "audio capture running");
         Ok(Self { _streams: streams })
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        for s in &self._streams {
+            s.request_stop();
+        }
     }
 }
