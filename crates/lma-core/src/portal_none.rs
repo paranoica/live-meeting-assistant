@@ -50,15 +50,17 @@ pub async fn run_shortcuts(
 }
 
 pub async fn screenshot(_portal: &Portal) -> anyhow::Result<Vec<u8>> {
-    tokio::task::spawn_blocking(|| crate::app::frame_png(&lma_platform::screen::capture()?)).await?
+    tokio::task::spawn_blocking(|| crate::app::frame_png(lma_platform::screen::capture()?)).await?
 }
 
 pub async fn grant_screenshot() -> anyhow::Result<()> {
-    anyhow::bail!(UNSUPPORTED)
+    anyhow::ensure!(cfg!(windows), UNSUPPORTED);
+    Ok(())
 }
 
 pub async fn revoke_screenshot() -> anyhow::Result<()> {
-    anyhow::bail!(UNSUPPORTED)
+    anyhow::ensure!(cfg!(windows), UNSUPPORTED);
+    Ok(())
 }
 
 pub async fn cleanup() {}

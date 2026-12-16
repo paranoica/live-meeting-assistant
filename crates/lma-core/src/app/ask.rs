@@ -443,12 +443,12 @@ pub(super) async fn grab_screen(
 }
 
 #[cfg(any(not(target_os = "linux"), test))]
-pub fn frame_png(f: &lma_platform::screen::Frame) -> anyhow::Result<Vec<u8>> {
-    let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba.clone())
-        .ok_or_else(|| anyhow::anyhow!("the frame is shorter than {}x{}", f.width, f.height))?;
-    let rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
+pub fn frame_png(f: lma_platform::screen::Frame) -> anyhow::Result<Vec<u8>> {
+    let (w, h) = (f.width, f.height);
+    let img = image::RgbaImage::from_raw(w, h, f.rgba)
+        .ok_or_else(|| anyhow::anyhow!("the frame is shorter than {w}x{h}"))?;
     let mut out = std::io::Cursor::new(Vec::new());
-    rgb.write_to(&mut out, image::ImageFormat::Png)?;
+    img.write_to(&mut out, image::ImageFormat::Png)?;
     Ok(out.into_inner())
 }
 

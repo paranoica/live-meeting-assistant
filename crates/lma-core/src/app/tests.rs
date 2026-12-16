@@ -2261,13 +2261,14 @@ fn a_captured_frame_becomes_a_png_with_the_same_pixels() {
             1, 2, 3, 255, 250, 251, 252, 255, 0, 0, 0, 255,
         ],
     };
-    let png = frame_png(&frame).unwrap();
+    let png = frame_png(frame).unwrap();
     let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap().to_rgb8();
     assert_eq!(img.dimensions(), (3, 2));
     assert_eq!(img.get_pixel(0, 0).0, [255, 0, 0], "the first pixel");
     assert_eq!(img.get_pixel(2, 0).0, [0, 0, 255]);
     assert_eq!(img.get_pixel(0, 1).0, [1, 2, 3]);
     assert_eq!(img.get_pixel(2, 1).0, [0, 0, 0], "the last pixel");
-    let short = lma_platform::screen::Frame { rgba: vec![0; 23], ..frame };
-    assert!(frame_png(&short).is_err(), "a frame shorter than its size is refused");
+    let short =
+        lma_platform::screen::Frame { left: 0, top: 0, width: 3, height: 2, rgba: vec![0; 23] };
+    assert!(frame_png(short).is_err(), "a frame shorter than its size is refused");
 }
