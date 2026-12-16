@@ -8,6 +8,9 @@ pub(crate) const HOTKEYS_PARTLY: &str =
 pub(crate) const HOTKEYS_LAYOUT: &str =
     "Часть хоткеев не привязана: на вашей раскладке они набирают символ через AltGr";
 
+#[cfg(windows)]
+const LAYOUT_POLL: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub(crate) type Planned = Vec<(Shortcut, (u32, u32))>;
 
 pub(crate) fn plan(wish: &Wish, types: impl Fn((u32, u32)) -> bool) -> (Planned, bool) {
@@ -48,10 +51,11 @@ pub(crate) async fn run(
     tx: tokio::sync::mpsc::Sender<crate::control::Command>,
     hub: crate::hub::Hub,
 ) -> anyhow::Result<()> {
-    use lma_platform::hotkeys::{HotkeyThread, types_a_character};
+    use lma_platform::hotkeys::{HotkeyThread, keyboard_layouts, types_a_character};
     let keys = std::sync::Arc::new(HotkeyThread::spawn(move |cmd: crate::control::Command| {
         let _ = tx.try_send(cmd);
     })?);
+    let mut layouts = keyboard_layouts();
     loop {
         let w = wish.borrow_and_update().clone();
         let (planned, layout) = plan(&w, |(mods, vk)| types_a_character(mods, vk));
@@ -63,8 +67,22 @@ pub(crate) async fn run(
             hub.set_hotkeys(labels);
             hub.hotkeys_note(note);
         }
-        if wish.changed().await.is_err() {
-            return Ok(());
+        loop {
+            tokio::select! {
+                changed = wish.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    break;
+                }
+                _ = tokio::time::sleep(LAYOUT_POLL) => {
+                    let now = keyboard_layouts();
+                    if now != layouts {
+                        layouts = now;
+                        break;
+                    }
+                }
+            }
         }
     }
 }

@@ -64,7 +64,7 @@ fn key_code(name: &str) -> Option<(u32, bool)> {
 }
 
 #[cfg(windows)]
-pub use imp::{HotkeyThread, types_a_character, types_with};
+pub use imp::{HotkeyThread, keyboard_layouts, types_a_character, types_with};
 
 #[cfg(windows)]
 mod imp {
@@ -99,12 +99,16 @@ mod imp {
         unsafe { ToUnicodeEx(vk, scan, &state, &mut out, 0x4, Some(hkl)) != 0 }
     }
 
-    pub fn types_a_character(mods: u32, vk: u32) -> bool {
+    pub fn keyboard_layouts() -> Vec<isize> {
         let n = unsafe { GetKeyboardLayoutList(None) }.max(0) as usize;
         let mut layouts = vec![HKL::default(); n];
         let got = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) }.max(0) as usize;
         layouts.truncate(got);
-        layouts.iter().any(|l| types_with(l.0 as isize, mods, vk))
+        layouts.into_iter().map(|l| l.0 as isize).collect()
+    }
+
+    pub fn types_a_character(mods: u32, vk: u32) -> bool {
+        keyboard_layouts().into_iter().any(|l| types_with(l, mods, vk))
     }
 
     type Request<T> = (Vec<((u32, u32), T)>, mpsc::Sender<Vec<bool>>);
