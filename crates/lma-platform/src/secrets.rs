@@ -118,20 +118,109 @@ pub async fn remove(var: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod vault {
+    use windows::Win32::Foundation::{ERROR_NOT_FOUND, WIN32_ERROR};
+    use windows::Win32::Security::Credentials::{
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
+        CredReadW, CredWriteW,
+    };
+    use windows::core::{HSTRING, PWSTR};
+
+    fn target(var: &str) -> HSTRING {
+        HSTRING::from(format!("{}:{var}", super::BRAND))
+    }
+
+    fn missing(e: &windows::core::Error) -> bool {
+        e.code() == WIN32_ERROR(ERROR_NOT_FOUND.0).to_hresult()
+    }
+
+    pub fn read(var: &str) -> anyhow::Result<Option<String>> {
+        let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+        match unsafe { CredReadW(&target(var), CRED_TYPE_GENERIC, None, &mut cred) } {
+            Err(e) if missing(&e) => return Ok(None),
+            Err(e) => return Err(anyhow::anyhow!("Credential Manager read: {e}")),
+            Ok(()) => {}
+        }
+        let blob = unsafe {
+            let c = &*cred;
+            if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
+            }
+        };
+        unsafe { CredFree(cred as *const core::ffi::c_void) };
+        Ok(String::from_utf8(blob).ok().filter(|k| !k.is_empty()))
+    }
+
+    pub fn write(var: &str, key: &str) -> anyhow::Result<()> {
+        let name = target(var);
+        let mut user: Vec<u16> = var.encode_utf16().chain([0]).collect();
+        let mut blob = key.as_bytes().to_vec();
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(name.as_ptr() as *mut u16),
+            CredentialBlobSize: u32::try_from(blob.len())?,
+            CredentialBlob: blob.as_mut_ptr(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            UserName: PWSTR(user.as_mut_ptr()),
+            ..Default::default()
+        };
+        unsafe { CredWriteW(&cred, 0) }
+            .map_err(|e| anyhow::anyhow!("Credential Manager write: {e}"))
+    }
+
+    pub fn delete(var: &str) -> anyhow::Result<()> {
+        match unsafe { CredDeleteW(&target(var), CRED_TYPE_GENERIC, None) } {
+            Err(e) if !missing(&e) => Err(anyhow::anyhow!("Credential Manager delete: {e}")),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(windows)]
 pub async fn migrate_brand() {}
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+pub async fn load(vars: &[String], _wait: Duration) {
+    for var in vars {
+        match vault::read(var) {
+            Ok(Some(key)) => remember(var, Some(key)),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("keys not read: {e:#}"),
+        }
+    }
+}
+
+#[cfg(windows)]
+pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
+    vault::write(var, key)?;
+    remember(var, Some(key.to_owned()));
+    Ok(())
+}
+
+#[cfg(windows)]
+pub async fn remove(var: &str) -> anyhow::Result<()> {
+    vault::delete(var)?;
+    remember(var, None);
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub async fn migrate_brand() {}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 pub async fn load(_vars: &[String], _wait: Duration) {}
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub async fn store(_var: &str, _key: &str) -> anyhow::Result<()> {
     anyhow::bail!(
         "saving keys is not supported on this OS yet; set the environment variable instead"
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub async fn remove(var: &str) -> anyhow::Result<()> {
     remember(var, None);
     Ok(())
@@ -238,5 +327,26 @@ mod tests {
         remember(var, None);
         load(&[var.to_owned()], Duration::from_secs(10)).await;
         assert_eq!(get(var), None, "removed from the keyring");
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the desktop's keyring"]
+    async fn a_second_save_replaces_the_key_and_keys_do_not_mix() {
+        let (a, b) = ("LMA_TEST_KEYRING_A", "LMA_TEST_KEYRING_B");
+        store(a, "first").await.unwrap();
+        store(a, "second-ключ").await.unwrap();
+        store(b, "other").await.unwrap();
+        remember(a, None);
+        remember(b, None);
+        load(&[a.to_owned(), b.to_owned()], Duration::from_secs(10)).await;
+        assert_eq!(get(a).as_deref(), Some("second-ключ"));
+        assert_eq!(get(b).as_deref(), Some("other"));
+        remove(a).await.unwrap();
+        remove(a).await.expect("removing a missing key is fine");
+        remember(b, None);
+        load(&[a.to_owned(), b.to_owned()], Duration::from_secs(10)).await;
+        assert_eq!(get(a), None);
+        assert_eq!(get(b).as_deref(), Some("other"), "removing one key keeps the other");
+        remove(b).await.unwrap();
     }
 }
