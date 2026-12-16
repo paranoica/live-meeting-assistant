@@ -1389,6 +1389,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 ShellEvent::OpenSettings => match &settings {
                     Some((w, _)) => {
+                        close_after_pick = false;
                         keep_hidden(w, stealth, "settings");
                         w.set_visible(true);
                         w.set_focus();
