@@ -5,8 +5,6 @@ use serde::Deserialize;
 
 use crate::llm::ProviderConfig;
 
-/// Application name used for on-disk directories, PipeWire node names, the keyring
-/// label and the app-id. One constant so the string is defined in a single place.
 pub const BRAND: &str = "sidepanel";
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -792,9 +790,6 @@ fn builtin_providers() -> Vec<ProviderConfig> {
     ]
 }
 
-/// Rename the previous `lma` directory to [`BRAND`] under each XDG base the app uses
-/// (config, data, state). A no-op when the new directory already exists or the old
-/// one is absent; a rename failure is logged and skipped so startup still proceeds.
 pub fn migrate_brand_dirs() {
     for base in Paths::current().brand_bases() {
         migrate_one_dir(&base);

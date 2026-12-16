@@ -471,10 +471,6 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     Ok(s)
 }
 
-/// Persist the overlay panel geometry chosen by a live drag, a hotkey nudge or the
-/// settings pane. `x < 0` means "centered horizontally". Width is clamped to the
-/// card range so the merged config always validates. A value equal to the base
-/// config drops the override, keeping settings.toml minimal.
 pub fn save_geom(base: &Config, path: &Path, x: i32, y: i32, w: u32) -> anyhow::Result<Settings> {
     let w = w.clamp(CARD_MIN.0, CARD_MAX);
     let mut s = Settings::load(path);
@@ -485,8 +481,6 @@ pub fn save_geom(base: &Config, path: &Path, x: i32, y: i32, w: u32) -> anyhow::
     Ok(s)
 }
 
-/// Persist the logical monitor the overlay lives on (0 = primary). A value equal to
-/// the base config drops the override, keeping settings.toml minimal.
 pub fn save_monitor(base: &Config, path: &Path, monitor: u32) -> anyhow::Result<Settings> {
     let mut s = Settings::load(path);
     s.overlay_monitor = (monitor != base.overlay.monitor).then_some(monitor);

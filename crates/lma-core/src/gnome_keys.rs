@@ -68,8 +68,6 @@ fn global_value(list: &[crate::portal::Shortcut]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-/// Store `list` as the shortcuts a user approved for `app_id`, the record GNOME Settings
-/// keeps, so GNOME binds them without asking.
 pub fn store_global(app_id: &str, list: &[crate::portal::Shortcut]) -> anyhow::Result<()> {
     anyhow::ensure!(!list.is_empty(), "no shortcuts to store");
     gset(&format!("{GLOBAL_APP}:{GLOBAL_ROOT}/{app_id}/"), "shortcuts", &global_value(list))

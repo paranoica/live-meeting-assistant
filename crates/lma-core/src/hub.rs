@@ -360,7 +360,6 @@ impl Hub {
         self.apply_snapshot(|s| s.notice = text.map(str::to_owned));
     }
 
-    /// Clear the notice only while it is one `stale` accepts, so a later notice survives.
     pub fn clear_notice_if(&self, stale: impl FnOnce(&str) -> bool) {
         let mut s = self.inner.state.lock().expect("hub state lock");
         if !s.notice.as_deref().is_some_and(stale) {

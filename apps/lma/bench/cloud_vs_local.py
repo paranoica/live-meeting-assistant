@@ -34,7 +34,6 @@ from prompt_ab import (
     score,
 )
 
-# DeepSeek flash list price, off-peak, USD per 1M tokens (research doc, 2026-12).
 PRICE_USD = {"deepseek-flash": (0.15, 0.60)}
 USD_CNY = 7.2
 
@@ -139,7 +138,7 @@ def main():
         raise SystemExit(f"abort: {planned} calls exceeds --max-calls {args.max_calls}")
     if cloud and args.cloud_model in PRICE_USD and cloud_calls:
         pin, pout = PRICE_USD[args.cloud_model]
-        est_in, est_out = 1400, 650  # rough per-call, incl reasoning
+        est_in, est_out = 1400, 650
         usd = cloud_calls * (est_in * pin + est_out * pout) / 1_000_000
         print(f"      cloud rough estimate: ~{usd:.3f} USD / ~{usd * USD_CNY:.2f} CNY "
               f"(off-peak, {est_in}+{est_out} tok/call)")
@@ -150,7 +149,7 @@ def main():
     if cloud:
         targets.append(("openai", args.cloud_model))
 
-    agg = {}  # (label) -> dict(scores list, lat list, tin, tout, treason, fails)
+    agg = {}
     for kind, model in targets:
         label = model if kind == "ollama" else f"{model} (cloud)"
         n = args.cloud_samples if kind == "openai" else args.samples

@@ -91,7 +91,6 @@ impl Dialect for Anthropic {
     }
 }
 
-/// The least thinking `cfg`'s model accepts, for requests that should not think.
 pub(crate) fn lowest_thinking(cfg: &ProviderConfig) -> Option<&'static str> {
     if cfg.kind != Kind::Anthropic || matches!(cfg.effort.as_deref(), Some("xhigh" | "max")) {
         return None;

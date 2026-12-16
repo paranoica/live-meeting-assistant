@@ -97,8 +97,6 @@ impl Dialect for OpenAi {
     }
 }
 
-/// DeepSeek reasons before it answers unless told not to; other OpenAI-compatible servers
-/// may reject the field, so it goes to DeepSeek alone.
 pub fn is_deepseek(cfg: &ProviderConfig) -> bool {
     cfg.base_url
         .as_deref()
@@ -106,7 +104,6 @@ pub fn is_deepseek(cfg: &ProviderConfig) -> bool {
         .is_some_and(|u| u.host_str() == Some("api.deepseek.com"))
 }
 
-/// OpenAI models that accept `reasoning_effort: "none"`.
 pub(crate) fn skips_reasoning(cfg: &ProviderConfig) -> bool {
     let base = cfg.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL);
     let host = reqwest::Url::parse(base).ok().and_then(|u| u.host_str().map(str::to_owned));

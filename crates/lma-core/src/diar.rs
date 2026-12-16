@@ -1,11 +1,3 @@
-//! Live speaker diarization through the out-of-process `lma-diar` sidecar (parakeet-rs
-//! Sortformer). The sidecar links its own onnxruntime, which cannot share a process with
-//! sherpa, so it runs as a child. This module owns the rolling window of the other side's
-//! audio, feeds each window to the child for segmentation, then keeps speaker identity across
-//! windows with a titanet voice embedding so a speaker who returns after a pause keeps the same
-//! number instead of being counted again. Sortformer answers "which stretches are one voice in
-//! this window"; the embedding answers "which call-wide speaker is that voice".
-
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

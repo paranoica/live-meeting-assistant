@@ -27,7 +27,6 @@ body{margin:0;background:var(--board);color:var(--fg);font-family:var(--sans);li
 .ic{display:inline-flex;align-items:center;justify-content:center}.ic svg{display:block}
 
 .app{display:flex;height:100vh;overflow:hidden}
-/* scrim so scrolling content fades out under the floating close button instead of colliding with it */
 .main::before{content:"";position:absolute;top:0;left:0;right:0;height:44px;background:linear-gradient(var(--panel) 58%,transparent);z-index:80;pointer-events:none}
 .winx{position:absolute;top:13px;right:22px;z-index:90;width:30px;height:30px;display:grid;place-items:center;border:0;background:none;border-radius:7px;color:var(--faint);cursor:pointer;transition:background-color .12s,color .12s}
 .winx:hover{background:var(--rec-weak);color:var(--rec)}

@@ -644,9 +644,6 @@ pub fn looks_like_question(text: &str) -> bool {
     opens(t) || announced(t).any(|(before, tail)| led_in(before) && opens(tail))
 }
 
-/// Each spoken "вопрос:" / "question," announcement in `t`, split into the text before it and
-/// the words after its mark, where the actual question starts once speech-to-text has dropped
-/// the question mark.
 fn announced(t: &str) -> impl Iterator<Item = (&str, &str)> {
     t.char_indices().filter_map(move |(at, _)| {
         if t[..at].chars().next_back().is_some_and(char::is_alphanumeric) {

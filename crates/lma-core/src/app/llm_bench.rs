@@ -1,6 +1,3 @@
-//! A quick answer benchmark for one provider: a fixed set of interview questions about a made-up
-//! candidate, asked the way a Hint asks them, timed, and graded by deterministic checks.
-
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -101,9 +98,6 @@ pub struct Report {
     pub failed: Vec<String>,
 }
 
-/// Run every case once against `provider` with the user's answer settings and the bench's
-/// own made-up CV and company, so nothing of the user's leaves the machine. `progress` is
-/// called with (done, total) after each case.
 pub async fn run(
     cfg: &Config,
     provider: &ProviderConfig,
