@@ -580,8 +580,10 @@ fn main() -> anyhow::Result<()> {
         let warm = app::warmup_enabled();
         format!(
             "window.__lmaLang={ui_lang:?};window.__lmaI18n={{\"ru\":{I18N_RU},\"en\":{I18N_EN}}};\
-             window.__warmup={warm};window.__streamFast={stream_fast};window.__lmaShape={shape};{cls}",
+             window.__warmup={warm};window.__streamFast={stream_fast};window.__lmaShape={shape};\
+             window.__lmaOs={os:?};{cls}",
             shape = cfg!(windows),
+            os = std::env::consts::OS,
             cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
         )
     };

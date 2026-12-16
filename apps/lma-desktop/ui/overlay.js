@@ -872,6 +872,7 @@
     var en = lang === "en";
     var text, cls;
     if (leaked === true) { cls = "bad"; text = en ? "The overlay IS visible in screen sharing" : "Оверлей ВИДЕН при демонстрации экрана"; }
+    else if (leaked === false && window.__lmaOs === "windows") { cls = "ok"; text = en ? "Windows screen capture: not visible" : "Захват экрана Windows: не видно"; }
     else if (leaked === false) { cls = "ok"; text = en ? "Portal capture: not visible (Meet, Zoom in browser)" : "Портальный захват: не видно (Meet, Zoom в браузере)"; }
     else { cls = "warn"; text = en ? "Could not check" : "Не удалось проверить"; }
     var b = document.getElementById("stealth-result");
