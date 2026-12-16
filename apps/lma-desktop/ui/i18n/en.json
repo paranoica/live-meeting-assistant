@@ -35,6 +35,8 @@
   "Оверлей виден при демонстрации экрана: этот KWin не умеет его скрывать (нужна Plasma 6.6 или новее), показывайте одно окно или пользуйтесь страницей на телефоне": "The overlay is visible in screen sharing: this KWin cannot hide it (Plasma 6.6 or newer can); share a single window or use the phone page",
   "Оверлей может быть виден при демонстрации экрана: KWin не принял правила окон, подробности в журнале": "The overlay may be visible in screen sharing: KWin did not accept the window rules; see the log",
   "Оверлей виден при демонстрации экрана: GNOME работает без пропатченного Mutter, поставьте его или пользуйтесь страницей на телефоне": "The overlay is visible in screen sharing: GNOME runs without the patched Mutter; install it or use the phone page",
+  "Оверлей виден при демонстрации экрана: Hyprland работает без плагина sidepanel-stealth, поставьте его или пользуйтесь страницей на телефоне": "The overlay is visible in screen sharing: Hyprland runs without the sidepanel-stealth plugin; install it or use the phone page",
+  "Оверлей может быть виден при демонстрации экрана: Hyprland не принял правила окон, подробности в журнале": "The overlay may be visible in screen sharing: Hyprland did not accept the window rules; see the log",
   "Часть хоткеев не привязана: их держит другая программа или их нельзя разобрать": "Some hotkeys are not bound: another program holds them or they cannot be read",
   "Часть хоткеев не привязана: на вашей раскладке они набирают символ через AltGr": "Some hotkeys are not bound: your keyboard layout types a character with them through AltGr",
   "Обычный": "Normal",

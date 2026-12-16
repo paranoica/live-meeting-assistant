@@ -483,6 +483,8 @@ fn exit_now() -> ! {
     #[cfg(target_os = "linux")]
     lma_core::kwin::unload_blocking();
     #[cfg(target_os = "linux")]
+    lma_core::hypr::unload_blocking();
+    #[cfg(target_os = "linux")]
     unsafe {
         libc::_exit(0)
     }
@@ -646,6 +648,37 @@ fn main() -> anyhow::Result<()> {
                 let _ = proxy.send_event(UserEvent::Shell(e));
             }
         });
+    }
+
+    #[cfg(target_os = "linux")]
+    let hypr = (lma_core::desktop::Desktop::current() == lma_core::desktop::Desktop::Hyprland)
+        .then(|| {
+            let app_id = if stealth { APP_ID } else { APP_ID_DEV };
+            let hide = stealth && lma_core::hypr::plugin_loaded();
+            lma_core::hypr::install(app_id, hide)
+                .inspect_err(|e| eprintln!("lma-desktop: Hyprland: {e:#}"))
+                .ok()
+        })
+        .flatten();
+    #[cfg(target_os = "linux")]
+    if let Some(h) = hypr {
+        let hub = hub.clone();
+        let watched = h.watch(move |h| {
+            let now = stealth && lma_core::hypr::plugin_loaded();
+            let note = match h.reapply(now) {
+                Ok(()) => (stealth && !now).then_some(lma_core::hypr::NOTE_NO_PLUGIN),
+                Err(e) => {
+                    eprintln!("lma-desktop: Hyprland: {e:#}");
+                    stealth.then_some(lma_core::hypr::NOTE_FAILED)
+                }
+            };
+            if stealth {
+                hub.capture_note(note);
+            }
+        });
+        if let Err(e) = watched {
+            eprintln!("lma-desktop: Hyprland events are not watched: {e:#}");
+        }
     }
 
     let ipc_cmd = cmd_tx.clone();
@@ -824,6 +857,14 @@ fn main() -> anyhow::Result<()> {
                     let parsed: Vec<(i32, i32, i32, i32)> =
                         r.iter().map(|&[x, y, w, h]| (x, y, w, h)).collect();
                     if *rects.borrow() != parsed {
+                        if let Some(h) = hypr {
+                            h.want_clickable(!parsed.is_empty());
+                            rt.spawn_blocking(move || {
+                                if let Err(e) = h.sync_focus() {
+                                    eprintln!("lma-desktop: Hyprland focus: {e:#}");
+                                }
+                            });
+                        }
                         *rects.borrow_mut() = parsed.clone();
                         apply_window_region(&window, &parsed);
                     }
@@ -1388,6 +1429,27 @@ fn main() -> anyhow::Result<()> {
                                     if stealth {
                                         hub.capture_note(Some(lma_core::kwin::note(&e)));
                                     }
+                                }
+                            });
+                        }
+                        lma_core::desktop::Desktop::Hyprland if stealth => {
+                            let hub = kwin_hub.clone();
+                            rt.spawn_blocking(move || {
+                                let Some(h) = hypr else {
+                                    hub.capture_note(Some(lma_core::hypr::NOTE_FAILED));
+                                    return;
+                                };
+                                let now = lma_core::hypr::plugin_loaded();
+                                if now != h.hidden()
+                                    && let Err(e) = h.reapply(now)
+                                {
+                                    eprintln!("lma-desktop: Hyprland: {e:#}");
+                                    hub.capture_note(Some(lma_core::hypr::NOTE_FAILED));
+                                    return;
+                                }
+                                if !now {
+                                    eprintln!("lma-desktop: Hyprland runs without the sidepanel-stealth plugin");
+                                    hub.capture_note(Some(lma_core::hypr::NOTE_NO_PLUGIN));
                                 }
                             });
                         }

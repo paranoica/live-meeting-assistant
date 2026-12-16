@@ -10,6 +10,8 @@ pub mod gnome_keys;
 pub mod hub;
 pub mod i18n;
 #[cfg(target_os = "linux")]
+pub mod hypr;
+#[cfg(target_os = "linux")]
 pub mod kwin;
 #[cfg(target_os = "linux")]
 pub mod mutter;

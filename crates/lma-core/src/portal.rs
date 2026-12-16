@@ -310,6 +310,28 @@ fn triggers(list: &[Shortcut]) -> Vec<(&str, &str)> {
     list.iter().map(|s| (s.id, s.trigger.as_str())).collect()
 }
 
+fn hypr_labels(list: &[Shortcut]) -> BTreeMap<String, String> {
+    list.iter()
+        .filter(|s| crate::hypr::keys(&s.trigger).is_some())
+        .map(|s| (s.id.to_owned(), crate::i18n::accel_label(&s.trigger)))
+        .collect()
+}
+
+async fn hypr_bind(
+    list: &[Shortcut],
+    suspended: bool,
+    bound_to: &impl Fn(BTreeMap<String, String>),
+) {
+    let pairs =
+        if suspended { Vec::new() } else { crate::hypr::shortcut_binds(APP_ID, &triggers(list)) };
+    match tokio::task::spawn_blocking(move || crate::hypr::set_binds(pairs)).await {
+        Ok(Ok(())) if !suspended => bound_to(hypr_labels(list)),
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!("Hyprland did not take the shortcuts: {e:#}"),
+        Err(e) => tracing::warn!("Hyprland shortcut task failed: {e}"),
+    }
+}
+
 type Channels = (mpsc::Sender<Command>, mpsc::Receiver<()>, watch::Receiver<Wish>);
 
 async fn shortcuts_loop(
@@ -329,9 +351,10 @@ async fn shortcuts_loop(
     }
     let conn = connection.conn.clone();
     let portal = GlobalShortcuts::with_connection(connection.conn).await?;
+    let hyprland = desktop == Desktop::Hyprland;
     let wanted: Vec<NewShortcut> = shortcuts
         .iter()
-        .filter(|s| !s.trigger.is_empty())
+        .filter(|s| hyprland || !s.trigger.is_empty())
         .map(|s| {
             let trigger = preferred_trigger(desktop, &s.trigger);
             NewShortcut::new(s.id, s.description).preferred_trigger(trigger.as_str())
@@ -365,6 +388,9 @@ async fn shortcuts_loop(
         labels
     };
     bound_to(labels(bound.shortcuts()));
+    if hyprland {
+        hypr_bind(&shortcuts, suspended, &bound_to).await;
+    }
     if gnome
         && suspended
         && let Err(e) = push_rebind(&conn, &shortcuts, true).await
@@ -416,6 +442,9 @@ async fn shortcuts_loop(
                     suspended = next.suspended;
                     if gnome && let Err(e) = push_rebind(&conn, &shortcuts, suspended).await {
                         tracing::warn!("GNOME did not take the shortcuts: {e:#}");
+                    }
+                    if hyprland {
+                        hypr_bind(&shortcuts, suspended, &bound_to).await;
                     }
                 }
             }
@@ -927,6 +956,20 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn hyprland_labels_name_only_the_keys_that_were_bound() {
+        let mut list = sample();
+        list.push(Shortcut {
+            id: "odd",
+            description: "Odd",
+            trigger: "<Bogus>x".into(),
+            command: Command::Wider,
+        });
+        let labels = hypr_labels(&list);
+        assert_eq!(labels.len(), 1, "{labels:?}");
+        assert_eq!(labels["ask"], crate::i18n::accel_label("<Control><Alt>space"));
+    }
+
     type Kept = (mpsc::Receiver<Command>, mpsc::Sender<()>, watch::Sender<Wish>);
 
     fn channels(shortcuts: Vec<Shortcut>) -> (Channels, Kept) {
@@ -1257,6 +1300,16 @@ mod tests {
         assert_eq!(bound(&kde), vec!["bind ask CTRL+ALT+space"], "{kde:?}");
         let gnome = run_until(Desktop::Gnome, false, any_bind).await.unwrap();
         assert_eq!(bound(&gnome), vec!["bind ask <Control><Alt>space"], "{gnome:?}");
+    }
+
+    #[tokio::test]
+    async fn hyprland_registers_unbound_shortcuts_so_a_later_key_can_fire_them() {
+        let any_bind = |c: &[String]| !bound(c).is_empty();
+        let Some(hypr) = run_until(Desktop::Hyprland, false, any_bind).await else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(bound(&hypr), vec!["bind ask CTRL+ALT+space", "bind wider "], "{hypr:?}");
     }
 
     #[tokio::test]
