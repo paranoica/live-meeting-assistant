@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Child, Command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnParentDeath {
@@ -6,7 +6,7 @@ pub enum OnParentDeath {
     Term,
 }
 
-pub fn die_with_parent(cmd: &mut Command, how: OnParentDeath) {
+fn die_with_parent(cmd: &mut Command, how: OnParentDeath) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -30,4 +30,60 @@ pub fn die_with_parent(cmd: &mut Command, how: OnParentDeath) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (cmd, how);
+}
+
+pub fn spawn_tied(cmd: &mut Command, how: OnParentDeath) -> std::io::Result<Child> {
+    die_with_parent(cmd, how);
+    let mut child = cmd.spawn()?;
+    if let Err(e) = adopt(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    Ok(child)
+}
+
+#[cfg(windows)]
+fn job() -> std::io::Result<windows::Win32::Foundation::HANDLE> {
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+
+    static JOB: OnceLock<Result<usize, String>> = OnceLock::new();
+    let made = JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(None, None).map_err(|e| format!("CreateJobObject: {e}"))?;
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const info).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .map_err(|e| format!("SetInformationJobObject: {e}"))?;
+        Ok(job.0 as usize)
+    });
+    match made {
+        Ok(h) => Ok(HANDLE(*h as *mut core::ffi::c_void)),
+        Err(e) => Err(std::io::Error::other(e.clone())),
+    }
+}
+
+#[cfg(windows)]
+fn adopt(child: &Child) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+
+    let job = job()?;
+    unsafe { AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) }
+        .map_err(|e| std::io::Error::other(format!("AssignProcessToJobObject: {e}")))
+}
+
+#[cfg(not(windows))]
+fn adopt(_child: &Child) -> std::io::Result<()> {
+    Ok(())
 }

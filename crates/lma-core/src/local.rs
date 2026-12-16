@@ -509,8 +509,10 @@ async fn start_at(root: &str, exe: &Path, limit: Duration) -> anyhow::Result<Ser
         .stdin(std::process::Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
-    lma_platform::process::die_with_parent(&mut cmd, lma_platform::process::OnParentDeath::Term);
-    let mut served = Served(cmd.spawn()?);
+    let mut served = Served(lma_platform::process::spawn_tied(
+        &mut cmd,
+        lma_platform::process::OnParentDeath::Term,
+    )?);
     let began = std::time::Instant::now();
     while began.elapsed() < limit {
         tokio::time::sleep(Duration::from_millis(250)).await;

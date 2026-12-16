@@ -1,13 +1,28 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 use std::io::BufRead;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use lma_platform::process::{OnParentDeath, die_with_parent};
+use lma_platform::process::{OnParentDeath, spawn_tied};
 
 const ROLE: &str = "LMA_TEST_PARENT_ROLE";
 
+#[cfg(target_os = "linux")]
+fn long_child() -> Command {
+    let mut c = Command::new("sleep");
+    c.arg("1000");
+    c
+}
+
+#[cfg(windows)]
+fn long_child() -> Command {
+    let mut c = Command::new("ping");
+    c.args(["-n", "1000", "127.0.0.1"]);
+    c
+}
+
+#[cfg(target_os = "linux")]
 fn alive(pid: u32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => stat.rsplit(')').next().and_then(|r| r.split_whitespace().next()) != Some("Z"),
@@ -15,18 +30,37 @@ fn alive(pid: u32) -> bool {
     }
 }
 
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("tasklist");
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
+#[cfg(target_os = "linux")]
+fn reap(pid: u32) {
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+}
+
+#[cfg(windows)]
+fn reap(pid: u32) {
+    let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+}
+
 #[test]
 #[ignore = "runs only as the parent spawned by children_die_with_parent"]
 fn parent_role() {
     let Ok(how) = std::env::var(ROLE) else { return };
-    let mut cmd = Command::new("sleep");
-    cmd.arg("1000").stdin(Stdio::null()).stdout(Stdio::null());
-    match how.as_str() {
-        "kill" => die_with_parent(&mut cmd, OnParentDeath::Kill),
-        "term" => die_with_parent(&mut cmd, OnParentDeath::Term),
-        _ => {}
+    let mut cmd = long_child();
+    cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    let mut child = match how.as_str() {
+        "kill" => spawn_tied(&mut cmd, OnParentDeath::Kill),
+        "term" => spawn_tied(&mut cmd, OnParentDeath::Term),
+        _ => cmd.spawn(),
     }
-    let mut child = cmd.spawn().expect("spawn sleep");
+    .expect("spawn the long child");
     println!("child {}", child.id());
     let _ = child.wait();
 }
@@ -56,7 +90,7 @@ fn orphan_after_parent_killed(how: &str) -> (u32, bool) {
         std::thread::sleep(Duration::from_millis(50));
     }
     let survived = alive(pid);
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    reap(pid);
     assert!(started, "the child {pid} ran while its parent lived");
     (pid, survived)
 }

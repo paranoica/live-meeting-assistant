@@ -607,11 +607,11 @@ pub mod worker {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit());
-            lma_platform::process::die_with_parent(
+            let mut child = lma_platform::process::spawn_tied(
                 &mut cmd,
                 lma_platform::process::OnParentDeath::Kill,
-            );
-            let mut child = cmd.spawn().context("start the Whisper worker")?;
+            )
+            .context("start the Whisper worker")?;
             let stdin = child.stdin.take().context("worker stdin")?;
             let stdout = child.stdout.take().context("worker stdout")?;
             let (tx, replies) = std::sync::mpsc::channel();
