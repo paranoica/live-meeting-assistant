@@ -106,12 +106,23 @@ fn to_json(u: &Update) -> String {
 
 const REPO_URL: &str = "https://github.com/paranoica/live-meeting-assistant";
 
+fn opener() -> std::io::Result<std::process::Command> {
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot")
+            .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
+        Ok(std::process::Command::new(std::path::Path::new(&root).join("explorer.exe")))
+    }
+    #[cfg(not(windows))]
+    Ok(std::process::Command::new("xdg-open"))
+}
+
 fn open_path(p: &std::path::Path) -> std::io::Result<()> {
-    std::process::Command::new("xdg-open").arg(p).spawn().map(|_| ())
+    opener()?.arg(p).spawn().map(|_| ())
 }
 
 fn open_url(url: &str) -> std::io::Result<()> {
-    std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
+    opener()?.arg(url).spawn().map(|_| ())
 }
 
 fn ensure_ollama(

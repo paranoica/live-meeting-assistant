@@ -7,7 +7,12 @@ use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
 fn gpu_name() -> Option<String> {
-    if let Ok(out) = std::process::Command::new("nvidia-smi")
+    #[cfg(windows)]
+    let smi =
+        std::path::Path::new(&std::env::var_os("SystemRoot")?).join(r"System32\nvidia-smi.exe");
+    #[cfg(not(windows))]
+    let smi = "nvidia-smi";
+    if let Ok(out) = std::process::Command::new(smi)
         .args(["--query-gpu=name,memory.total", "--format=csv,noheader"])
         .output()
         && out.status.success()
@@ -24,6 +29,7 @@ fn gpu_name() -> Option<String> {
             return Some(format!("{name}{mem}"));
         }
     }
+    #[cfg(target_os = "linux")]
     if let Ok(out) = std::process::Command::new("lspci").output() {
         let s = String::from_utf8_lossy(&out.stdout);
         if let Some(name) = s
