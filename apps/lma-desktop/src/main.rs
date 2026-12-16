@@ -222,6 +222,7 @@ fn open_settings(
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
     anchor: &tao::window::Window,
     cmd: mpsc::Sender<Command>,
+    pane: Option<&str>,
 ) -> anyhow::Result<(tao::window::Window, wry::WebView)> {
     use tao::dpi::LogicalSize;
     let window = WindowBuilder::new()
@@ -335,6 +336,10 @@ fn open_settings(
         };
         let _ = proxy.send_event(event);
     };
+    let open_pane = match pane {
+        Some(p) => format!("window.__lmaOpenPane={};", serde_json::to_string(p)?),
+        None => String::new(),
+    };
     #[cfg(target_os = "linux")]
     let webview = {
         use tao::platform::unix::WindowExtUnix;
@@ -343,6 +348,7 @@ fn open_settings(
         WebViewBuilder::new()
             .with_background_color((14, 17, 22, 255))
             .with_ipc_handler(ipc)
+            .with_initialization_script(&open_pane)
             .with_html(SETTINGS_HTML)
             .build_gtk(vbox)?
     };
@@ -350,6 +356,7 @@ fn open_settings(
     let webview = WebViewBuilder::new()
         .with_background_color((14, 17, 22, 255))
         .with_ipc_handler(ipc)
+        .with_initialization_script(&open_pane)
         .with_html(SETTINGS_HTML)
         .build(&window)?;
     Ok((window, webview))
@@ -1417,14 +1424,28 @@ fn main() -> anyhow::Result<()> {
                         let _ = webview.focus();
                     }
                 }
-                ShellEvent::OpenSettings => match &settings {
-                    Some((w, _)) => {
+                ShellEvent::OpenSettings | ShellEvent::OpenSetup => {
+                    let pane = matches!(e, ShellEvent::OpenSetup).then_some("setup");
+                    match &settings {
+                    Some((w, view)) => {
                         close_after_pick = false;
                         keep_hidden(w, stealth, "settings");
                         w.set_visible(true);
                         w.set_focus();
+                        if let Some(p) = pane {
+                            let _ = view.evaluate_script(&format!(
+                                "window.__lmaOpenPane={p};window.__lmaSettings&&window.__lmaSettings.pane({p})",
+                                p = serde_json::to_string(p).unwrap_or_default()
+                            ));
+                        }
                     }
-                    None => match open_settings(target, proxy.clone(), &window, settings_cmd.clone()) {
+                    None => match open_settings(
+                        target,
+                        proxy.clone(),
+                        &window,
+                        settings_cmd.clone(),
+                        pane,
+                    ) {
                         Ok(pair) => {
                             keep_hidden(&pair.0, stealth, "settings");
                             let sz = pair.0.inner_size();
@@ -1438,7 +1459,8 @@ fn main() -> anyhow::Result<()> {
                         }
                         Err(e) => eprintln!("lma-desktop: settings window: {e:#}"),
                     },
-                },
+                    }
+                }
 
                 ShellEvent::Opacity(d) => {
                     opacity = (opacity + d as f64).clamp(0.2, 1.0);
@@ -1479,7 +1501,6 @@ fn main() -> anyhow::Result<()> {
                     }
                     let _ = webview.evaluate_script(&geom_script(dx, dy, dw));
                 }
-                other => eprintln!("lma-desktop: shell event not handled yet: {other:?}"),
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
                 if window_id == main_id {

@@ -8,13 +8,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, "settings.html"), "utf8");
 const cyr = /[а-яё]/i;
 
-function page() {
+function page(openPane) {
   const posted = [];
   const dom = new JSDOM(html, {
     runScripts: "dangerously",
     pretendToBeVisual: true,
     beforeParse(w) {
       w.ipc = { postMessage: (m) => posted.push(JSON.parse(m)) };
+      if (openPane) w.__lmaOpenPane = openPane;
       const realTimeout = w.setTimeout.bind(w);
       w.__late = [];
       w.setTimeout = (fn, ms, ...a) => {
@@ -271,6 +272,40 @@ function russianLeft(doc, root) {
   eye().click();
   await wait();
   assert.equal(last().images.ollama, false, "turning the eye off is saved for the local provider");
+}
+
+{
+  const shown = (doc) => [...doc.querySelectorAll(".pane")].filter((p) => !p.hidden).map((p) => p.dataset.pane);
+  const plain = page();
+  assert.deepEqual(shown(plain.doc), ["general"], "settings open on the general pane by default");
+  assert.ok(!plain.posted.some((m) => m.op === "setup-status"));
+
+  const fresh = page("setup");
+  assert.deepEqual(shown(fresh.doc), ["setup"], "a first run opens straight on the setup pane");
+  assert.ok(fresh.posted.some((m) => m.op === "setup-status"), "and asks for the setup status");
+  assert.equal(fresh.doc.querySelector('.nav button[data-s="setup"]').getAttribute("aria-selected"), "true");
+
+  plain.w.__lmaSettings.pane("setup");
+  assert.deepEqual(shown(plain.doc), ["setup"], "an open window switches to the setup pane when asked");
+  plain.w.__lmaSettings.pane("no-such-pane");
+  assert.deepEqual(shown(plain.doc), ["setup"], "an unknown pane leaves the window as it was");
+
+  assert.deepEqual(shown(page("no-such-pane").doc), ["general"]);
+}
+
+{
+  const early = page("setup");
+  early.w.__lmaSettings.setup({
+    models: [{ name: "parakeet", ru: "Распознавание речи", en: "Speech recognition", installed: false, bytes: 1e9 }],
+    checks: [{ ru: "Видеокарта", en: "Graphics card", ok: true }],
+  });
+  const names = () => [...early.doc.querySelectorAll("[data-setup-models] .nm, [data-setup-checks] .nm")].map((n) => n.textContent);
+  assert.deepEqual(names(), ["Распознавание речи", "Видеокарта", "Разрешение на скриншоты"], "rows drawn before the config are in the default language");
+  early.load("en");
+  assert.deepEqual(names(), ["Speech recognition", "Graphics card", "Screenshot permission"], "an English config redraws setup rows that came first");
+  early.doc.querySelector("[data-setup-models] .dl").replaceWith(early.doc.createElement("i"));
+  early.load("en");
+  assert.equal(early.doc.querySelectorAll("[data-setup-models] i").length, 1, "loading the same language again leaves the rows alone");
 }
 
 console.log("settings ui: ok");

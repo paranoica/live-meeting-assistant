@@ -715,7 +715,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
   }
   function applyGeneral(d){
     loading=true; touched={};
-    var ls=q(".seg-lang"); if(ls&&d.language!=null){var li=(d.language==="ru")?0:1; setSeg(ls,li); if(typeof setLang==="function")setLang(li===0?"ru":"en");}
+    var ls=q(".seg-lang"); if(ls&&d.language!=null){var li=(d.language==="ru")?0:1; setSeg(ls,li); if(typeof setLang==="function")setLang(li===0?"ru":"en");if(window.__lmaSettings.relabelSetup)window.__lmaSettings.relabelSetup();}
     var ss=q('[data-set=subtitle_lines]'); if(ss&&d.subtitle_lines!=null){setSeg(ss,Math.max(0,Math.min(4,d.subtitle_lines|0)));}
     var wr=q('[data-range=overlay_width]'); if(wr&&d.overlay_width!=null){wr.value=d.overlay_width; var wv=q('[data-wval]'); if(wv)wv.textContent=(d.overlay_width|0)+" px";}
     var ms=q('[data-sel=overlay_monitor]'), mrow=q('[data-monitor-row]'), mc=(window.__lmaMonitors|0)||1;
@@ -1058,7 +1058,10 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
   window.__lmaSettings.docStatus=function(r){if(r&&r.ok)setDocStatus(r.doc,{name:r.name,chars:r.chars});};
   window.__lmaSettings.preview=function(s){setPrev(q('[data-systempreview]'),s);};
   function fmtSize(b){var en=lang==="en";var mb=b/1048576;if(mb>=1024)return (mb/1024).toFixed(1)+(en?" GB":" ГБ");if(mb>=1)return Math.round(mb)+(en?" MB":" МБ");return Math.round(b/1024)+(en?" KB":" КБ");}
+  var lastSetup=null,lastSetupLang=null;
+  window.__lmaSettings.relabelSetup=function(){if(lastSetup&&lastSetupLang!==lang)renderSetup(lastSetup);};
   function renderSetup(d){
+    lastSetup=d;lastSetupLang=lang;
     var ml=q("[data-setup-models]");
     if(ml&&d&&d.models){ml.replaceChildren();d.models.forEach(function(m){
       var row=document.createElement("div");row.className="srow";row.setAttribute("data-name",m.name);
@@ -1187,6 +1190,8 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     setTimeout(function(){ok.focus();},60);
   }
   var ra=q('[data-reset=all]'); if(ra)ra.addEventListener("click",function(){if(post)askConfirm({ru:"Сбросить все настройки?",en:"Reset all settings?"},{ru:"Все параметры вернутся к значениям по умолчанию.",en:"All options will return to their defaults."},function(){post({op:"reset-all"});});});
+  window.__lmaSettings.pane=function(name){var b=[].find.call(document.querySelectorAll(".nav button[data-s]"),function(x){return x.getAttribute("data-s")===name;});if(b)b.click();};
+  if(window.__lmaOpenPane)window.__lmaSettings.pane(window.__lmaOpenPane);
   if(post)post({op:"ready"});
 })();
 })();
