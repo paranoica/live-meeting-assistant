@@ -1111,19 +1111,13 @@ impl Core {
         let cap = self.cfg.llm.max_screenshots;
         tokio::spawn(async move {
             let edge = llm.max_image_edge;
-            if let Some(png) = grab_screen(
+            let grab = grab_screen(
                 &portal,
                 ui.as_ref(),
                 edge,
                 ask::Cover::hiding(llm.hide_overlay_on_shot),
-            )
-            .await
-            {
-                let n = {
-                    let mut s = shots.lock().expect("shots lock");
-                    s.push(png, cap);
-                    s.len()
-                };
+            );
+            if let Some(n) = shots::stage_after(&shots, grab, cap).await {
                 hub.staged(n);
             }
         });
