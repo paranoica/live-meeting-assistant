@@ -2272,3 +2272,43 @@ fn a_captured_frame_becomes_a_png_with_the_same_pixels() {
         lma_platform::screen::Frame { left: 0, top: 0, width: 3, height: 2, rgba: vec![0; 23] };
     assert!(frame_png(short).is_err(), "a frame shorter than its size is refused");
 }
+
+#[tokio::test]
+async fn two_shots_at_once_hide_and_show_the_overlay_in_turn() {
+    let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
+    let take = || tokio::time::sleep(Duration::from_millis(60));
+    tokio::join!(ask::hidden_while(Some(&ui), take()), ask::hidden_while(Some(&ui), take()));
+    let mut seen = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        seen.push(format!("{e:?}"));
+    }
+    assert_eq!(seen, ["ShotHide", "ShotShow", "ShotHide", "ShotShow"]);
+}
+
+#[tokio::test]
+async fn a_plain_shot_waits_while_another_one_has_the_overlay_hidden() {
+    let (ui, _rx) = mpsc::unbounded_channel::<ShellEvent>();
+    let busy = std::sync::atomic::AtomicUsize::new(0);
+    let most = std::sync::atomic::AtomicUsize::new(0);
+    let take = || async {
+        let now = busy.fetch_add(1, Ordering::SeqCst) + 1;
+        most.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        busy.fetch_sub(1, Ordering::SeqCst);
+    };
+    let plain = async {
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        ask::hidden_while(None, take()).await
+    };
+    tokio::join!(ask::hidden_while(Some(&ui), take()), plain);
+    assert_eq!(most.load(Ordering::SeqCst), 1, "the two captures overlapped");
+    assert_eq!(busy.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_lone_shot_without_hiding_sends_nothing_to_the_shell() {
+    let (ui, mut rx) = mpsc::unbounded_channel::<ShellEvent>();
+    assert_eq!(ask::hidden_while(None, async { 7 }).await, 7);
+    drop(ui);
+    assert!(rx.recv().await.is_none());
+}

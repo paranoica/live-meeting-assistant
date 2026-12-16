@@ -396,6 +396,20 @@ impl Drop for ShowOnDrop<'_> {
     }
 }
 
+static SHOOTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn hidden_while<T>(ui: Option<&Shell>, take: impl Future<Output = T>) -> T {
+    let _turn = SHOOTING.lock().await;
+    let shown = ShowOnDrop(ui);
+    if let Some(ui) = ui {
+        let _ = ui.send(ShellEvent::ShotHide);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let out = take.await;
+    drop(shown);
+    out
+}
+
 pub(super) async fn grab_screen(
     conn: &portal::Portal,
     ui: Option<&Shell>,
@@ -407,13 +421,10 @@ pub(super) async fn grab_screen(
         return None;
     }
     let ui = if hide_overlay { ui } else { None };
-    let shown = ShowOnDrop(ui);
-    if let Some(ui) = ui {
-        let _ = ui.send(ShellEvent::ShotHide);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-    }
-    let shot = tokio::time::timeout(Duration::from_secs(10), portal::screenshot(conn)).await;
-    drop(shown);
+    let shot = hidden_while(ui, async {
+        tokio::time::timeout(Duration::from_secs(10), portal::screenshot(conn)).await
+    })
+    .await;
     let shot = match shot {
         Ok(Ok(png)) => {
             Ok(Ok(tokio::task::spawn_blocking(move || downscale_png(&png, max_edge)).await))
