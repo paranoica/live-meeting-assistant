@@ -25,12 +25,13 @@ pub struct Portal(());
 
 impl Portal {
     pub(crate) async fn usable(&self) -> bool {
-        false
+        cfg!(windows)
     }
 }
 
 pub async fn connect() -> anyhow::Result<Portal> {
-    anyhow::bail!(UNSUPPORTED)
+    anyhow::ensure!(cfg!(windows), UNSUPPORTED);
+    Ok(Portal(()))
 }
 
 pub fn denied(_e: &anyhow::Error) -> bool {
@@ -49,7 +50,7 @@ pub async fn run_shortcuts(
 }
 
 pub async fn screenshot(_portal: &Portal) -> anyhow::Result<Vec<u8>> {
-    anyhow::bail!(UNSUPPORTED)
+    tokio::task::spawn_blocking(|| crate::app::frame_png(&lma_platform::screen::capture()?)).await?
 }
 
 pub async fn grant_screenshot() -> anyhow::Result<()> {

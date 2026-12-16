@@ -162,6 +162,7 @@ pub async fn core(
 
     let portal = if cfg.hotkeys.portal || cfg.llm.screenshot {
         if cfg.hotkeys.portal
+            && cfg!(target_os = "linux")
             && let Err(e) = portal::ensure_desktop_file()
         {
             tracing::warn!("desktop file: {e:#}");
@@ -179,6 +180,7 @@ pub async fn core(
     let mut keys_tx = None;
     let mut keys_wish = None;
     if cfg.hotkeys.portal
+        && cfg!(target_os = "linux")
         && let Some(conn) = portal.clone()
     {
         let first = portal::Wish { shortcuts: all_shortcuts(&cfg.hotkeys), suspended: false };
@@ -1294,6 +1296,8 @@ mod stealth;
 mod tests;
 
 use ask::*;
+#[cfg(any(not(target_os = "linux"), test))]
+pub(crate) use ask::frame_png;
 use lanes::*;
 
 pub use ask::{Budget, local_model};

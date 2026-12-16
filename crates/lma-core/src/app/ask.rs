@@ -442,6 +442,16 @@ pub(super) async fn grab_screen(
     }
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
+pub fn frame_png(f: &lma_platform::screen::Frame) -> anyhow::Result<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba.clone())
+        .ok_or_else(|| anyhow::anyhow!("the frame is shorter than {}x{}", f.width, f.height))?;
+    let rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    rgb.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
 pub fn downscale_png(png: &[u8], max_edge: u32) -> anyhow::Result<Vec<u8>> {
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
     let (w, h) = (img.width(), img.height());
