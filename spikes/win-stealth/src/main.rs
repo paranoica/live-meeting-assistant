@@ -28,6 +28,8 @@ macro_rules! say {
     }};
 }
 
+const CLEAR_PAGE: &str = r#"<html><body style="margin:0;background:transparent;height:100vh;display:flex;align-items:center;justify-content:center"><div style="width:200px;height:100px;background:#ff00ff"></div></body></html>"#;
+
 const PAGE: &str = r#"<html><body style="margin:0;background:#ff00ff;color:#000;font:bold 48px sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">LMA MARKER</body></html>"#;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,13 +71,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::sleep(Duration::from_millis(700));
         }
     });
-    let window = WindowBuilder::new()
+    let clear = args.iter().any(|a| a == "--transparent");
+    let bare = args.iter().any(|a| a == "--bare");
+    let noredir = args.iter().any(|a| a == "--noredir");
+    let mut builder = WindowBuilder::new();
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder = builder.with_no_redirection_bitmap(noredir);
+    }
+    let window = builder
         .with_title("lma-win-stealth")
         .with_inner_size(tao::dpi::LogicalSize::new(640.0, 320.0))
         .with_position(tao::dpi::LogicalPosition::new(200.0, 200.0))
         .with_always_on_top(true)
+        .with_decorations(!clear)
+        .with_transparent(clear)
         .build(&event_loop)?;
-    let _webview = WebViewBuilder::new().with_html(PAGE).build(&window)?;
+    let _webview = if bare {
+        None
+    } else if args.iter().any(|a| a == "--colorkey") {
+        Some(WebViewBuilder::new().with_background_color((1, 0, 1, 255)).with_html(CLEAR_PAGE).build(&window)?)
+    } else if clear {
+        Some(WebViewBuilder::new().with_transparent(true).with_html(CLEAR_PAGE).build(&window)?)
+    } else {
+        Some(WebViewBuilder::new().with_html(PAGE).build(&window)?)
+    };
 
     let mut step = Step::Settle;
     let mut done = 0u32;
@@ -84,6 +104,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *flow = ControlFlow::Wait;
         match event {
             Event::NewEvents(StartCause::Init) => {
+                if args.iter().any(|a| a == "--colorkey") {
+                    imp::color_key(&window, args.iter().any(|a| a == "--passthrough"));
+                }
+                if args.iter().any(|a| a == "--ex-transparent") {
+                    imp::ex_transparent(&window);
+                }
+                if args.iter().any(|a| a == "--region") {
+                    imp::region(&window);
+                }
+                if args.iter().any(|a| a == "--ignore-cursor") {
+                    let _ = window.set_ignore_cursor_events(true);
+                    if args.iter().any(|a| a == "--layered-alpha") {
+                        imp::opaque_layer(&window);
+                    }
+                }
                 if protect {
                     imp::protect(&window, children);
                 }
@@ -253,6 +288,47 @@ mod imp {
         }
     }
 
+    pub fn color_key(window: &tao::window::Window, passthrough: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, LWA_COLORKEY, SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT};
+        let h = hwnd(window);
+        let mut add = WS_EX_LAYERED.0 as isize;
+        if passthrough {
+            add |= WS_EX_TRANSPARENT.0 as isize;
+        }
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | add);
+        }
+        let r = unsafe { SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0x0001_0001), 0, LWA_COLORKEY) };
+        say!("color key: {r:?} passthrough={passthrough}");
+    }
+
+    pub fn ex_transparent(window: &tao::window::Window) {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_TRANSPARENT};
+        let h = hwnd(window);
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT.0 as isize);
+        }
+        say!("ex transparent set");
+    }
+
+    pub fn region(window: &tao::window::Window) {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+        let h = hwnd(window);
+        let mut r = RECT::default();
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(h, &mut r) };
+        let rgn = unsafe { CreateRectRgn(0, 0, r.right / 4, r.bottom / 4) };
+        let ok = unsafe { SetWindowRgn(h, Some(rgn), true) };
+        say!("region {}x{} set={ok}", r.right / 4, r.bottom / 4);
+    }
+
+    pub fn opaque_layer(window: &tao::window::Window) {
+        use windows::Win32::UI::WindowsAndMessaging::{LWA_ALPHA, SetLayeredWindowAttributes};
+        let r = unsafe { SetLayeredWindowAttributes(hwnd(window), windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA) };
+        say!("layered alpha: {r:?}");
+    }
+
     pub fn report(label: &str, window: &tao::window::Window) {
         let top = hwnd(window);
         let ks: Vec<String> = kids(top).into_iter().map(|k| format!("{:#x}", get(k))).collect();
@@ -278,6 +354,10 @@ mod imp {
                 Err(e) => format!("wgc error={e}"),
             });
         }
+        let center = windows::Win32::Foundation::POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        let under = unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(center) };
+        let root = unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(under, windows::Win32::UI::WindowsAndMessaging::GA_ROOT) };
+        parts.push(format!("hit={}", if root == top { "ours" } else { "through" }));
         let shot = parts.join(" | ");
         say!("{label}: top={:#x} children=[{}] {shot}", get(top), ks.join(","));
     }
@@ -292,6 +372,10 @@ mod imp {
     pub fn protect(window: &tao::window::Window, _children: bool) {
         window.set_content_protection(true);
     }
+    pub fn opaque_layer(_window: &tao::window::Window) {}
+    pub fn ex_transparent(_window: &tao::window::Window) {}
+    pub fn color_key(_window: &tao::window::Window, _passthrough: bool) {}
+    pub fn region(_window: &tao::window::Window) {}
     pub fn report(label: &str, _window: &tao::window::Window) {
         say!("{label}: not windows");
     }
