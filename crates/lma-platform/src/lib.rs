@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod hotkeys;
 pub mod net;
 pub mod paths;
 #[cfg(windows)]
