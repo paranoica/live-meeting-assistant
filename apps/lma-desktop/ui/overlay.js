@@ -1003,7 +1003,10 @@
         parts.push([r.left, r.top, r.width, r.height].map(Math.round));
     });
     post({ op: "rects", rects: parts });
-    if (window.__lmaShape) post({ op: "shape", rects: physicalRects(shapeRects(), window.devicePixelRatio) });
+    if (window.__lmaShape) {
+      var shape = dragging ? [[0, 0, innerWidth, innerHeight]] : shapeRects();
+      post({ op: "shape", rects: physicalRects(shape, window.devicePixelRatio) });
+    }
   }
   function physicalRects(list, dpr) {
     var s = isFinite(dpr) && dpr > 0 ? dpr : 1;
@@ -1021,7 +1024,7 @@
       if (r.width > 0 && r.height > 0)
         out.push([r.left - pad, r.top - pad, r.width + 2 * pad, r.height + 2 * pad].map(Math.round));
     }
-    add($("app"), 18);
+    add($("app"), 26);
     add($("toolbar"), 42);
     add($("qwin"), 62);
     var sp = $("splash");
@@ -1120,8 +1123,11 @@
       if (!raf) raf = requestAnimationFrame(frame);
     }
     function up() {
+      if (!dragging) return;
       document.removeEventListener("pointermove", mv, true);
       document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", up, true);
+      document.removeEventListener("lostpointercapture", up, true);
       if (raf) cancelAnimationFrame(raf);
       dragging = false;
       if (mode === "move") { gX = destX(); gY = destY(); }
@@ -1129,8 +1135,11 @@
       sendRects();
       persistGeom();
     }
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
     document.addEventListener("pointermove", mv, true);
     document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", up, true);
+    document.addEventListener("lostpointercapture", up, true);
   }
   function view(o, z) {
     var a = $("app");

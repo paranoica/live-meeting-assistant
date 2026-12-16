@@ -32,7 +32,7 @@ assert.deepEqual(run({}), [], "nothing on screen gives an empty shape");
 
 assert.deepEqual(
   run({ app: node(box(610, 14, 700, 300.4)) }),
-  [[592, -4, 736, 336]],
+  [[584, -12, 752, 352]],
   "the panel gets a margin for its shadow",
 );
 
@@ -53,7 +53,7 @@ assert.deepEqual(
 
 assert.deepEqual(
   run({ app: node(box(610, 14, 700, 300)), "stealth-probe": node(box(0, 0, 1920, 1080)) }, 1920, 1080),
-  [[592, -4, 736, 336], [0, 0, 1920, 1080]],
+  [[584, -12, 752, 352], [0, 0, 1920, 1080]],
   "the stealth probe must cover the whole window",
 );
 assert.deepEqual(
@@ -65,15 +65,15 @@ assert.deepEqual(
 const app = node(box(320, 14, 640, 49));
 assert.deepEqual(
   run({ app, toolbar: node(box(245, 14, 789, 49), "inline-flex") }),
-  [[302, -4, 676, 85], [203, -28, 873, 133]],
+  [[294, -12, 692, 101], [203, -28, 873, 133]],
   "a toolbar wider than the panel is covered on both ends, with room for its shadow",
 );
 assert.deepEqual(
   run({ app, qwin: node(box(425, 80, 430, 120), "flex") }),
-  [[302, -4, 676, 85], [363, 18, 554, 244]],
+  [[294, -12, 692, 101], [363, 18, 554, 244]],
   "the open question window keeps its deep shadow",
 );
-assert.deepEqual(run({ app, qwin: node(box(425, 80, 430, 120), "none") }), [[302, -4, 676, 85]]);
+assert.deepEqual(run({ app, qwin: node(box(425, 80, 430, 120), "none") }), [[294, -12, 692, 101]]);
 assert.deepEqual(
   run({ splash: node(box(0, 0, 1280, 800), "flex", { ".bcard": card }) }),
   [[704, 304, 512, 312]],
