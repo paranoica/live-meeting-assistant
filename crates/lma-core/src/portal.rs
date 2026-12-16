@@ -53,15 +53,51 @@ pub fn remove_legacy_desktop() {
 }
 
 pub fn ensure_desktop_file() -> anyhow::Result<PathBuf> {
-    let path = desktop_file_path()?;
-    let entry = desktop_entry(&std::env::current_exe()?.to_string_lossy());
+    let system = system_data_dirs(std::env::var_os("XDG_DATA_DIRS"));
+    let exe = std::env::current_exe()?;
+    ensure_desktop_file_in(&desktop_file_path()?, &system, &exe.to_string_lossy())
+}
 
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
+fn system_data_dirs(value: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let value = value.filter(|v| !v.is_empty());
+    let value = value.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::env::split_paths(&value).filter(|p| p.is_absolute()).collect()
+}
+
+fn ensure_desktop_file_in(
+    path: &std::path::Path,
+    system: &[PathBuf],
+    exe: &str,
+) -> anyhow::Result<PathBuf> {
+    let name = format!("{APP_ID}.desktop");
+    if let Some(installed) = system
+        .iter()
+        .map(|d| d.join("applications").join(&name))
+        .find(|p| p.is_file() && !same_file(p, path))
+    {
+        let ours = std::fs::read_to_string(path).is_ok_and(|text| written_by_us(&text));
+        if ours && drop_file(path)? {
+            tracing::info!("removed {}; {} is installed", path.display(), installed.display());
+        }
+        return Ok(installed);
+    }
+    let entry = desktop_entry(exe);
+    if std::fs::read_to_string(path).ok().as_deref() != Some(entry.as_str()) {
         std::fs::create_dir_all(path.parent().expect("has parent"))?;
-        std::fs::write(&path, entry)?;
+        std::fs::write(path, entry)?;
         tracing::info!("wrote {}", path.display());
     }
-    Ok(path)
+    Ok(path.to_path_buf())
+}
+
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
+fn written_by_us(text: &str) -> bool {
+    let head = desktop_entry("");
+    let head = &head[..head.find("Exec=").expect("the entry has an Exec line")];
+    text.starts_with(head) && text.contains("\nNoDisplay=true\n")
 }
 
 fn desktop_entry(exe: &str) -> String {
@@ -519,6 +555,103 @@ mod tests {
         assert!(e.starts_with("[Desktop Entry]\n"));
         let tricky = desktop_entry("/x/\"q\"");
         assert!(tricky.contains("Exec=\"/x/\\\"q\\\"\" run"));
+    }
+
+    struct Dirs(PathBuf);
+
+    impl Dirs {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("lma-entry-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("home/applications")).unwrap();
+            std::fs::create_dir_all(root.join("usr/applications")).unwrap();
+            Self(root)
+        }
+        fn user(&self) -> PathBuf {
+            self.0.join("home/applications").join(format!("{APP_ID}.desktop"))
+        }
+        fn system(&self) -> Vec<PathBuf> {
+            vec![self.0.join("nowhere"), self.0.join("usr")]
+        }
+        fn install(&self) -> PathBuf {
+            let p = self.0.join("usr/applications").join(format!("{APP_ID}.desktop"));
+            std::fs::write(&p, "[Desktop Entry]\nName=sidepanel\nExec=lma-desktop\n").unwrap();
+            p
+        }
+    }
+
+    impl Drop for Dirs {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn without_an_installed_launcher_the_hidden_entry_is_written() {
+        let d = Dirs::new("none");
+        let got = ensure_desktop_file_in(&d.user(), &d.system(), "/opt/lma/lma-desktop").unwrap();
+        assert_eq!(got, d.user());
+        assert_eq!(
+            std::fs::read_to_string(d.user()).unwrap(),
+            desktop_entry("/opt/lma/lma-desktop")
+        );
+    }
+
+    #[test]
+    fn an_installed_launcher_is_not_hidden_behind_a_user_entry() {
+        let d = Dirs::new("installed");
+        let installed = d.install();
+        let got = ensure_desktop_file_in(&d.user(), &d.system(), "/usr/bin/lma-desktop").unwrap();
+        assert_eq!(got, installed);
+        assert!(!d.user().exists(), "a hidden user entry would shadow the menu launcher");
+    }
+
+    #[test]
+    fn our_old_hidden_entry_goes_once_the_launcher_is_installed() {
+        let d = Dirs::new("upgrade");
+        std::fs::write(d.user(), desktop_entry("/home/u/.local/bin/lma-desktop")).unwrap();
+        let installed = d.install();
+        assert_eq!(
+            ensure_desktop_file_in(&d.user(), &d.system(), "/usr/bin/x").unwrap(),
+            installed
+        );
+        assert!(!d.user().exists());
+    }
+
+    #[test]
+    fn an_entry_the_user_wrote_is_left_alone() {
+        let d = Dirs::new("custom");
+        let own =
+            "[Desktop Entry]\nType=Application\nName=My sidepanel\nExec=lma-desktop --config x\n";
+        std::fs::write(d.user(), own).unwrap();
+        d.install();
+        ensure_desktop_file_in(&d.user(), &d.system(), "/usr/bin/x").unwrap();
+        assert_eq!(std::fs::read_to_string(d.user()).unwrap(), own);
+    }
+
+    #[test]
+    fn the_users_own_data_dir_listed_as_a_system_dir_is_not_an_installed_launcher() {
+        let d = Dirs::new("listed");
+        std::os::unix::fs::symlink(d.0.join("home"), d.0.join("linked")).unwrap();
+        let mut system = vec![d.0.join("home/"), d.0.join("linked")];
+        system.extend(d.system());
+        for _ in 0..3 {
+            let got = ensure_desktop_file_in(&d.user(), &system, "/opt/lma/lma-desktop").unwrap();
+            assert_eq!(got, d.user());
+            assert!(d.user().is_file(), "the entry must survive every start");
+        }
+    }
+
+    #[test]
+    fn the_system_dirs_come_from_the_environment_or_the_spec_default() {
+        let dirs = |v: Option<&str>| system_data_dirs(v.map(Into::into));
+        assert_eq!(
+            dirs(None),
+            vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]
+        );
+        assert_eq!(dirs(Some("")), dirs(None));
+        assert_eq!(dirs(Some("/a:relative:/b")), vec![PathBuf::from("/a"), PathBuf::from("/b")]);
     }
 
     #[test]
