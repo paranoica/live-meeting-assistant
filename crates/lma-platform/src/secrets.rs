@@ -118,6 +118,19 @@ pub async fn remove(var: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(any(windows, test))]
+fn decode_blob(blob: &[u8]) -> Option<String> {
+    let clean = |t: &String| !t.is_empty() && !t.chars().any(char::is_control);
+    if let Some(t) = std::str::from_utf8(blob).ok().map(str::to_owned).filter(clean) {
+        return Some(t);
+    }
+    if !blob.len().is_multiple_of(2) {
+        return None;
+    }
+    let wide: Vec<u16> = blob.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    String::from_utf16(&wide).ok().filter(clean)
+}
+
 #[cfg(windows)]
 mod vault {
     use windows::Win32::Foundation::{ERROR_NOT_FOUND, WIN32_ERROR};
@@ -128,33 +141,42 @@ mod vault {
     use windows::core::{HSTRING, PWSTR};
 
     fn target(var: &str) -> HSTRING {
-        HSTRING::from(format!("{}:{var}", super::BRAND))
+        HSTRING::from(format!("io.github.{}:{var}", super::BRAND))
     }
 
     fn missing(e: &windows::core::Error) -> bool {
         e.code() == WIN32_ERROR(ERROR_NOT_FOUND.0).to_hresult()
     }
 
-    pub fn read(var: &str) -> anyhow::Result<Option<String>> {
+    fn fetch(var: &str) -> anyhow::Result<Option<(bool, Vec<u8>)>> {
         let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
         match unsafe { CredReadW(&target(var), CRED_TYPE_GENERIC, None, &mut cred) } {
             Err(e) if missing(&e) => return Ok(None),
             Err(e) => return Err(anyhow::anyhow!("Credential Manager read: {e}")),
             Ok(()) => {}
         }
-        let blob = unsafe {
+        let (ours, blob) = unsafe {
             let c = &*cred;
-            if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+            let ours = !c.UserName.is_null() && c.UserName.to_string().is_ok_and(|u| u == var);
+            let blob = if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
                 Vec::new()
             } else {
                 std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
-            }
+            };
+            (ours, blob)
         };
         unsafe { CredFree(cred as *const core::ffi::c_void) };
-        Ok(String::from_utf8(blob).ok().filter(|k| !k.is_empty()))
+        Ok(Some((ours, blob)))
+    }
+
+    pub fn read(var: &str) -> anyhow::Result<Option<String>> {
+        Ok(fetch(var)?.filter(|(ours, _)| *ours).and_then(|(_, blob)| super::decode_blob(&blob)))
     }
 
     pub fn write(var: &str, key: &str) -> anyhow::Result<()> {
+        if let Some((false, _)) = fetch(var)? {
+            anyhow::bail!("Credential Manager already has {var} from another program");
+        }
         let name = target(var);
         let mut user: Vec<u16> = var.encode_utf16().chain([0]).collect();
         let mut blob = key.as_bytes().to_vec();
@@ -172,6 +194,9 @@ mod vault {
     }
 
     pub fn delete(var: &str) -> anyhow::Result<()> {
+        if !matches!(fetch(var)?, Some((true, _))) {
+            return Ok(());
+        }
         match unsafe { CredDeleteW(&target(var), CRED_TYPE_GENERIC, None) } {
             Err(e) if !missing(&e) => Err(anyhow::anyhow!("Credential Manager delete: {e}")),
             _ => Ok(()),
@@ -348,5 +373,91 @@ mod tests {
         assert_eq!(get(a), None);
         assert_eq!(get(b).as_deref(), Some("other"), "removing one key keeps the other");
         remove(b).await.unwrap();
+    }
+
+    #[test]
+    fn a_saved_blob_reads_as_utf8_or_as_utf16_from_windows_tools() {
+        assert_eq!(decode_blob(b"sk-abc").as_deref(), Some("sk-abc"));
+        assert_eq!(decode_blob("ключ".as_bytes()).as_deref(), Some("ключ"));
+        let wide: Vec<u8> = "sk-abc".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode_blob(&wide).as_deref(), Some("sk-abc"));
+        let wide_ru: Vec<u8> = "ключ".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode_blob(&wide_ru).as_deref(), Some("ключ"));
+        assert_eq!(decode_blob(b""), None);
+        assert_eq!(decode_blob(b"a\0b"), None, "odd length with a NUL is neither");
+        assert_eq!(decode_blob(&[0, 0]), None, "only a NUL");
+        assert_eq!(decode_blob(&[0x00, 0xD8, 0x41, 0x00]), None, "a lone surrogate");
+        assert_eq!(decode_blob(&[0xFF, 0xFE, 0xFD]), None, "not UTF-8");
+    }
+
+    #[cfg(windows)]
+    fn plant(target: &str, user: &str, blob: &[u8]) {
+        use windows::Win32::Security::Credentials::{
+            CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
+        };
+        use windows::core::PWSTR;
+        let mut name: Vec<u16> = target.encode_utf16().chain([0]).collect();
+        let mut who: Vec<u16> = user.encode_utf16().chain([0]).collect();
+        let mut data = blob.to_vec();
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(name.as_mut_ptr()),
+            CredentialBlobSize: data.len() as u32,
+            CredentialBlob: data.as_mut_ptr(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            UserName: PWSTR(who.as_mut_ptr()),
+            ..Default::default()
+        };
+        unsafe { CredWriteW(&cred, 0) }.unwrap();
+    }
+
+    #[cfg(windows)]
+    fn gone(target: &str) {
+        use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
+        let _ =
+            unsafe { CredDeleteW(&windows::core::HSTRING::from(target), CRED_TYPE_GENERIC, None) };
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "uses the desktop's keyring"]
+    async fn a_key_added_by_hand_in_utf16_reads_back() {
+        let var = "LMA_TEST_KEYRING_WIDE";
+        let target = format!("io.github.sidepanel:{var}");
+        let wide: Vec<u8> = "sk-wide-1".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        plant(&target, var, &wide);
+        remember(var, None);
+        load(&[var.to_owned()], Duration::from_secs(5)).await;
+        assert_eq!(get(var).as_deref(), Some("sk-wide-1"));
+        remove(var).await.unwrap();
+        gone(&target);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "uses the desktop's keyring"]
+    async fn a_credential_of_another_app_is_neither_read_nor_deleted() {
+        let var = "LMA_TEST_KEYRING_FOREIGN";
+        let target = format!("io.github.sidepanel:{var}");
+        plant(&target, "someone-else", b"not-ours");
+        remember(var, None);
+        load(&[var.to_owned()], Duration::from_secs(5)).await;
+        assert_eq!(get(var), None, "a credential under another user name is not ours");
+        remove(var).await.unwrap();
+        use windows::Win32::Security::Credentials::{
+            CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+        };
+        let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+        let still = unsafe {
+            CredReadW(
+                &windows::core::HSTRING::from(target.as_str()),
+                CRED_TYPE_GENERIC,
+                None,
+                &mut cred,
+            )
+        };
+        assert!(still.is_ok(), "remove must not delete another app's credential");
+        unsafe { CredFree(cred as *const core::ffi::c_void) };
+        gone(&target);
     }
 }
