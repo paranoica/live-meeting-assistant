@@ -262,7 +262,7 @@ fn unpack(archive: &Path, dir: &Path, name: &str) -> anyhow::Result<()> {
     let scratch = dir.join(format!(".{name}.unpack"));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch)?;
-    let out = std::process::Command::new("tar")
+    let out = lma_platform::process::no_window(&mut std::process::Command::new("tar"))
         .arg("-xjf")
         .arg(archive)
         .arg("-C")

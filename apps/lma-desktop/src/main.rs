@@ -559,8 +559,6 @@ fn main() -> anyhow::Result<()> {
         eprintln!("lma-desktop: LMA is already running");
         return Ok(());
     }
-    #[cfg(windows)]
-    console.release();
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
     let init_geom = (config.overlay.pos_x, config.overlay.pos_y, config.overlay.width);
@@ -785,6 +783,8 @@ fn main() -> anyhow::Result<()> {
 
     let benching =
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
+    #[cfg(windows)]
+    console.release();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
