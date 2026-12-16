@@ -1,4 +1,4 @@
 [workspace]
 resolver = "2"
 members = ["apps/lma", "apps/lma-desktop", "crates/lma-platform"]
-exclude = ["spikes/tauri-stealth", "apps/mutter-patch", "apps/lma-diar"]
+exclude = ["spikes/tauri-stealth", "spikes/win-stealth", "apps/mutter-patch", "apps/lma-diar"]
