@@ -1,0 +1,81 @@
+From ea632d5e3547ca43bc756ee4dcd4048c1e2c8c1d Mon Sep 17 00:00:00 2001
+From: sidepanel maintainers <noreply@sidepanel.invalid>
+Date: Wed, 16 Dec 2026 17:13:02 +0300
+Subject: [PATCH 6/9] repick pointer focus for overlay on input region change
+
+---
+ clutter/clutter/clutter-stage-private.h |  1 +
+ src/wayland/meta-wayland-pointer.c      | 24 ++++++++++++++++++++++++
+ src/wayland/meta-wayland-pointer.h      |  2 ++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/clutter/clutter/clutter-stage-private.h b/clutter/clutter/clutter-stage-private.h
+index 7758600..add429a 100644
+--- a/clutter/clutter/clutter-stage-private.h
++++ b/clutter/clutter/clutter-stage-private.h
+@@ -149,6 +149,7 @@ GPtrArray * clutter_stage_get_active_gestures_array (ClutterStage *self);
+ ClutterActor * clutter_stage_update_device_for_event (ClutterStage *stage,
+                                                       ClutterEvent *event);
+ 
++CLUTTER_EXPORT
+ void clutter_stage_update_devices_in_view (ClutterStage     *stage,
+                                            ClutterStageView *view);
+ 
+diff --git a/src/wayland/meta-wayland-pointer.c b/src/wayland/meta-wayland-pointer.c
+index cf60080..1df302d 100644
+--- a/src/wayland/meta-wayland-pointer.c
++++ b/src/wayland/meta-wayland-pointer.c
+@@ -51,6 +51,8 @@
+ #include "backends/meta-cursor-tracker-private.h"
+ #include "backends/meta-cursor.h"
+ #include "clutter/clutter.h"
++#include "clutter/clutter-mutter.h"
++#include "clutter/clutter-stage-private.h"
+ #include "cogl/cogl.h"
+ #include "compositor/meta-surface-actor-wayland.h"
+ #include "meta/meta-cursor-tracker.h"
+@@ -335,6 +337,28 @@ sync_focus_surface (MetaWaylandPointer *pointer)
+   meta_wayland_input_invalidate_focus (input, pointer->device, NULL);
+ }
+ 
++void
++meta_wayland_pointer_invalidate_focus (MetaWaylandPointer *pointer)
++{
++  MetaBackend *backend;
++  ClutterStage *stage;
++  GList *l;
++
++  if (!pointer)
++    return;
++
++  sync_focus_surface (pointer);
++
++  /* sync_focus_surface re-sends focus to whatever the cached pick holds, so with
++     a stationary cursor a just-changed input region is not noticed until the next
++     motion. force an immediate pick that ignores the cache, at the current
++     position, so the overlay becomes hoverable the moment it turns interactive. */
++  backend = backend_from_pointer (pointer);
++  stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
++  for (l = clutter_stage_peek_stage_views (stage); l; l = l->next)
++    clutter_stage_update_devices_in_view (stage, l->data);
++}
++
+ static void
+ meta_wayland_pointer_send_frame (MetaWaylandPointer *pointer,
+ 				 struct wl_resource *resource)
+diff --git a/src/wayland/meta-wayland-pointer.h b/src/wayland/meta-wayland-pointer.h
+index 2e78424..71cba79 100644
+--- a/src/wayland/meta-wayland-pointer.h
++++ b/src/wayland/meta-wayland-pointer.h
+@@ -99,6 +99,8 @@ MetaWaylandSurface * meta_wayland_pointer_get_focus_surface (MetaWaylandPointer
+ void meta_wayland_pointer_focus_surface (MetaWaylandPointer *pointer,
+                                          MetaWaylandSurface *surface);
+ 
++void meta_wayland_pointer_invalidate_focus (MetaWaylandPointer *pointer);
++
+ MetaWaylandSurface * meta_wayland_pointer_get_implicit_grab_surface (MetaWaylandPointer *pointer);
+ 
+ MetaWaylandPointerClient * meta_wayland_pointer_get_focus_client (MetaWaylandPointer *pointer);
+-- 
+2.56.1
+

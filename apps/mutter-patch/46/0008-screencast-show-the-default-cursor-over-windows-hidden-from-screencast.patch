@@ -1,0 +1,311 @@
+From 12c82bfe798fa022d8818ff6d631a36e7312260b Mon Sep 17 00:00:00 2001
+From: sidepanel maintainers <noreply@sidepanel.invalid>
+Date: Wed, 16 Dec 2026 17:14:55 +0300
+Subject: [PATCH 8/9] screencast: show the default cursor over windows hidden
+ from screencast
+
+---
+ .../meta-screen-cast-area-stream-src.c        |   6 +
+ .../meta-screen-cast-monitor-stream-src.c     |   6 +
+ src/backends/meta-screen-cast-stream-src.c    | 148 ++++++++++++++++++
+ src/backends/meta-screen-cast-stream-src.h    |   6 +
+ .../meta-screen-cast-window-stream-src.c      |  11 ++
+ 5 files changed, 177 insertions(+)
+
+diff --git a/src/backends/meta-screen-cast-area-stream-src.c b/src/backends/meta-screen-cast-area-stream-src.c
+index f6459af..5db6c4e 100644
+--- a/src/backends/meta-screen-cast-area-stream-src.c
++++ b/src/backends/meta-screen-cast-area-stream-src.c
+@@ -615,8 +615,14 @@ meta_screen_cast_area_stream_src_set_cursor_metadata (MetaScreenCastStreamSrc *s
+   x = (int) roundf (cursor_position.x);
+   y = (int) roundf (cursor_position.y);
+ 
++  if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor_sprite))
++    area_src->cursor_bitmap_invalid = TRUE;
++
+   if (area_src->cursor_bitmap_invalid)
+     {
++      cursor_sprite = meta_screen_cast_stream_src_get_stream_cursor (src,
++                                                                     cursor_sprite);
++
+       if (cursor_sprite)
+         {
+           float cursor_scale;
+diff --git a/src/backends/meta-screen-cast-monitor-stream-src.c b/src/backends/meta-screen-cast-monitor-stream-src.c
+index 3d10aeb..ec37375 100644
+--- a/src/backends/meta-screen-cast-monitor-stream-src.c
++++ b/src/backends/meta-screen-cast-monitor-stream-src.c
+@@ -828,8 +828,14 @@ meta_screen_cast_monitor_stream_src_set_cursor_metadata (MetaScreenCastStreamSrc
+   x = (int) roundf (cursor_position.x);
+   y = (int) roundf (cursor_position.y);
+ 
++  if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor_sprite))
++    monitor_src->cursor_bitmap_invalid = TRUE;
++
+   if (monitor_src->cursor_bitmap_invalid)
+     {
++      cursor_sprite = meta_screen_cast_stream_src_get_stream_cursor (src,
++                                                                     cursor_sprite);
++
+       if (cursor_sprite)
+         {
+           float cursor_scale;
+diff --git a/src/backends/meta-screen-cast-stream-src.c b/src/backends/meta-screen-cast-stream-src.c
+index 98bfd97..2e56c6c 100644
+--- a/src/backends/meta-screen-cast-stream-src.c
++++ b/src/backends/meta-screen-cast-stream-src.c
+@@ -37,6 +37,7 @@
+ #include <drm_fourcc.h>
+ #endif
+ 
++#include "backends/meta-cursor-sprite-xcursor.h"
+ #include "backends/meta-screen-cast-session.h"
+ #include "backends/meta-screen-cast-stream.h"
+ #include "compositor/meta-window-actor-private.h"
+@@ -46,6 +47,11 @@
+ #include "meta/compositor-mutter.h"
+ #include "meta/display.h"
+ #include "meta/meta-context.h"
++#include "meta/meta-wayland-compositor.h"
++#include "wayland/meta-wayland-pointer.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-seat.h"
++#include "wayland/meta-wayland-surface-private.h"
+ 
+ #define PRIVATE_OWNER_FROM_FIELD(TypeName, field_ptr, field_name) \
+         (TypeName *)((guint8 *)(field_ptr) - G_PRIVATE_OFFSET (TypeName, field_name))
+@@ -119,6 +125,9 @@ typedef struct _MetaScreenCastStreamSrcPrivate
+ 
+   gboolean had_hidden_windows;
+ 
++  MetaCursorSprite *substitute_cursor;
++  gboolean cursor_substituted;
++
+   MtkRegion *redraw_clip;
+ 
+   GHashTable *modifiers;
+@@ -408,6 +417,140 @@ meta_screen_cast_stream_src_sync_hidden_windows (MetaScreenCastStreamSrc *src,
+   return has_hidden_windows;
+ }
+ 
++static gboolean
++is_pointer_over_hidden_window (MetaScreenCastStreamSrc *src)
++{
++  MetaScreenCastStream *stream = meta_screen_cast_stream_src_get_stream (src);
++  MetaScreenCastSession *session;
++  MetaScreenCast *screen_cast;
++  MetaBackend *backend;
++  MetaContext *context;
++  MetaWaylandCompositor *compositor;
++  MetaWaylandSurface *surface;
++  MetaWindow *window;
++
++  if (!stream)
++    return FALSE;
++
++  session = meta_screen_cast_stream_get_session (stream);
++  if (!session)
++    return FALSE;
++
++  screen_cast = meta_screen_cast_session_get_screen_cast (session);
++  backend = meta_screen_cast_get_backend (screen_cast);
++  if (!backend)
++    return FALSE;
++
++  context = meta_backend_get_context (backend);
++  if (!context)
++    return FALSE;
++
++  compositor = meta_context_get_wayland_compositor (context);
++  if (!compositor || !compositor->seat || !compositor->seat->pointer)
++    return FALSE;
++
++  surface = meta_wayland_pointer_get_focus_surface (compositor->seat->pointer);
++  if (!surface)
++    return FALSE;
++
++  window = meta_wayland_surface_get_toplevel_window (surface);
++
++  return window && window->hide_from_screencast;
++}
++
++static gboolean
++should_substitute_cursor (MetaScreenCastStreamSrc *src,
++                          MetaCursorSprite        *cursor)
++{
++  if (cursor &&
++      META_IS_CURSOR_SPRITE_XCURSOR (cursor) &&
++      meta_cursor_sprite_xcursor_get_cursor (META_CURSOR_SPRITE_XCURSOR (cursor)) ==
++      META_CURSOR_DEFAULT)
++    return FALSE;
++
++  return is_pointer_over_hidden_window (src);
++}
++
++gboolean
++meta_screen_cast_stream_src_is_stream_cursor_stale (MetaScreenCastStreamSrc *src,
++                                                    MetaCursorSprite        *cursor)
++{
++  MetaScreenCastStreamSrcPrivate *priv =
++    meta_screen_cast_stream_src_get_instance_private (src);
++
++  return should_substitute_cursor (src, cursor) != priv->cursor_substituted;
++}
++
++MetaCursorSprite *
++meta_screen_cast_stream_src_get_stream_cursor (MetaScreenCastStreamSrc *src,
++                                               MetaCursorSprite        *cursor)
++{
++  MetaScreenCastStreamSrcPrivate *priv =
++    meta_screen_cast_stream_src_get_instance_private (src);
++  MetaScreenCastStream *stream;
++  MetaScreenCastSession *session;
++  MetaScreenCast *screen_cast;
++  MetaBackend *backend;
++  MetaCursorTracker *cursor_tracker;
++  MetaMonitorManager *monitor_manager;
++  MetaLogicalMonitor *logical_monitor;
++  MetaCursorSpriteXcursor *sprite_xcursor;
++  graphene_point_t position;
++
++  if (!should_substitute_cursor (src, cursor))
++    {
++      g_clear_object (&priv->substitute_cursor);
++      priv->cursor_substituted = FALSE;
++      return cursor;
++    }
++
++  stream = meta_screen_cast_stream_src_get_stream (src);
++  session = meta_screen_cast_stream_get_session (stream);
++  screen_cast = meta_screen_cast_session_get_screen_cast (session);
++  backend = meta_screen_cast_get_backend (screen_cast);
++  cursor_tracker = meta_backend_get_cursor_tracker (backend);
++
++  if (!priv->substitute_cursor)
++    {
++      priv->substitute_cursor =
++        META_CURSOR_SPRITE (meta_cursor_sprite_xcursor_new (META_CURSOR_DEFAULT,
++                                                            cursor_tracker));
++    }
++
++  sprite_xcursor = META_CURSOR_SPRITE_XCURSOR (priv->substitute_cursor);
++
++  meta_cursor_tracker_get_pointer (cursor_tracker, &position, NULL);
++  monitor_manager = meta_backend_get_monitor_manager (backend);
++  logical_monitor =
++    meta_monitor_manager_get_logical_monitor_at (monitor_manager,
++                                                 position.x, position.y);
++  if (logical_monitor)
++    {
++      if (meta_backend_is_stage_views_scaled (backend))
++        {
++          float ceiled_scale;
++
++          ceiled_scale = ceilf (MAX (1.0f, logical_monitor->scale));
++          meta_cursor_sprite_xcursor_set_theme_scale (sprite_xcursor,
++                                                      (int) ceiled_scale);
++          meta_cursor_sprite_set_texture_scale (priv->substitute_cursor,
++                                                1.0f / ceiled_scale);
++        }
++      else
++        {
++          meta_cursor_sprite_xcursor_set_theme_scale (sprite_xcursor,
++                                                      (int) logical_monitor->scale);
++          meta_cursor_sprite_set_texture_scale (priv->substitute_cursor,
++                                                1.0f);
++        }
++    }
++
++  meta_cursor_sprite_realize_texture (priv->substitute_cursor);
++
++  priv->cursor_substituted = TRUE;
++  return priv->substitute_cursor;
++}
++
+ static gboolean
+ meta_screen_cast_stream_src_record_to_buffer (MetaScreenCastStreamSrc   *src,
+                                               MetaScreenCastPaintPhase   paint_phase,
+@@ -1112,6 +1255,9 @@ meta_screen_cast_stream_src_disable (MetaScreenCastStreamSrc *src)
+ 
+   g_clear_handle_id (&priv->follow_up_frame_source_id, g_source_remove);
+ 
++  g_clear_object (&priv->substitute_cursor);
++  priv->cursor_substituted = FALSE;
++
+   priv->is_enabled = FALSE;
+ }
+ 
+@@ -1864,6 +2010,8 @@ meta_screen_cast_stream_src_dispose (GObject *object)
+   g_clear_pointer (&priv->pipewire_core, pw_core_disconnect);
+   g_clear_pointer (&priv->pipewire_context, pw_context_destroy);
+   g_clear_pointer (&priv->pipewire_source, g_source_destroy);
++  g_clear_pointer (&priv->redraw_clip, mtk_region_unref);
++  g_clear_object (&priv->substitute_cursor);
+ 
+   G_OBJECT_CLASS (meta_screen_cast_stream_src_parent_class)->dispose (object);
+ }
+diff --git a/src/backends/meta-screen-cast-stream-src.h b/src/backends/meta-screen-cast-stream-src.h
+index fdf2c33..a9b218f 100644
+--- a/src/backends/meta-screen-cast-stream-src.h
++++ b/src/backends/meta-screen-cast-stream-src.h
+@@ -129,6 +129,12 @@ gboolean meta_screen_cast_stream_src_has_hidden_windows (MetaScreenCastStreamSrc
+ gboolean meta_screen_cast_stream_src_sync_hidden_windows (MetaScreenCastStreamSrc *src,
+                                                           const MtkRectangle      *area);
+ 
++gboolean meta_screen_cast_stream_src_is_stream_cursor_stale (MetaScreenCastStreamSrc *src,
++                                                             MetaCursorSprite        *cursor);
++
++MetaCursorSprite * meta_screen_cast_stream_src_get_stream_cursor (MetaScreenCastStreamSrc *src,
++                                                                  MetaCursorSprite        *cursor);
++
+ gboolean meta_screen_cast_stream_src_draw_cursor_into (MetaScreenCastStreamSrc  *src,
+                                                        CoglTexture              *cursor_texture,
+                                                        float                     scale,
+diff --git a/src/backends/meta-screen-cast-window-stream-src.c b/src/backends/meta-screen-cast-window-stream-src.c
+index 71dc13d..039fd24 100644
+--- a/src/backends/meta-screen-cast-window-stream-src.c
++++ b/src/backends/meta-screen-cast-window-stream-src.c
+@@ -133,6 +133,8 @@ maybe_draw_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
+   cairo_t *cr;
+ 
+   cursor_sprite = meta_cursor_renderer_get_cursor (cursor_renderer);
++  cursor_sprite = meta_screen_cast_stream_src_get_stream_cursor (src,
++                                                                 cursor_sprite);
+   if (!cursor_sprite)
+     return;
+ 
+@@ -194,6 +196,7 @@ maybe_blit_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
+                           CoglFramebuffer               *framebuffer,
+                           MtkRectangle                  *stream_rect)
+ {
++  MetaScreenCastStreamSrc *src = META_SCREEN_CAST_STREAM_SRC (window_src);
+   MetaBackend *backend = get_backend (window_src);
+   CoglContext *cogl_context =
+     clutter_backend_get_cogl_context (clutter_get_default_backend ());
+@@ -215,6 +218,8 @@ maybe_blit_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
+   graphene_matrix_t matrix;
+ 
+   cursor_sprite = meta_cursor_renderer_get_cursor (cursor_renderer);
++  cursor_sprite = meta_screen_cast_stream_src_get_stream_cursor (src,
++                                                                 cursor_sprite);
+   if (!cursor_sprite)
+     return;
+ 
+@@ -608,8 +613,14 @@ meta_screen_cast_window_stream_src_set_cursor_metadata (MetaScreenCastStreamSrc
+   x = (int) roundf (relative_cursor_position.x);
+   y = (int) roundf (relative_cursor_position.y);
+ 
++  if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor_sprite))
++    window_src->cursor_bitmap_invalid = TRUE;
++
+   if (window_src->cursor_bitmap_invalid)
+     {
++      cursor_sprite = meta_screen_cast_stream_src_get_stream_cursor (src,
++                                                                     cursor_sprite);
++
+       if (cursor_sprite)
+         {
+           meta_screen_cast_stream_src_set_cursor_sprite_metadata (src,
+-- 
+2.56.1
+
