@@ -1,11 +1,11 @@
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::Duration;
 
-#[cfg(unix)]
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(any(unix, windows))]
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
@@ -180,10 +180,18 @@ impl Command {
 
 pub type Request = (Command, oneshot::Sender<String>);
 
+#[cfg(windows)]
+pub fn socket_path() -> anyhow::Result<PathBuf> {
+    let sid = lma_platform::pipe::user_sid()?;
+    Ok(PathBuf::from(format!(r"\\.\pipe\sidepanel-control-{sid}")))
+}
+
+#[cfg(not(windows))]
 pub fn socket_path() -> anyhow::Result<PathBuf> {
     socket_path_in(&lma_platform::paths::Paths::current())
 }
 
+#[cfg(not(windows))]
 pub(crate) fn socket_path_in(paths: &lma_platform::paths::Paths) -> anyhow::Result<PathBuf> {
     let base = paths.runtime_dir().ok_or_else(|| {
         anyhow::anyhow!("XDG_RUNTIME_DIR is not set; run LMA inside a desktop session")
@@ -194,18 +202,105 @@ pub(crate) fn socket_path_in(paths: &lma_platform::paths::Paths) -> anyhow::Resu
 #[cfg(unix)]
 pub type Listener = UnixListener;
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub struct Listener {
+    name: std::ffi::OsString,
+    guard: lma_platform::pipe::OwnerOnly,
+    next: tokio::net::windows::named_pipe::NamedPipeServer,
+}
+
+#[cfg(windows)]
+fn pipe_instance(
+    name: &std::ffi::OsStr,
+    guard: &lma_platform::pipe::OwnerOnly,
+    first: bool,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+    let mut opts = tokio::net::windows::named_pipe::ServerOptions::new();
+    opts.first_pipe_instance(first).reject_remote_clients(true);
+    unsafe { opts.create_with_security_attributes_raw(name, guard.attributes()) }
+}
+
+#[cfg(windows)]
+pub async fn bind(path: &Path) -> anyhow::Result<Listener> {
+    let guard = lma_platform::pipe::OwnerOnly::new()?;
+    let name = path.as_os_str().to_owned();
+    let next = pipe_instance(&name, &guard, true).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            anyhow::anyhow!("another LMA instance is running ({})", path.display())
+        } else {
+            anyhow::anyhow!("command pipe {}: {e}", path.display())
+        }
+    })?;
+    Ok(Listener { name, guard, next })
+}
+
+#[cfg(windows)]
+pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
+    use std::os::windows::io::AsRawHandle;
+    let Listener { name, guard, mut next } = listener;
+    loop {
+        let connected = next.connect().await;
+        let stream = loop {
+            match pipe_instance(&name, &guard, false) {
+                Ok(fresh) => break std::mem::replace(&mut next, fresh),
+                Err(e) => {
+                    tracing::warn!("command pipe: no new instance: {e}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+        };
+        if let Err(e) = connected {
+            tracing::warn!("command pipe connect: {e}");
+            continue;
+        }
+        if !lma_platform::pipe::client_is_mine(stream.as_raw_handle()) {
+            tracing::warn!("command pipe: refused a client of another user");
+            continue;
+        }
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(5), handle(stream, tx)).await;
+        });
+    }
+}
+
+#[cfg(windows)]
+pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
+    use std::os::windows::io::AsRawHandle;
+    const PIPE_BUSY: i32 = 231;
+    let began = std::time::Instant::now();
+    let stream = loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
+            Ok(c) => break c,
+            Err(e)
+                if e.raw_os_error() == Some(PIPE_BUSY)
+                    && began.elapsed() < Duration::from_secs(2) =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(e) => anyhow::bail!("LMA is not running ({}): {e}", path.display()),
+        }
+    };
+    anyhow::ensure!(
+        lma_platform::pipe::server_is_mine(stream.as_raw_handle()),
+        "the command pipe {} is held by another user",
+        path.display()
+    );
+    exchange(stream, cmd).await
+}
+
+#[cfg(not(any(unix, windows)))]
 pub struct Listener(());
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub async fn bind(_path: &Path) -> anyhow::Result<Listener> {
     anyhow::bail!("the command channel is not supported on this OS yet")
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub async fn serve(_listener: Listener, _tx: mpsc::Sender<Request>) {}
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub async fn send(_path: &Path, _cmd: Command) -> anyhow::Result<String> {
     anyhow::bail!("the command channel is not supported on this OS yet")
 }
@@ -264,9 +359,12 @@ pub async fn serve(listener: Listener, tx: mpsc::Sender<Request>) {
     }
 }
 
-#[cfg(unix)]
-async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Result<()> {
-    let (r, mut w) = stream.into_split();
+#[cfg(any(unix, windows))]
+async fn handle<S: AsyncRead + AsyncWrite>(
+    stream: S,
+    tx: mpsc::Sender<Request>,
+) -> std::io::Result<()> {
+    let (r, mut w) = tokio::io::split(stream);
     let mut line = String::new();
 
     let mut reader = BufReader::new(r).take(QUESTION_CHARS as u64 * 4 + 64);
@@ -289,9 +387,17 @@ async fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) -> std::io::Resul
 
 #[cfg(unix)]
 pub async fn send(path: &Path, cmd: Command) -> anyhow::Result<String> {
-    let mut stream = UnixStream::connect(path)
+    let stream = UnixStream::connect(path)
         .await
         .map_err(|e| anyhow::anyhow!("LMA is not running ({}): {e}", path.display()))?;
+    exchange(stream, cmd).await
+}
+
+#[cfg(any(unix, windows))]
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    cmd: Command,
+) -> anyhow::Result<String> {
     stream.write_all(format!("{}\n", cmd.wire()).as_bytes()).await?;
     let mut reply = String::new();
     tokio::time::timeout(Duration::from_secs(10), BufReader::new(stream).read_line(&mut reply))
@@ -436,6 +542,66 @@ mod tests {
         let err = bind(&link.join("c.sock")).await.unwrap_err();
         assert!(err.to_string().contains("not a plain directory"), "{err}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    fn tmp_pipe(name: &str) -> PathBuf {
+        PathBuf::from(format!(r"\\.\pipe\lma-test-{}-{name}", std::process::id()))
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pipe_round_trip_many_clients_and_garbage() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let path = tmp_pipe("rt");
+        let listener = bind(&path).await.unwrap();
+        let (tx, mut rx) = mpsc::channel::<Request>(4);
+        tokio::spawn(serve(listener, tx));
+        tokio::spawn(async move {
+            while let Some((cmd, reply)) = rx.recv().await {
+                let _ = reply.send(format!("ok {}", cmd.name()));
+            }
+        });
+        assert_eq!(send(&path, Command::Ask).await.unwrap(), "ok ask");
+        let all = (0..12).map(|_| {
+            let path = path.clone();
+            tokio::spawn(async move { send(&path, Command::Status).await })
+        });
+        for h in all.collect::<Vec<_>>() {
+            assert_eq!(h.await.unwrap().unwrap(), "ok status");
+        }
+        let mut raw = tokio::net::windows::named_pipe::ClientOptions::new().open(&path).unwrap();
+        raw.write_all(b"format-disk\n").await.unwrap();
+        let mut reply = String::new();
+        BufReader::new(raw).read_line(&mut reply).await.unwrap();
+        assert_eq!(reply.trim(), "err unknown command");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_second_pipe_server_is_refused_and_the_name_frees_on_drop() {
+        let path = tmp_pipe("dup");
+        let first = bind(&path).await.unwrap();
+        let err = bind(&path).await.err().expect("a second server must be refused");
+        assert!(err.to_string().contains("another LMA instance"), "{err}");
+        drop(first);
+        assert!(bind(&path).await.is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_name_is_per_user() {
+        let p = socket_path().unwrap();
+        let s = p.to_str().unwrap();
+        let sid = lma_platform::pipe::user_sid().unwrap();
+        assert_eq!(s, format!(r"\\.\pipe\sidepanel-control-{sid}"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pipe_client_reports_when_nothing_runs() {
+        let err = send(&tmp_pipe("nobody"), Command::Status).await.unwrap_err();
+        assert!(err.to_string().contains("not running"), "{err}");
     }
 
     #[cfg(unix)]

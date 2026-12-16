@@ -1,0 +1,114 @@
+use std::ffi::c_void;
+use std::io;
+use std::os::windows::io::RawHandle;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
+};
+use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::core::{HSTRING, PWSTR};
+
+fn os(e: windows::core::Error) -> io::Error {
+    io::Error::from_raw_os_error(e.code().0 & 0xFFFF)
+}
+
+struct Owned(HANDLE);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn sid_of(process: HANDLE) -> io::Result<String> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.map_err(os)?;
+    let token = Owned(token);
+    let mut len = 0u32;
+    let _ = unsafe { GetTokenInformation(token.0, TokenUser, None, 0, &mut len) };
+    if len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    unsafe {
+        GetTokenInformation(token.0, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len)
+    }
+    .map_err(os)?;
+    let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
+    let mut text = PWSTR::null();
+    unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) }.map_err(os)?;
+    let sid = unsafe { text.to_string() };
+    unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+    sid.map_err(|_| io::Error::other("the user SID is not valid UTF-16"))
+}
+
+pub fn user_sid() -> io::Result<String> {
+    sid_of(unsafe { GetCurrentProcess() })
+}
+
+fn process_is_mine(pid: u32) -> bool {
+    let Ok(me) = user_sid() else { return false };
+    let Ok(p) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return false;
+    };
+    let p = Owned(p);
+    sid_of(p.0).is_ok_and(|sid| sid == me)
+}
+
+pub fn client_is_mine(pipe: RawHandle) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetNamedPipeClientProcessId(HANDLE(pipe), &mut pid) }.is_ok() && process_is_mine(pid)
+}
+
+pub fn server_is_mine(pipe: RawHandle) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe), &mut pid) }.is_ok() && process_is_mine(pid)
+}
+
+pub struct OwnerOnly {
+    descriptor: PSECURITY_DESCRIPTOR,
+    attrs: SECURITY_ATTRIBUTES,
+}
+
+unsafe impl Send for OwnerOnly {}
+unsafe impl Sync for OwnerOnly {}
+
+impl OwnerOnly {
+    pub fn new() -> io::Result<Self> {
+        let sddl = HSTRING::from(format!("D:P(A;;GA;;;{})", user_sid()?));
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &sddl,
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+        }
+        .map_err(os)?;
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        Ok(Self { descriptor, attrs })
+    }
+
+    pub fn attributes(&self) -> *mut c_void {
+        (&raw const self.attrs).cast_mut().cast()
+    }
+}
+
+impl Drop for OwnerOnly {
+    fn drop(&mut self) {
+        unsafe { LocalFree(Some(HLOCAL(self.descriptor.0))) };
+    }
+}
