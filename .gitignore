@@ -8,6 +8,8 @@ __pycache__/
 /apps/mutter-patch/src/
 /apps/mutter-patch/pkg/
 /apps/mutter-patch/*.pkg.tar.*
+/apps/hyprland-plugin/*.so
+/apps/hyprland-plugin/*.o
 
 /target/
 /apps/mutter-patch/mutter/

@@ -1,0 +1,11 @@
+[repository]
+name = "sidepanel-stealth"
+authors = ["sidepanel maintainers <noreply@sidepanel.invalid>"]
+
+[sidepanel-stealth]
+description = "Leaves io.github.sidepanel windows out of monitor and region captures"
+authors = ["sidepanel maintainers <noreply@sidepanel.invalid>"]
+output = "sidepanel-stealth.so"
+build = [
+    "make all",
+]
