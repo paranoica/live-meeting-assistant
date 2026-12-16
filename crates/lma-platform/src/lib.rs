@@ -5,3 +5,4 @@ pub mod paths;
 pub mod pipe;
 pub mod process;
 pub mod secrets;
+pub mod shape;
