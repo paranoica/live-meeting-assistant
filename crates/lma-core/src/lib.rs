@@ -11,6 +11,8 @@ pub mod hub;
 pub mod i18n;
 #[cfg(target_os = "linux")]
 pub mod kwin;
+#[cfg(target_os = "linux")]
+pub mod mutter;
 pub mod llm;
 pub mod local;
 pub mod md;

@@ -885,7 +885,7 @@
     stealthTimer = setTimeout(function () { b.style.display = "none"; scheduleRects(); }, 6000);
   }
   function noticeOf(s) {
-    return s.hotkeys_note || s.capture_note || s.notice;
+    return s.capture_note || s.hotkeys_note || s.notice;
   }
   function renderNotice(text) {
     var n = $("notice");

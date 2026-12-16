@@ -1378,17 +1378,29 @@ fn main() -> anyhow::Result<()> {
                 ShellEvent::Quit => exit_now(),
                 ShellEvent::Serving => {
                     #[cfg(target_os = "linux")]
-                    if lma_core::desktop::Desktop::current() == lma_core::desktop::Desktop::Kde {
-                        let app_id = if stealth { APP_ID } else { APP_ID_DEV };
-                        let hub = kwin_hub.clone();
-                        rt.spawn(async move {
-                            if let Err(e) = lma_core::kwin::install(app_id, stealth).await {
-                                eprintln!("lma-desktop: KDE: {e:#}");
-                                if stealth {
-                                    hub.capture_note(Some(lma_core::kwin::note(&e)));
+                    match lma_core::desktop::Desktop::current() {
+                        lma_core::desktop::Desktop::Kde => {
+                            let app_id = if stealth { APP_ID } else { APP_ID_DEV };
+                            let hub = kwin_hub.clone();
+                            rt.spawn(async move {
+                                if let Err(e) = lma_core::kwin::install(app_id, stealth).await {
+                                    eprintln!("lma-desktop: KDE: {e:#}");
+                                    if stealth {
+                                        hub.capture_note(Some(lma_core::kwin::note(&e)));
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        }
+                        lma_core::desktop::Desktop::Gnome if stealth => {
+                            let hub = kwin_hub.clone();
+                            rt.spawn_blocking(move || {
+                                if lma_core::mutter::patched() == Some(false) {
+                                    eprintln!("lma-desktop: GNOME runs a Mutter without the LMA patch");
+                                    hub.capture_note(Some(lma_core::mutter::NOTE_UNPATCHED));
+                                }
+                            });
+                        }
+                        _ => {}
                     }
                 }
                 ShellEvent::OpenQuestion => {
