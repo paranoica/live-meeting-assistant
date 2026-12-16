@@ -28,3 +28,42 @@ libc = "0.2.172"
 default = ["whisper", "sherpa"]
 whisper = ["lma-core/whisper"]
 sherpa = ["lma-core/sherpa"]
+
+[package.metadata.deb]
+name = "sidepanel"
+maintainer = "sidepanel maintainers <noreply@sidepanel.invalid>"
+copyright = "sidepanel authors"
+extended-description = "Live subtitles from the microphone and system audio, answers from a language model on demand, in an overlay hidden from screen capture where the desktop allows it and on a phone page."
+section = "utils"
+priority = "optional"
+depends = "$auto, xdg-desktop-portal"
+assets = [
+    ["target/release/lma-desktop", "usr/bin/", "755"],
+    ["target/release/lma", "usr/bin/", "755"],
+    ["target/release/libsherpa-onnx-c-api.so", "usr/lib/lma/", "644"],
+    ["target/release/libonnxruntime.so", "usr/lib/lma/", "644"],
+    ["packaging/io.github.sidepanel.App.desktop", "usr/share/applications/", "644"],
+    ["../../assets/brand/lma-icon.svg", "usr/share/icons/hicolor/scalable/apps/io.github.sidepanel.App.svg", "644"],
+    ["packaging/sidepanel.service", "usr/lib/systemd/user/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "sidepanel"
+summary = "Live meeting subtitles and answers"
+auto-req = "no"
+assets = [
+    { source = "target/release/lma-desktop", dest = "/usr/bin/lma-desktop", mode = "755" },
+    { source = "target/release/lma", dest = "/usr/bin/lma", mode = "755" },
+    { source = "target/release/libsherpa-onnx-c-api.so", dest = "/usr/lib/lma/libsherpa-onnx-c-api.so", mode = "755" },
+    { source = "target/release/libonnxruntime.so", dest = "/usr/lib/lma/libonnxruntime.so", mode = "755" },
+    { source = "packaging/io.github.sidepanel.App.desktop", dest = "/usr/share/applications/io.github.sidepanel.App.desktop", mode = "644" },
+    { source = "../../assets/brand/lma-icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.sidepanel.App.svg", mode = "644" },
+    { source = "packaging/sidepanel.service", dest = "/usr/lib/systemd/user/sidepanel.service", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+"webkit2gtk4.1" = "*"
+gtk3 = "*"
+pipewire-libs = "*"
+vulkan-loader = "*"
+xdg-desktop-portal = "*"

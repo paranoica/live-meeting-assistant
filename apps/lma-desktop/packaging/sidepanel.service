@@ -1,0 +1,14 @@
+[Unit]
+Description=sidepanel live meeting assistant
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/bin/lma-desktop
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

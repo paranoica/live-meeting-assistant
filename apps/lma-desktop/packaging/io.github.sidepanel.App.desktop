@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sidepanel
+Comment=Live meeting subtitles and answers
+Exec=lma-desktop
+Icon=io.github.sidepanel.App
+Terminal=false
+Categories=Utility;
+Keywords=meeting;subtitles;transcript;
+StartupWMClass=io.github.sidepanel.App
