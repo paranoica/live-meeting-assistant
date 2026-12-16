@@ -192,11 +192,6 @@ fn run_bounded(mut cmd: Command, limit: std::time::Duration, max: u64) -> anyhow
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
     let mut child =
         lma_platform::process::spawn_tied(&mut cmd, lma_platform::process::OnParentDeath::Kill)?;
     let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no output pipe"))?;

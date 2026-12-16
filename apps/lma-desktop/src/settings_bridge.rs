@@ -11,7 +11,7 @@ fn gpu_name() -> Option<String> {
     let smi = lma_platform::paths::system_dir()?.join("nvidia-smi.exe");
     #[cfg(not(windows))]
     let smi = "nvidia-smi";
-    if let Ok(out) = std::process::Command::new(smi)
+    if let Ok(out) = lma_platform::process::no_window(&mut std::process::Command::new(smi))
         .args(["--query-gpu=name,memory.total", "--format=csv,noheader"])
         .output()
         && out.status.success()

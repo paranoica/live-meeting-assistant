@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use tao::{
     event::{Event, WindowEvent},
@@ -480,6 +481,8 @@ fn exit_now() -> ! {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    let console = lma_platform::process::borrow_parent_console();
     if let Some(code) = lma_core::context::pdf_text_cli() {
         std::process::exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 });
     }
@@ -542,6 +545,8 @@ fn main() -> anyhow::Result<()> {
         eprintln!("lma-desktop: LMA is already running");
         return Ok(());
     }
+    #[cfg(windows)]
+    console.release();
     let init_opacity = config.overlay.opacity as f64;
     let init_subs = config.overlay.subtitle_lines;
     let init_geom = (config.overlay.pos_x, config.overlay.pos_y, config.overlay.width);

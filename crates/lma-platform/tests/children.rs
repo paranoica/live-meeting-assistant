@@ -107,3 +107,28 @@ fn children_die_with_parent() {
         "without the guard the orphan keeps running, so the check above means something"
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "runs only as the child spawned by a_tied_child_gets_no_console_window"]
+fn console_role() {
+    if std::env::var(ROLE).as_deref() != Ok("console") {
+        return;
+    }
+    let h = unsafe { windows::Win32::System::Console::GetConsoleWindow() };
+    println!("console window {}", !h.0.is_null());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_tied_child_gets_no_console_window() {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", "console_role", "--ignored", "--nocapture", "--test-threads=1"])
+        .env(ROLE, "console")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let out = spawn_tied(&mut cmd, OnParentDeath::Kill).unwrap().wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("console window false"), "{said}");
+}
