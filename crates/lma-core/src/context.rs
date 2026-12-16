@@ -111,19 +111,32 @@ fn extract(src: &Path) -> anyhow::Result<String> {
     match ext.as_str() {
         "pdf" => {
             let src = std::path::absolute(src)?;
-            let out = Command::new("pdftotext")
-                .args(["-enc", "UTF-8", "-nopgbrk"])
-                .arg(&src)
-                .arg("-")
-                .output()
-                .map_err(|e| anyhow::anyhow!("pdftotext ({e}); it comes with poppler"))?;
-            anyhow::ensure!(
-                out.status.success(),
-                "pdftotext could not read {}: {}",
-                src.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            if cfg!(target_os = "linux") {
+                match Command::new("pdftotext")
+                    .args(["-enc", "UTF-8", "-nopgbrk"])
+                    .arg(&src)
+                    .arg("-")
+                    .output()
+                {
+                    Ok(out) => {
+                        anyhow::ensure!(
+                            out.status.success(),
+                            "pdftotext could not read {}: {}",
+                            src.display(),
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        );
+                        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+                    }
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        anyhow::bail!("pdftotext ({e}); it comes with poppler")
+                    }
+                    Err(_) => {}
+                }
+            }
+            let mut cmd = Command::new(std::env::current_exe()?);
+            cmd.arg(PDF_TEXT_ARG).arg(&src);
+            run_bounded(cmd, PDF_LIMIT, PDF_TEXT_MAX)
+                .map_err(|e| e.context(format!("could not read {}", src.display())))
         }
         "md" | "markdown" | "txt" | "text" | "" => {
             let bytes = std::fs::read(src)?;
@@ -132,6 +145,97 @@ fn extract(src: &Path) -> anyhow::Result<String> {
         }
         other => anyhow::bail!(".{other} is not supported; save it as PDF or Markdown"),
     }
+}
+
+const PDF_TEXT_ARG: &str = "pdf-text";
+const PDF_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+const PDF_TEXT_MAX: u64 = 16 << 20;
+const PDF_FILE_MAX: u64 = 256 << 20;
+
+pub fn pdf_text_cli() -> Option<std::process::ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != PDF_TEXT_ARG {
+        return None;
+    }
+    Some(args.next().map_or(std::process::ExitCode::FAILURE, |src| pdf_text_main(&src)))
+}
+
+fn pdf_text_main(src: &std::ffi::OsStr) -> std::process::ExitCode {
+    use std::io::Write;
+    std::panic::set_hook(Box::new(|_| {}));
+    match pdf_text(Path::new(src)) {
+        Ok(text) => {
+            let mut out = std::io::stdout().lock();
+            if out.write_all(text.as_bytes()).and_then(|()| out.flush()).is_err() {
+                return std::process::ExitCode::FAILURE;
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn pdf_text(src: &Path) -> anyhow::Result<String> {
+    let size = std::fs::metadata(src)?.len();
+    anyhow::ensure!(size <= PDF_FILE_MAX, "the PDF is over {} MB", PDF_FILE_MAX >> 20);
+    let bytes = std::fs::read(src)?;
+    std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes))
+        .map_err(|_| anyhow::anyhow!("the PDF is damaged or uses something LMA cannot read"))?
+        .map_err(|e| anyhow::anyhow!("the PDF could not be read: {e}"))
+}
+
+fn run_bounded(mut cmd: Command, limit: std::time::Duration, max: u64) -> anyhow::Result<String> {
+    use std::io::Read;
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child =
+        lma_platform::process::spawn_tied(&mut cmd, lma_platform::process::OnParentDeath::Kill)?;
+    let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no output pipe"))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("no error pipe"))?;
+    let out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut stdout).take(max).read_to_end(&mut buf);
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        buf
+    });
+    let err = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut stderr).take(4096).read_to_end(&mut buf);
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        buf
+    });
+    let began = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if began.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let out = out.join().unwrap_or_default();
+    let err = err.join().unwrap_or_default();
+    let Some(status) = status else {
+        anyhow::bail!("it took longer than {} s", limit.as_secs());
+    };
+    if !status.success() {
+        let why = String::from_utf8_lossy(&err);
+        let why = why.trim().lines().last().unwrap_or("no reason given");
+        anyhow::bail!("{why}");
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn tidy(text: &str) -> String {
@@ -449,6 +553,86 @@ mod tests {
         assert_eq!(from_uri("file:///a%2"), None, "a cut escape");
         assert_eq!(from_uri("file:///a%zz"), None);
         assert_eq!(from_uri("https://x/y.pdf"), None);
+    }
+
+    #[test]
+    fn the_built_in_reader_gets_cyrillic_and_latin_text_from_a_pdf() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/cv-ru.pdf");
+        let text = pdf_text(&src).unwrap();
+        assert!(text.contains("Резюме: Иван Петров"), "{text:?}");
+        assert!(text.contains("Backend developer, Go и Rust"), "{text:?}");
+        assert!(text.contains("Опыт работы: пять лет"), "{text:?}");
+        let d = scratch("pdf-ascii");
+        let plain = d.join("plain.pdf");
+        std::fs::write(&plain, tiny_pdf("Backend developer, Go")).unwrap();
+        assert!(pdf_text(&plain).unwrap().contains("Backend developer, Go"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_or_fake_pdf_is_an_error_not_a_crash() {
+        let d = scratch("pdf-bad");
+        let whole = tiny_pdf("Backend developer, Go");
+        let cases: [(&str, Vec<u8>); 4] = [
+            ("empty", Vec::new()),
+            ("words", b"not a pdf".to_vec()),
+            ("cut", whole[..whole.len() / 2].to_vec()),
+            ("header only", b"%PDF-1.7\n%%EOF\n".to_vec()),
+        ];
+        for (name, bytes) in cases {
+            let src = d.join("x.pdf");
+            std::fs::write(&src, bytes).unwrap();
+            assert!(pdf_text(&src).is_err(), "{name}");
+        }
+        assert!(pdf_text(&d.join("gone.pdf")).is_err(), "a missing file");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_process_gives_its_output_or_its_last_complaint() {
+        let limit = std::time::Duration::from_secs(10);
+        assert_eq!(run_bounded(sh("printf 'Резюме\nGo'"), limit, 1024).unwrap(), "Резюме\nGo");
+        assert_eq!(run_bounded(sh("true"), limit, 1024).unwrap(), "");
+        let e = run_bounded(sh("echo first >&2; echo 'bad xref' >&2; exit 1"), limit, 1024)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(e, "bad xref");
+        let e = run_bounded(sh("exit 3"), limit, 1024).unwrap_err().to_string();
+        assert_eq!(e, "no reason given");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_that_hangs_is_killed_at_the_limit() {
+        let began = std::time::Instant::now();
+        let e = run_bounded(sh("sleep 20"), std::time::Duration::from_millis(300), 1024)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("longer than"), "{e}");
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_with_endless_output_is_cut_at_the_cap_without_stalling() {
+        let began = std::time::Instant::now();
+        let out = run_bounded(
+            sh("head -c 3000000 /dev/zero | tr '\\0' a"),
+            std::time::Duration::from_secs(10),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 1000);
+        assert!(out.chars().all(|c| c == 'a'));
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
     }
 
     fn tiny_pdf(text: &str) -> Vec<u8> {

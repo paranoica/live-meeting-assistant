@@ -62,6 +62,9 @@ ENVIRONMENT:
 ";
 
 fn main() -> ExitCode {
+    if let Some(code) = lma_core::context::pdf_text_cli() {
+        return code;
+    }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();

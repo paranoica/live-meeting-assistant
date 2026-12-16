@@ -11,6 +11,7 @@ publish = false
 libc = "0.2.191"
 lma-platform = { path = "../lma-platform" }
 anyhow = "1.0.104"
+pdf-extract = "=0.12.1"
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
 base64 = "0.23.1"

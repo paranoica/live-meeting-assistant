@@ -369,6 +369,9 @@ fn exit_now() -> ! {
 }
 
 fn main() -> anyhow::Result<()> {
+    if let Some(code) = lma_core::context::pdf_text_cli() {
+        std::process::exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 });
+    }
     if std::env::args().nth(1).as_deref() == Some("gpus") {
         println!("{}", lma_core::stt::gpu_count());
         return Ok(());
