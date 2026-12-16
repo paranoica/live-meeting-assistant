@@ -340,7 +340,7 @@ fn toolbar(ui: &mut egui::Ui, v: &View, t: &Text, area: Rect, d: &mut Drawn) -> 
         ui.painter().rect_stroke(
             rect.expand(2.5),
             CornerRadius::same(14),
-            Stroke::new(1.0, ACCENT),
+            Stroke::new(1.0_f32, ACCENT),
             StrokeKind::Middle,
         );
     }
@@ -350,7 +350,7 @@ fn toolbar(ui: &mut egui::Ui, v: &View, t: &Text, area: Rect, d: &mut Drawn) -> 
             let line_x = x + DIV / 2.0;
             ui.painter().line_segment(
                 [pos2(line_x, rect.top() + 14.0), pos2(line_x, rect.bottom() - 14.0)],
-                Stroke::new(1.0, LINE),
+                Stroke::new(1.0_f32, LINE),
             );
             x += DIV + SPACING;
             continue;
@@ -399,7 +399,7 @@ fn panel(ui: &egui::Ui, rect: Rect) {
         rect,
         CornerRadius::same(12),
         SURFACE,
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0_f32, LINE),
         StrokeKind::Inside,
     );
 }
@@ -471,7 +471,7 @@ fn subbar(ui: &mut egui::Ui, v: &View, t: &Text, top_center: Pos2, d: &mut Drawn
             d.targets.push((if s.id == "zoom" { name } else { "" }, b));
             let fill = if resp.hovered() { HOVER.gamma_multiply(2.0) } else { HOVER };
             ui.painter().rect_filled(b, CornerRadius::same(6), fill);
-            let stroke = Stroke::new(1.5, TEXT);
+            let stroke = Stroke::new(1.5_f32, TEXT);
             ui.painter()
                 .line_segment([pos2(b.left() + 7.0, cy), pos2(b.right() - 7.0, cy)], stroke);
             if name == "up" {
@@ -496,7 +496,7 @@ fn card(ui: &mut egui::Ui, v: &View, t: &Text, max: Rect, d: &mut Drawn) {
     let s = v.state;
     let frame = egui::Frame::new()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0, LINE))
+        .stroke(Stroke::new(1.0_f32, LINE))
         .corner_radius(CornerRadius::same(12))
         .shadow(shadow())
         .inner_margin(Margin { left: 16, right: 16, top: 10, bottom: 12 });
@@ -701,7 +701,7 @@ fn separator(ui: &egui::Ui, bleed: f32) {
     let r = ui.max_rect();
     ui.painter().line_segment(
         [pos2(r.left() - bleed, y), pos2(r.right() + bleed, y)],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0_f32, LINE),
     );
 }
 
@@ -778,7 +778,7 @@ fn feed(ui: &mut egui::Ui, v: &View, t: &Text, max_h: f32, d: &mut Drawn) {
             rect,
             CornerRadius::same(8),
             fill,
-            Stroke::new(1.0, LINE),
+            Stroke::new(1.0_f32, LINE),
             StrokeKind::Inside,
         );
         ui.painter().galley(rect.min + vec2(10.0, 4.0), g, TEXT);
@@ -891,7 +891,7 @@ fn grip(ui: &mut egui::Ui, card: Rect, d: &mut Drawn) {
                 pos2(r.right() - 3.0 - k, r.bottom() - 3.0),
                 pos2(r.right() - 3.0, r.bottom() - 3.0 - k),
             ],
-            Stroke::new(1.2, color),
+            Stroke::new(1.2_f32, color),
         );
     }
     if resp.drag_started() {
