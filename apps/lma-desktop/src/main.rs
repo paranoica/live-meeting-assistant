@@ -16,10 +16,14 @@ use lma_core::settings::Settings;
 
 mod settings_bridge;
 
+#[cfg(any(target_os = "linux", test))]
 const APP_ID: &str = "io.github.sidepanel.App";
+#[cfg(any(target_os = "linux", test))]
 const APP_ID_DEV: &str = "io.github.dev.PanelDev";
 
+#[cfg(target_os = "linux")]
 type Rect = (i32, i32, i32, i32);
+#[cfg(target_os = "linux")]
 type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
 
 const OVERLAY_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/overlay.html"));
@@ -27,7 +31,6 @@ const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
 const I18N_RU: &str = include_str!("../ui/i18n/ru.json");
 const I18N_EN: &str = include_str!("../ui/i18n/en.json");
 
-/// Frees a provider's bench slot even when the run panics, and then tells the page it stopped.
 struct BenchGuard {
     set: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     name: String,
@@ -303,6 +306,7 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
     gw.queue_draw();
 }
 
+#[cfg(target_os = "linux")]
 fn parse_rects(s: &str) -> Vec<(i32, i32, i32, i32)> {
     s.split(';')
         .filter_map(|r| {
@@ -316,8 +320,6 @@ fn geom_script(x: i32, y: i32, w: u32) -> String {
     format!("window.__lma.geom({{x:{x},y:{y},w:{w}}})")
 }
 
-/// The overlay window title that tells the mutter patch which logical monitor to
-/// seat the overlay on (`mon=<N>`, 0 = primary).
 fn monitor_title(label: &str, monitor: u32) -> String {
     let label = label.trim();
     if label.is_empty() {
@@ -327,21 +329,14 @@ fn monitor_title(label: &str, monitor: u32) -> String {
     }
 }
 
-/// The next logical monitor in a wrap-around cycle; a single monitor (or none)
-/// stays put, so the modulo never divides by zero.
 fn next_monitor(cur: u32, count: u32) -> u32 {
     if count > 1 { (cur + 1) % count } else { cur }
 }
 
-/// Keep a saved monitor index within the monitors actually present; out of range
-/// falls back to primary (0), matching the mutter patch.
 fn clamp_monitor(idx: u32, count: u32) -> u32 {
     if idx < count { idx } else { 0 }
 }
 
-/// Parse a `geom` IPC payload "x y w" (x/y signed, w unsigned). Returns None unless
-/// it is exactly three tokens that each parse into their type, so a stray token can
-/// never shift the triple's meaning.
 fn parse_geom(s: &str) -> Option<(i32, i32, u32)> {
     let mut it = s.split_whitespace();
     let x = it.next()?.parse().ok()?;
@@ -373,9 +368,12 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("lma=info,lma_core=info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
 
-    lma_core::stt::worker::remember_exe();
-    if std::env::args().nth(1).as_deref() == Some("stt-worker") {
-        return lma_core::stt::worker::serve();
+    #[cfg(feature = "whisper")]
+    {
+        lma_core::stt::worker::remember_exe();
+        if std::env::args().nth(1).as_deref() == Some("stt-worker") {
+            return lma_core::stt::worker::serve();
+        }
     }
 
     if std::env::args().nth(1).as_deref() == Some("cleanup") {
@@ -577,10 +575,11 @@ fn main() -> anyhow::Result<()> {
         .with_html(OVERLAY_HTML)
         .build(&window)?;
 
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
     use std::rc::Rc;
     let clickable = Rc::new(Cell::new(false));
-    let rects: RectList = Rc::new(RefCell::new(Vec::new()));
+    #[cfg(target_os = "linux")]
+    let rects: RectList = Rc::new(std::cell::RefCell::new(Vec::new()));
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::WidgetExt;

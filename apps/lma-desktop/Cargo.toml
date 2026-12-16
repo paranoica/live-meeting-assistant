@@ -8,7 +8,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-lma-core = { path = "../../crates/lma-core" }
+lma-core = { path = "../../crates/lma-core", default-features = false }
 anyhow = "1.0.104"
 serde_json = "1.0.133"
 tokio = { version = "1.42.0", features = ["rt-multi-thread", "sync"] }
@@ -21,3 +21,8 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 gtk = "0.18"
 webkit2gtk = "2.0"
 libc = "0.2.172"
+
+[features]
+default = ["whisper", "sherpa"]
+whisper = ["lma-core/whisper"]
+sherpa = ["lma-core/sherpa"]
