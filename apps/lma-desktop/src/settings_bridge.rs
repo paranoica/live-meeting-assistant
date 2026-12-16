@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 
 fn gpu_name() -> Option<String> {
     #[cfg(windows)]
-    let smi =
-        std::path::Path::new(&std::env::var_os("SystemRoot")?).join(r"System32\nvidia-smi.exe");
+    let smi = lma_platform::paths::system_dir()?.join("nvidia-smi.exe");
     #[cfg(not(windows))]
     let smi = "nvidia-smi";
     if let Ok(out) = std::process::Command::new(smi)

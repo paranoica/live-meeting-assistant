@@ -109,9 +109,9 @@ const REPO_URL: &str = "https://github.com/paranoica/live-meeting-assistant";
 fn opener() -> std::io::Result<std::process::Command> {
     #[cfg(windows)]
     {
-        let root = std::env::var_os("SystemRoot")
-            .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
-        Ok(std::process::Command::new(std::path::Path::new(&root).join("explorer.exe")))
+        let root = lma_platform::paths::windows_dir()
+            .ok_or_else(|| std::io::Error::other("no Windows folder"))?;
+        Ok(std::process::Command::new(root.join("explorer.exe")))
     }
     #[cfg(not(windows))]
     Ok(std::process::Command::new("xdg-open"))
