@@ -1,0 +1,493 @@
+From 5c6a53d1a816811e00d86ef6983dd26acf3cfbf1 Mon Sep 17 00:00:00 2001
+From: sidepanel maintainers <noreply@sidepanel.invalid>
+Date: Wed, 16 Dec 2026 15:51:28 +0300
+Subject: [PATCH 8/9] screencast: show the default cursor over windows hidden
+ from screencast
+
+---
+ .../meta-screen-cast-area-stream-src.c        |  21 +++
+ .../meta-screen-cast-monitor-stream-src.c     |   5 +
+ src/backends/meta-screen-cast-stream-src.c    | 112 ++++++++++++++
+ src/backends/meta-screen-cast-stream-src.h    |   6 +
+ .../meta-screen-cast-window-stream-src.c      |  11 ++
+ src/tests/cursor-tests.c                      | 143 ++++++++++++++++++
+ .../cursor-tests-client.c                     |   2 +
+ 7 files changed, 300 insertions(+)
+
+diff --git a/src/backends/meta-screen-cast-area-stream-src.c b/src/backends/meta-screen-cast-area-stream-src.c
+index 7e48dae..1abfa2c 100644
+--- a/src/backends/meta-screen-cast-area-stream-src.c
++++ b/src/backends/meta-screen-cast-area-stream-src.c
+@@ -629,6 +629,18 @@ get_cursor_position (MetaScreenCastAreaStreamSrc *area_src,
+   *out_y = (int) roundf (cursor_position.y);
+ }
+ 
++static ClutterCursor *
++get_cursor (MetaScreenCastAreaStreamSrc *area_src)
++{
++  MetaCursorRenderer *cursor_renderer =
++    meta_backend_get_cursor_renderer (get_backend (area_src));
++
++  if (!cursor_renderer)
++    return NULL;
++
++  return meta_cursor_renderer_get_cursor (cursor_renderer);
++}
++
+ static gboolean
+ meta_screen_cast_area_stream_src_is_cursor_metadata_valid (MetaScreenCastStreamSrc *src)
+ {
+@@ -645,6 +657,10 @@ meta_screen_cast_area_stream_src_is_cursor_metadata_valid (MetaScreenCastStreamS
+       if (area_src->cursor_bitmap_invalid)
+         return FALSE;
+ 
++      if (meta_screen_cast_stream_src_is_stream_cursor_stale (src,
++                                                              get_cursor (area_src)))
++        return FALSE;
++
+       get_cursor_position (area_src, &x, &y);
+ 
+       return (area_src->last_cursor_matadata.x == x &&
+@@ -686,8 +702,13 @@ meta_screen_cast_area_stream_src_set_cursor_metadata (MetaScreenCastStreamSrc *s
+   area_src->last_cursor_matadata.x = x;
+   area_src->last_cursor_matadata.y = y;
+ 
++  if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor))
++    area_src->cursor_bitmap_invalid = TRUE;
++
+   if (area_src->cursor_bitmap_invalid)
+     {
++      cursor = meta_screen_cast_stream_src_get_stream_cursor (src, cursor);
++
+       if (cursor)
+         {
+           float view_scale;
+diff --git a/src/backends/meta-screen-cast-monitor-stream-src.c b/src/backends/meta-screen-cast-monitor-stream-src.c
+index 05bcd30..a067524 100644
+--- a/src/backends/meta-screen-cast-monitor-stream-src.c
++++ b/src/backends/meta-screen-cast-monitor-stream-src.c
+@@ -1031,8 +1031,13 @@ meta_screen_cast_monitor_stream_src_set_cursor_metadata (MetaScreenCastStreamSrc
+   monitor_src->last_cursor_matadata.x = x;
+   monitor_src->last_cursor_matadata.y = y;
+ 
++  if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor))
++    monitor_src->cursor_bitmap_invalid = TRUE;
++
+   if (monitor_src->cursor_bitmap_invalid)
+     {
++      cursor = meta_screen_cast_stream_src_get_stream_cursor (src, cursor);
++
+       if (cursor)
+         {
+           float view_scale;
+diff --git a/src/backends/meta-screen-cast-stream-src.c b/src/backends/meta-screen-cast-stream-src.c
+index e58a1a2..66412b6 100644
+--- a/src/backends/meta-screen-cast-stream-src.c
++++ b/src/backends/meta-screen-cast-stream-src.c
+@@ -40,6 +40,7 @@
+ #include <drm_fourcc.h>
+ #endif
+ 
++#include "backends/meta-cursor-xcursor.h"
+ #include "backends/meta-screen-cast-session.h"
+ #include "backends/meta-screen-cast-stream.h"
+ #include "compositor/meta-window-actor-private.h"
+@@ -48,6 +49,11 @@
+ #include "meta/compositor.h"
+ #include "meta/display.h"
+ #include "meta/meta-context.h"
++#include "meta/meta-wayland-compositor.h"
++#include "wayland/meta-wayland-pointer.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-seat.h"
++#include "wayland/meta-wayland-surface-private.h"
+ 
+ #ifdef HAVE_NATIVE_BACKEND
+ #include "backends/native/meta-device-pool.h"
+@@ -141,6 +147,9 @@ typedef struct _MetaScreenCastStreamSrcPrivate
+ 
+   gboolean had_hidden_windows;
+ 
++  ClutterCursor *substitute_cursor;
++  gboolean cursor_substituted;
++
+   /* Keys: File descriptors
+    * Values: MetaDrmTimeline object pointers
+    *
+@@ -526,6 +535,105 @@ meta_screen_cast_stream_src_sync_hidden_windows (MetaScreenCastStreamSrc *src,
+   return has_hidden_windows;
+ }
+ 
++static gboolean
++is_pointer_over_hidden_window (MetaScreenCastStreamSrc *src)
++{
++  MetaScreenCastStream *stream = meta_screen_cast_stream_src_get_stream (src);
++  MetaScreenCastSession *session;
++  MetaScreenCast *screen_cast;
++  MetaBackend *backend;
++  MetaContext *context;
++  MetaWaylandCompositor *compositor;
++  MetaWaylandSurface *surface;
++  MetaWindow *window;
++
++  if (!stream)
++    return FALSE;
++
++  session = meta_screen_cast_stream_get_session (stream);
++  if (!session)
++    return FALSE;
++
++  screen_cast = meta_screen_cast_session_get_screen_cast (session);
++  backend = meta_screen_cast_get_backend (screen_cast);
++  if (!backend)
++    return FALSE;
++
++  context = meta_backend_get_context (backend);
++  if (!context)
++    return FALSE;
++
++  compositor = meta_context_get_wayland_compositor (context);
++  if (!compositor || !compositor->seat || !compositor->seat->pointer)
++    return FALSE;
++
++  surface = meta_wayland_pointer_get_focus_surface (compositor->seat->pointer);
++  if (!surface)
++    return FALSE;
++
++  window = meta_wayland_surface_get_toplevel_window (surface);
++
++  return window && window->hide_from_screencast;
++}
++
++static gboolean
++should_substitute_cursor (MetaScreenCastStreamSrc *src,
++                          ClutterCursor           *cursor)
++{
++  if (cursor &&
++      META_IS_CURSOR_XCURSOR (cursor) &&
++      meta_cursor_xcursor_get_cursor (META_CURSOR_XCURSOR (cursor)) ==
++      CLUTTER_CURSOR_DEFAULT)
++    return FALSE;
++
++  return is_pointer_over_hidden_window (src);
++}
++
++gboolean
++meta_screen_cast_stream_src_is_stream_cursor_stale (MetaScreenCastStreamSrc *src,
++                                                    ClutterCursor           *cursor)
++{
++  MetaScreenCastStreamSrcPrivate *priv =
++    meta_screen_cast_stream_src_get_instance_private (src);
++
++  return should_substitute_cursor (src, cursor) != priv->cursor_substituted;
++}
++
++ClutterCursor *
++meta_screen_cast_stream_src_get_stream_cursor (MetaScreenCastStreamSrc *src,
++                                               ClutterCursor           *cursor)
++{
++  MetaScreenCastStreamSrcPrivate *priv =
++    meta_screen_cast_stream_src_get_instance_private (src);
++  MetaScreenCastStream *stream;
++  MetaScreenCastSession *session;
++  MetaScreenCast *screen_cast;
++
++  if (!should_substitute_cursor (src, cursor))
++    {
++      g_clear_object (&priv->substitute_cursor);
++      priv->cursor_substituted = FALSE;
++      return cursor;
++    }
++
++  stream = meta_screen_cast_stream_src_get_stream (src);
++  session = meta_screen_cast_stream_get_session (stream);
++  screen_cast = meta_screen_cast_session_get_screen_cast (session);
++  g_clear_object (&priv->substitute_cursor);
++  priv->substitute_cursor =
++    meta_backend_get_cursor (meta_screen_cast_get_backend (screen_cast),
++                             CLUTTER_CURSOR_DEFAULT);
++
++  if (!priv->substitute_cursor)
++    {
++      priv->cursor_substituted = FALSE;
++      return cursor;
++    }
++
++  priv->cursor_substituted = TRUE;
++  return priv->substitute_cursor;
++}
++
+ static gboolean
+ meta_screen_cast_stream_src_record_to_buffer (MetaScreenCastStreamSrc   *src,
+                                               MetaScreenCastPaintPhase   paint_phase,
+@@ -1542,6 +1650,9 @@ meta_screen_cast_stream_src_disable (MetaScreenCastStreamSrc *src)
+ 
+   META_SCREEN_CAST_STREAM_SRC_GET_CLASS (src)->disable (src);
+ 
++  g_clear_object (&priv->substitute_cursor);
++  priv->cursor_substituted = FALSE;
++
+   priv->is_enabled = FALSE;
+ }
+ 
+@@ -2830,6 +2941,7 @@ meta_screen_cast_stream_src_dispose (GObject *object)
+   g_clear_pointer (&priv->pipewire_source, g_source_destroy);
+   g_clear_pointer (&priv->damage, mtk_region_unref);
+   g_clear_object (&priv->color_state);
++  g_clear_object (&priv->substitute_cursor);
+ 
+   g_warn_if_fail (!priv->dequeued_buffers);
+ 
+diff --git a/src/backends/meta-screen-cast-stream-src.h b/src/backends/meta-screen-cast-stream-src.h
+index dbdfb4d..032b987 100644
+--- a/src/backends/meta-screen-cast-stream-src.h
++++ b/src/backends/meta-screen-cast-stream-src.h
+@@ -170,6 +170,12 @@ gboolean meta_screen_cast_stream_src_has_hidden_windows (MetaScreenCastStreamSrc
+ gboolean meta_screen_cast_stream_src_sync_hidden_windows (MetaScreenCastStreamSrc *src,
+                                                           const MtkRectangle      *area);
+ 
++gboolean meta_screen_cast_stream_src_is_stream_cursor_stale (MetaScreenCastStreamSrc *src,
++                                                             ClutterCursor           *cursor);
++
++ClutterCursor * meta_screen_cast_stream_src_get_stream_cursor (MetaScreenCastStreamSrc *src,
++                                                               ClutterCursor           *cursor);
++
+ gboolean meta_screen_cast_stream_src_draw_cursor_into (MetaScreenCastStreamSrc  *src,
+                                                        CoglTexture              *cursor_texture,
+                                                        int                       width,
+diff --git a/src/backends/meta-screen-cast-window-stream-src.c b/src/backends/meta-screen-cast-window-stream-src.c
+index ff5aee9..6c42d7c 100644
+--- a/src/backends/meta-screen-cast-window-stream-src.c
++++ b/src/backends/meta-screen-cast-window-stream-src.c
+@@ -145,6 +145,7 @@ maybe_draw_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
+   cairo_t *cr;
+ 
+   cursor = meta_cursor_renderer_get_cursor (cursor_renderer);
++  cursor = meta_screen_cast_stream_src_get_stream_cursor (src, cursor);
+   if (!cursor)
+     return;
+ 
+@@ -244,6 +245,7 @@ maybe_blit_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
+                           CoglFramebuffer               *framebuffer,
+                           MtkRectangle                  *stream_rect)
+ {
++  MetaScreenCastStreamSrc *src = META_SCREEN_CAST_STREAM_SRC (window_src);
+   MetaBackend *backend = get_backend (window_src);
+   ClutterBackend *clutter_backend =
+     meta_backend_get_clutter_backend (backend);
+@@ -268,6 +270,7 @@ maybe_blit_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
+   float x, y;
+ 
+   cursor = meta_cursor_renderer_get_cursor (cursor_renderer);
++  cursor = meta_screen_cast_stream_src_get_stream_cursor (src, cursor);
+   if (!cursor)
+     return;
+ 
+@@ -729,6 +732,9 @@ meta_screen_cast_window_stream_src_is_cursor_metadata_valid (MetaScreenCastStrea
+       if (window_src->cursor_bitmap_invalid)
+         return FALSE;
+ 
++      if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor))
++        return FALSE;
++
+       x = (int) roundf (relative_cursor_position.x);
+       y = (int) roundf (relative_cursor_position.y);
+ 
+@@ -782,8 +788,13 @@ meta_screen_cast_window_stream_src_set_cursor_metadata (MetaScreenCastStreamSrc
+   window_src->last_cursor_matadata.x = x;
+   window_src->last_cursor_matadata.y = y;
+ 
++  if (meta_screen_cast_stream_src_is_stream_cursor_stale (src, cursor))
++    window_src->cursor_bitmap_invalid = TRUE;
++
+   if (window_src->cursor_bitmap_invalid)
+     {
++      cursor = meta_screen_cast_stream_src_get_stream_cursor (src, cursor);
++
+       if (cursor)
+         {
+           meta_screen_cast_stream_src_set_cursor_sprite_metadata (src,
+diff --git a/src/tests/cursor-tests.c b/src/tests/cursor-tests.c
+index 5e2fb2e..37633b9 100644
+--- a/src/tests/cursor-tests.c
++++ b/src/tests/cursor-tests.c
+@@ -25,6 +25,7 @@
+ #include "compositor/meta-window-actor-private.h"
+ #include "core/meta-fraction.h"
+ #include "core/util-private.h"
++#include "core/window-private.h"
+ #include "meta/meta-wayland-compositor.h"
+ #include "tests/meta-test/meta-context-test.h"
+ #include "tests/meta-monitor-test-utils.h"
+@@ -651,6 +652,146 @@ meta_test_native_cursor_transform (void)
+   clutter_actor_destroy (overlay_actor);
+ }
+ 
++static ClutterActor *
++create_background_actor (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  ClutterActor *stage = meta_backend_get_stage (backend);
++  ClutterActor *actor;
++  float width, height;
++
++  actor = clutter_actor_new ();
++  clutter_actor_set_background_color (actor,
++                                      &COGL_COLOR_INIT (255, 255, 255, 255));
++  clutter_actor_set_name (actor, "background");
++  clutter_actor_get_size (stage, &width, &height);
++  clutter_actor_set_size (actor, width, height);
++  clutter_actor_show (actor);
++
++  clutter_actor_insert_child_below (stage, actor, NULL);
++  g_signal_connect_object (stage, "notify::size",
++                           G_CALLBACK (on_stage_size_changed),
++                           actor,
++                           G_CONNECT_DEFAULT);
++
++  return actor;
++}
++
++static MetaWaylandTestClient *
++launch_shape_cursor_client (ClutterCursorType   cursor,
++                            const char         *app_id,
++                            MetaWindow        **out_window)
++{
++  const char *transform_name =
++    mtk_monitor_transform_to_string (MTK_MONITOR_TRANSFORM_NORMAL);
++  MetaWaylandTestClient *test_client;
++  MetaWindow *window;
++  ClutterCursor *current_cursor;
++
++  current_cursor = meta_get_current_cursor (test_context);
++
++  test_client =
++    meta_wayland_test_client_new_with_args (test_context,
++                                            "cursor-tests-client",
++                                            CURSOR_SCALE_METHOD_SHAPE,
++                                            meta_cursor_get_name (cursor),
++                                            transform_name,
++                                            app_id,
++                                            NULL);
++  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
++
++  window = meta_find_window_from_title (test_context,
++                                        "cursor-tests-surface");
++  g_assert_nonnull (window);
++  meta_wait_for_window_shown (window);
++  meta_wait_for_cursor_change (test_context, current_cursor);
++
++  *out_window = window;
++  return test_client;
++}
++
++static void
++finish_shape_cursor_client (MetaWaylandTestClient *test_client,
++                            MetaWindow            *window)
++{
++  MetaWindowActor *window_actor;
++  ClutterCursor *window_cursor;
++
++  window_actor = meta_window_actor_from_window (window);
++  g_assert_nonnull (window_actor);
++
++  window_cursor = meta_get_current_cursor (test_context);
++
++  meta_wayland_test_driver_emit_sync_event (test_driver, 0);
++
++  g_object_add_weak_pointer (G_OBJECT (window_actor),
++                             (gpointer *) &window_actor);
++  meta_wayland_test_client_finish (test_client);
++  while (window_actor)
++    g_main_context_iteration (NULL, TRUE);
++
++  meta_wait_for_cursor_change (test_context, window_cursor);
++}
++
++static void
++meta_test_native_cursor_hidden_window (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  ClutterActor *stage = meta_backend_get_stage (backend);
++  ClutterSeat *seat = meta_backend_get_default_seat (backend);
++  g_autoptr (ClutterVirtualInputDevice) virtual_pointer = NULL;
++  const char *real_cursor_ref = "/backends/native/cursor/scaling/4";
++  const char *default_cursor_ref = "/backends/native/cursor/transform/4";
++  MetaWaylandTestClient *test_client;
++  ClutterActor *background_actor;
++  ClutterActor *overlay_actor;
++  ClutterStageView *view;
++  MetaWindow *window;
++
++  clutter_actor_set_cursor_type (stage, CLUTTER_CURSOR_DEFAULT);
++  virtual_pointer = clutter_seat_create_virtual_device (seat,
++                                                        CLUTTER_POINTER_DEVICE);
++  background_actor = create_background_actor ();
++  overlay_actor = create_overlay_actor ();
++
++  wait_for_no_windows ();
++
++  view = setup_test_case (1440, 900, 1.5,
++                          META_LOGICAL_MONITOR_LAYOUT_MODE_LOGICAL,
++                          virtual_pointer);
++  meta_ref_test_verify_view (view, default_cursor_ref, 1,
++                             META_REFTEST_FLAG_NONE);
++
++  test_client = launch_shape_cursor_client (CLUTTER_CURSOR_MOVE,
++                                            "io.github.sidepanel.test",
++                                            &window);
++  g_assert_true (window->hide_from_screencast);
++
++  meta_ref_test_verify_view (view, real_cursor_ref, 0,
++                             META_REFTEST_FLAG_NONE);
++  verify_screen_cast_content (default_cursor_ref, 1,
++                              META_SCREEN_CAST_CURSOR_MODE_METADATA);
++  meta_ref_test_verify_view (view, real_cursor_ref, 0,
++                             META_REFTEST_FLAG_NONE);
++
++  finish_shape_cursor_client (test_client, window);
++
++  test_client = launch_shape_cursor_client (CLUTTER_CURSOR_MOVE,
++                                            "org.example.visible",
++                                            &window);
++  g_assert_false (window->hide_from_screencast);
++
++  meta_ref_test_verify_view (view, real_cursor_ref, 0,
++                             META_REFTEST_FLAG_NONE);
++  verify_screen_cast_content (real_cursor_ref, 0,
++                              META_SCREEN_CAST_CURSOR_MODE_METADATA);
++
++  finish_shape_cursor_client (test_client, window);
++
++  clutter_actor_destroy (overlay_actor);
++  clutter_actor_destroy (background_actor);
++}
++
+ static void
+ init_tests (void)
+ {
+@@ -660,6 +801,8 @@ init_tests (void)
+                    meta_test_native_cursor_cropping);
+   g_test_add_func ("/backends/native/cursor/transform",
+                    meta_test_native_cursor_transform);
++  g_test_add_func ("/backends/native/cursor/hidden-window",
++                   meta_test_native_cursor_hidden_window);
+ }
+ 
+ static void
+diff --git a/src/tests/wayland-test-clients/cursor-tests-client.c b/src/tests/wayland-test-clients/cursor-tests-client.c
+index 7bca900..99be5c2 100644
+--- a/src/tests/wayland-test-clients/cursor-tests-client.c
++++ b/src/tests/wayland-test-clients/cursor-tests-client.c
+@@ -276,6 +276,8 @@ main (int    argc,
+   surface = wayland_surface_new (display,
+                                  "cursor-tests-surface",
+                                  100, 100, 0xffffffff);
++  if (argc > 4)
++    xdg_toplevel_set_app_id (surface->xdg_toplevel, argv[4]);
+   g_signal_connect (surface, "pointer-enter",
+                     G_CALLBACK (on_pointer_enter), NULL);
+   xdg_toplevel_set_fullscreen (surface->xdg_toplevel, NULL);
+-- 
+2.56.1
+

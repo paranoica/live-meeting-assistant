@@ -1,0 +1,37 @@
+From 0ad29f31c0ce1b9762477f617badc9c15c252c37 Mon Sep 17 00:00:00 2001
+From: sidepanel maintainers <noreply@sidepanel.invalid>
+Date: Wed, 16 Dec 2026 15:47:45 +0300
+Subject: [PATCH 2/9] screenshot: leave out windows marked
+ _LMA_HIDE_FROM_SCREENCAST
+
+---
+ clutter/clutter/clutter-stage.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/clutter/clutter/clutter-stage.c b/clutter/clutter/clutter-stage.c
+index 4b63077..0d7acc4 100644
+--- a/clutter/clutter/clutter-stage.c
++++ b/clutter/clutter/clutter-stage.c
+@@ -2725,7 +2725,8 @@ clutter_stage_paint_to_buffer (ClutterStage        *stage,
+   clutter_stage_paint_to_framebuffer (stage, framebuffer,
+                                       rect, scale,
+                                       color_state,
+-                                      paint_flags);
++                                      paint_flags |
++                                      CLUTTER_PAINT_FLAG_NO_HIDDEN_FROM_SCREENCAST);
+ 
+   bitmap = cogl_bitmap_new_for_data (cogl_context,
+                                      texture_width, texture_height,
+@@ -2799,7 +2800,8 @@ clutter_stage_paint_to_content (ClutterStage        *stage,
+   clutter_stage_paint_to_framebuffer (stage, framebuffer,
+                                       rect, scale,
+                                       color_state,
+-                                      paint_flags);
++                                      paint_flags |
++                                      CLUTTER_PAINT_FLAG_NO_HIDDEN_FROM_SCREENCAST);
+ 
+   return clutter_texture_content_new_from_texture (cogl_offscreen_get_texture (offscreen),
+                                                    NULL);
+-- 
+2.56.1
+

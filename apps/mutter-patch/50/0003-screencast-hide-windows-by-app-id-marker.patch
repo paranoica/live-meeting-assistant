@@ -1,0 +1,39 @@
+From afeff06da4e12b62e6b13a1778531137a6a7b28a Mon Sep 17 00:00:00 2001
+From: sidepanel maintainers <noreply@sidepanel.invalid>
+Date: Wed, 16 Dec 2026 15:48:00 +0300
+Subject: [PATCH 3/9] screencast: hide windows by app id marker
+
+---
+ src/core/window.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index 312a2de..a57ee9b 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -6678,6 +6678,9 @@ meta_window_begin_grab_op (MetaWindow       *window,
+ MetaStackLayer
+ meta_window_get_default_layer (MetaWindow *window)
+ {
++  if (window->res_class && strstr (window->res_class, "io.github.sidepanel"))
++    return META_LAYER_TOP;
++
+   if (window->wm_state_below)
+     return META_LAYER_BOTTOM;
+   else if (window->wm_state_above && !meta_window_is_maximized (window))
+@@ -7793,6 +7796,12 @@ meta_window_set_wm_class (MetaWindow *window,
+   window->res_class = g_strdup (wm_class);
+ 
+   g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_WM_CLASS]);
++
++  if (wm_class && strstr (wm_class, "io.github.sidepanel"))
++    {
++      window->hide_from_screencast = TRUE;
++      window->skip_from_window_list = TRUE;
++    }
+ }
+ 
+ void
+-- 
+2.56.1
+
