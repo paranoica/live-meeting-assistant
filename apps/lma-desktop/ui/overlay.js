@@ -865,6 +865,7 @@
     var d = document.getElementById("stealth-probe");
     if (!d) { d = document.createElement("div"); d.id = "stealth-probe"; document.body.appendChild(d); }
     d.style.display = on ? "block" : "none";
+    scheduleRects();
   }
   var stealthTimer = null;
   function showStealthResult(leaked) {
@@ -878,8 +879,9 @@
     b.className = cls;
     b.textContent = text;
     b.style.display = "block";
+    scheduleRects();
     if (stealthTimer) clearTimeout(stealthTimer);
-    stealthTimer = setTimeout(function () { b.style.display = "none"; }, 6000);
+    stealthTimer = setTimeout(function () { b.style.display = "none"; scheduleRects(); }, 6000);
   }
   function renderNotice(text) {
     var n = $("notice");
@@ -1001,6 +1003,23 @@
         parts.push([r.left, r.top, r.width, r.height].map(Math.round));
     });
     post({ op: "rects", rects: parts });
+    if (window.__lmaShape) post({ op: "shape", rects: shapeRects() });
+  }
+  function shapeRects() {
+    var out = [];
+    function shown(e) { return e && getComputedStyle(e).display !== "none"; }
+    function add(e, pad) {
+      if (!shown(e)) return;
+      var r = e.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0)
+        out.push([r.left - pad, r.top - pad, r.width + 2 * pad, r.height + 2 * pad].map(Math.round));
+    }
+    add($("app"), 18);
+    var sp = $("splash");
+    if (shown(sp)) add(sp.querySelector(".bcard"), 40);
+    if (shown($("stealth-probe"))) out.push([0, 0, innerWidth, innerHeight]);
+    add($("stealth-result"), 4);
+    return out;
   }
   var rectsPending = false;
   function scheduleRects() {
@@ -1188,6 +1207,7 @@
     document.documentElement.classList.add("lma-warmup");
     sp.style.display = "flex";
     sp.style.opacity = "0";
+    scheduleRects();
     if (!reduceMotion && sp.animate) {
       var a = sp.animate(
         [{ opacity: 0, transform: "scale(.95) translateY(10px)" }, { opacity: 1, transform: "none" }],
@@ -1203,7 +1223,7 @@
     if (!reduceMotion && sp.animate) {
       var a = sp.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-8px) scale(.985)" }],
         { duration: 300, easing: "cubic-bezier(.4,0,1,1)" });
-      a.onfinish = a.oncancel = function () { sp.style.display = "none"; sp.style.opacity = ""; sp.style.transform = ""; };
+      a.onfinish = a.oncancel = function () { sp.style.display = "none"; sp.style.opacity = ""; sp.style.transform = ""; scheduleRects(); };
     } else { sp.style.display = "none"; }
     app.style.display = "";
     if (!reduceMotion && app.animate) {

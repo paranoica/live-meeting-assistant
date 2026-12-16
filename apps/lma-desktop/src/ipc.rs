@@ -59,6 +59,7 @@ pub enum SettingsMsg {
 pub enum OverlayMsg {
     Ready,
     Rects { rects: Vec<[i32; 4]> },
+    Shape { rects: Vec<[i32; 4]> },
     Geom { x: i32, y: i32, w: u32 },
     DropTurn { id: u64 },
     DropSubtitle { id: u64 },
@@ -272,6 +273,11 @@ mod tests {
         );
         assert_eq!(o(json!({"op": "rects", "rects": []})), OverlayMsg::Rects { rects: vec![] });
         assert_eq!(
+            o(json!({"op": "shape", "rects": [[-18, -4, 736, 300]]})),
+            OverlayMsg::Shape { rects: vec![[-18, -4, 736, 300]] }
+        );
+        assert_eq!(o(json!({"op": "shape", "rects": []})), OverlayMsg::Shape { rects: vec![] });
+        assert_eq!(
             o(json!({"op": "geom", "x": -1, "y": 14, "w": 640})),
             OverlayMsg::Geom { x: -1, y: 14, w: 640 }
         );
@@ -294,6 +300,8 @@ mod tests {
             r#"{"op":"geom","x":3000000000,"y":0,"w":1}"#,
             r#"{"op":"rects","rects":[[1,2,3]]}"#,
             r#"{"op":"rects","rects":[[1,2,3,4,5]]}"#,
+            r#"{"op":"shape","rects":[[1,2,3]]}"#,
+            r#"{"op":"shape"}"#,
             r#"{"op":"drop-turn","id":-1}"#,
             r#"{"op":"drop-turn","id":"7"}"#,
             r#"{"op":"command"}"#,
@@ -327,7 +335,7 @@ mod tests {
             assert!(known_op::<SettingsMsg>(op), "settings.html sends unknown op {op:?}");
         }
         let overlay_ops = ops(include_str!("../ui/overlay.js"));
-        for want in ["ready", "rects", "geom", "drop-turn", "drop-subtitle", "command"] {
+        for want in ["ready", "rects", "shape", "geom", "drop-turn", "drop-subtitle", "command"] {
             assert!(overlay_ops.iter().any(|o| o == want), "overlay.js no longer sends {want}");
         }
         for op in &overlay_ops {

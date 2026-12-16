@@ -59,6 +59,7 @@ enum UserEvent {
     Backend(String),
     Shell(ShellEvent),
     OverlayRects(Vec<[i32; 4]>),
+    OverlayShape(Vec<[i32; 4]>),
     OverlayGeom(i32, i32, u32),
     SettingsReady,
     SettingsSave(String),
@@ -308,6 +309,21 @@ fn apply_window_region(window: &tao::window::Window, rects: &[(i32, i32, i32, i3
     gw.queue_draw();
 }
 
+#[cfg(any(windows, test))]
+fn physical_rects(rects: &[[i32; 4]], scale: f64) -> Vec<[i32; 4]> {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let px = |v: f64| v.clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+    rects
+        .iter()
+        .map(|&[x, y, w, h]| {
+            let (x0, y0) = (px((x as f64 * s).floor()), px((y as f64 * s).floor()));
+            let x1 = px(((x as f64 + w as f64) * s).ceil());
+            let y1 = px(((y as f64 + h as f64) * s).ceil());
+            [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]
+        })
+        .collect()
+}
+
 fn geom_script(x: i32, y: i32, w: u32) -> String {
     format!("window.__lma.geom({{x:{x},y:{y},w:{w}}})")
 }
@@ -508,14 +524,18 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title(monitor_title(&win_label, init_monitor))
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
-        .with_maximized(true)
-        .build(&event_loop)
-        .unwrap();
+        .with_maximized(true);
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_no_redirection_bitmap(true).with_undecorated_shadow(false)
+    };
+    let window = builder.build(&event_loop).unwrap();
     keep_hidden(&window, stealth, "overlay");
     let monitor_count = window.available_monitors().count().max(1) as u32;
     let mut cur_monitor = clamp_monitor(init_monitor, monitor_count);
@@ -529,6 +549,9 @@ fn main() -> anyhow::Result<()> {
         }
         Ok(OverlayMsg::Rects { rects }) => {
             let _ = ready_proxy.send_event(UserEvent::OverlayRects(rects));
+        }
+        Ok(OverlayMsg::Shape { rects }) => {
+            let _ = ready_proxy.send_event(UserEvent::OverlayShape(rects));
         }
         Ok(OverlayMsg::Geom { x, y, w }) => {
             let _ = ready_proxy.send_event(UserEvent::OverlayGeom(x, y, w));
@@ -548,7 +571,8 @@ fn main() -> anyhow::Result<()> {
         let warm = app::warmup_enabled();
         format!(
             "window.__lmaLang={ui_lang:?};window.__lmaI18n={{\"ru\":{I18N_RU},\"en\":{I18N_EN}}};\
-             window.__warmup={warm};window.__streamFast={stream_fast};{cls}",
+             window.__warmup={warm};window.__streamFast={stream_fast};window.__lmaShape={shape};{cls}",
+            shape = cfg!(windows),
             cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
         )
     };
@@ -645,6 +669,18 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 #[cfg(not(target_os = "linux"))]
+                let _ = r;
+            }
+            Event::UserEvent(UserEvent::OverlayShape(r)) => {
+                #[cfg(windows)]
+                {
+                    use tao::platform::windows::WindowExtWindows;
+                    let px = physical_rects(&r, window.scale_factor());
+                    if let Err(e) = lma_platform::shape::set_window_shape(window.hwnd(), &px) {
+                        eprintln!("lma-desktop: overlay shape: {e}");
+                    }
+                }
+                #[cfg(not(windows))]
                 let _ = r;
             }
             Event::UserEvent(UserEvent::OverlayGeom(x, y, w)) => {
@@ -1258,7 +1294,9 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, synth_env};
+    use super::{
+        APP_ID, APP_ID_DEV, clamp_monitor, monitor_title, next_monitor, physical_rects, synth_env,
+    };
     use lma_core::config::BRAND;
 
     #[test]
@@ -1289,6 +1327,21 @@ mod tests {
         assert_ne!(synth_env("my-llm"), synth_env("my_llm"));
         assert_ne!(synth_env("тест"), synth_env("прод"));
         assert_eq!(synth_env("local"), synth_env("local"));
+    }
+
+    #[test]
+    fn shape_rects_cover_every_css_pixel_at_any_scale() {
+        assert_eq!(physical_rects(&[[10, 20, 30, 40]], 1.0), vec![[10, 20, 30, 40]]);
+        assert_eq!(physical_rects(&[[10, 20, 30, 40]], 2.0), vec![[20, 40, 60, 80]]);
+        assert_eq!(physical_rects(&[[1, 1, 1, 1]], 1.5), vec![[1, 1, 2, 2]]);
+        assert_eq!(physical_rects(&[[-18, -3, 5, 5]], 1.25), vec![[-23, -4, 7, 7]]);
+        assert_eq!(physical_rects(&[], 2.0), Vec::<[i32; 4]>::new());
+        assert_eq!(physical_rects(&[[0, 0, 10, 10]], 0.0), vec![[0, 0, 10, 10]]);
+        assert_eq!(physical_rects(&[[0, 0, 10, 10]], f64::NAN), vec![[0, 0, 10, 10]]);
+        assert_eq!(
+            physical_rects(&[[i32::MAX - 1, 0, i32::MAX, 1]], 4.0),
+            vec![[i32::MAX, 0, 0, 4]]
+        );
     }
 
     #[test]
