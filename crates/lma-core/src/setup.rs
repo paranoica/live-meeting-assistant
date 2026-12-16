@@ -355,6 +355,12 @@ pub struct Check {
     pub fix: &'static str,
 }
 
+fn portal_installed(exists: impl Fn(&Path) -> bool) -> bool {
+    ["/usr/lib/xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal"]
+        .iter()
+        .any(|p| exists(Path::new(p)))
+}
+
 fn on_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
@@ -417,14 +423,27 @@ pub fn checks() -> Vec<Check> {
             ru: "Портал рабочего стола — скриншоты и горячие клавиши",
             en: "The desktop portal: screenshots and shortcuts",
             ok: runtime.join("bus").exists() && on_path("xdg-desktop-portal")
-                || Path::new("/usr/lib/xdg-desktop-portal").exists(),
-            fix: "install xdg-desktop-portal and xdg-desktop-portal-gnome",
+                || portal_installed(|p| p.exists()),
+            fix: "install xdg-desktop-portal and your desktop's backend (xdg-desktop-portal-gnome or xdg-desktop-portal-kde)",
         },
     ]
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_portal_is_found_where_each_distro_installs_it() {
+        let only = |dir: &'static str| move |p: &Path| p == Path::new(dir);
+        assert!(portal_installed(only("/usr/lib/xdg-desktop-portal")), "Arch");
+        assert!(
+            portal_installed(only("/usr/libexec/xdg-desktop-portal")),
+            "Ubuntu, Debian, Fedora"
+        );
+        assert!(!portal_installed(|_| false));
+        assert!(!portal_installed(only("/usr/libexec/xdg-desktop-portal-gnome")));
+    }
+
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
