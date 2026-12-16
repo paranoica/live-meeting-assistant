@@ -9,6 +9,10 @@ use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
 static OUT: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+static VIA: OnceLock<String> = OnceLock::new();
+
+#[cfg(windows)]
+mod cap;
 
 macro_rules! say {
     ($($t:tt)*) => {{
@@ -46,6 +50,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let children = !args.iter().any(|a| a == "--top-only");
     let stay = args.iter().any(|a| a == "--stay");
     let protect = !args.iter().any(|a| a == "--no-protect");
+    let via = args
+        .iter()
+        .position(|a| a == "--via")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| "gdi".into());
+    let _ = VIA.set(via);
     if let Some(path) = args.iter().position(|a| a == "--out").and_then(|i| args.get(i + 1)) {
         let _ = OUT.set(Mutex::new(std::fs::File::create(path)?));
     }
@@ -245,10 +256,29 @@ mod imp {
     pub fn report(label: &str, window: &tao::window::Window) {
         let top = hwnd(window);
         let ks: Vec<String> = kids(top).into_iter().map(|k| format!("{:#x}", get(k))).collect();
-        let shot = match capture(top) {
-            Ok((m, b)) => format!("magenta_in_capture={m:.3} black_in_capture={b:.3}"),
-            Err(e) => format!("capture_error={e}"),
-        };
+        let via = crate::VIA.get().map(String::as_str).unwrap_or("gdi");
+        let mut parts = Vec::new();
+        if via == "gdi" || via == "all" {
+            parts.push(match capture(top) {
+                Ok((m, b)) => format!("gdi magenta={m:.3} black={b:.3}"),
+                Err(e) => format!("gdi error={e}"),
+            });
+        }
+        let mut r = RECT::default();
+        let _ = unsafe { GetWindowRect(top, &mut r) };
+        if via == "dda" || via == "all" {
+            parts.push(match crate::cap::dda(r) {
+                Ok(s) => format!("[{}] magenta={:.3} black={:.3}", s.how, s.magenta, s.black),
+                Err(e) => format!("dda error={e}"),
+            });
+        }
+        if via == "wgc" || via == "all" {
+            parts.push(match crate::cap::wgc(r) {
+                Ok(s) => format!("[{}] magenta={:.3} black={:.3}", s.how, s.magenta, s.black),
+                Err(e) => format!("wgc error={e}"),
+            });
+        }
+        let shot = parts.join(" | ");
         say!("{label}: top={:#x} children=[{}] {shot}", get(top), ks.join(","));
     }
 }
