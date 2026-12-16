@@ -1233,7 +1233,7 @@
   if (warmup) {
     booting = true;
     document.documentElement.classList.add("lma-warmup");
-    warmGpu(function () { showSplash(); setBootPct(bootTarget || 0); });
+    warmGpu(function () { if (booting) { showSplash(); setBootPct(bootTarget || 0); } });
     setTimeout(function () { if (booting) bootHandover(); }, 45000);
   }
   updateEmpty();
