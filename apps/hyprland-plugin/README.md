@@ -79,13 +79,14 @@ hyprctl plugin unload "$PWD/sidepanel-stealth.so"
 `hyprctl plugin load` takes an absolute path. Loading and unloading make
 Hyprland reload its config.
 
-To load it at login, add to `hyprland.lua`:
+To load it at login, add to `hyprland.lua` (the AUR package installs it to
+`/usr/lib/sidepanel/sidepanel-stealth.so`):
 
 ```lua
-hl.on("hyprland.start", function()
-    hl.exec_cmd("hyprctl plugin load /absolute/path/to/sidepanel-stealth.so")
-end)
+hl.plugin.load("/absolute/path/to/sidepanel-stealth.so")
 ```
+
+A config reload keeps it loaded once.
 
 The plugin refuses to load when the Hyprland it runs in is not the one whose
 headers it was built against (commit and library versions differ). Loading then
