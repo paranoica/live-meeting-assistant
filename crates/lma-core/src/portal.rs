@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use ashpd::desktop::global_shortcuts::{
-    BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, NewShortcut,
+    BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, NewShortcut, ShortcutsChanged,
 };
 use ashpd::desktop::screenshot::{ScreenshotOptions, ScreenshotProxy};
 use ashpd::zbus;
@@ -332,6 +332,31 @@ async fn hypr_bind(
     }
 }
 
+const ANNOUNCE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn session_path<T: ashpd::desktop::SessionPortal>(
+    session: &ashpd::desktop::Session<T>,
+) -> Option<zbus::zvariant::OwnedObjectPath> {
+    use zbus::zvariant::serialized::Context;
+    let ctxt = Context::new_dbus(zbus::zvariant::LE, 0);
+    let data = zbus::zvariant::to_bytes_for_signature(ctxt, "o", session).ok()?;
+    data.deserialize_for_signature("o").ok().map(|(path, _)| path)
+}
+
+async fn announced(
+    changed: &mut (impl futures_util::Stream<Item = ShortcutsChanged> + Unpin),
+    session: &ashpd::desktop::Session<GlobalShortcuts>,
+) -> Option<Vec<ashpd::desktop::global_shortcuts::Shortcut>> {
+    let path = session_path(session)?;
+    let deadline = tokio::time::Instant::now() + ANNOUNCE_WAIT;
+    loop {
+        let event = tokio::time::timeout_at(deadline, changed.next()).await.ok()??;
+        if event.session_handle() == path.as_ref() {
+            return Some(event.shortcuts().to_vec());
+        }
+    }
+}
+
 type Channels = (mpsc::Sender<Command>, mpsc::Receiver<()>, watch::Receiver<Wish>);
 
 async fn shortcuts_loop(
@@ -360,23 +385,37 @@ async fn shortcuts_loop(
             NewShortcut::new(s.id, s.description).preferred_trigger(trigger.as_str())
         })
         .collect();
-    let bind = async {
-        let session = portal.create_session(Default::default()).await?;
-        let bound = portal
-            .bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default())
-            .await?
-            .response()?;
-        anyhow::Ok((session, bound))
-    };
-    tokio::pin!(bind);
-    let (session, bound) = match tokio::time::timeout(approval_wait, &mut bind).await {
-        Ok(result) => result?,
-        Err(_) => {
-            tracing::info!("waiting for the desktop to approve the shortcuts");
-            waiting(true);
-            let result = bind.await;
-            waiting(false);
-            result?
+    let (session, bound) = {
+        let mut early = portal.receive_shortcuts_changed().await?;
+        let bind = async {
+            let session = portal.create_session(Default::default()).await?;
+            let answer = portal
+                .bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default())
+                .await
+                .and_then(|request| request.response());
+            let bound = match answer {
+                Ok(bound) => bound.shortcuts().to_vec(),
+                Err(e) if gnome => match announced(&mut early, &session).await {
+                    Some(list) => {
+                        tracing::info!("GNOME bound the shortcuts but answered with a failure");
+                        list
+                    }
+                    None => return Err(e.into()),
+                },
+                Err(e) => return Err(e.into()),
+            };
+            anyhow::Ok((session, bound))
+        };
+        tokio::pin!(bind);
+        match tokio::time::timeout(approval_wait, &mut bind).await {
+            Ok(result) => result?,
+            Err(_) => {
+                tracing::info!("waiting for the desktop to approve the shortcuts");
+                waiting(true);
+                let result = bind.await;
+                waiting(false);
+                result?
+            }
         }
     };
     let labels = |list: &[ashpd::desktop::global_shortcuts::Shortcut]| {
@@ -387,7 +426,7 @@ async fn shortcuts_loop(
         }
         labels
     };
-    bound_to(labels(bound.shortcuts()));
+    bound_to(labels(&bound));
     if hyprland {
         hypr_bind(&shortcuts, suspended, &bound_to).await;
     }
@@ -1178,7 +1217,22 @@ mod tests {
 
     type Options = std::collections::HashMap<String, zbus::zvariant::OwnedValue>;
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum BindReply {
+        Granted,
+        Gnome48(u32),
+        Foreign,
+        Refused,
+    }
+
     async fn fake_shortcuts_portal(bus: &PrivateBus) -> std::sync::Arc<Mutex<Vec<String>>> {
+        fake_shortcuts_portal_with(bus, BindReply::Granted).await
+    }
+
+    async fn fake_shortcuts_portal_with(
+        bus: &PrivateBus,
+        reply: BindReply,
+    ) -> std::sync::Arc<Mutex<Vec<String>>> {
         use zbus::zvariant::{ObjectPath, Value};
         let conn = bus.connect().await;
         conn.request_name("org.freedesktop.portal.Desktop").await.unwrap();
@@ -1207,6 +1261,8 @@ mod tests {
                     format!("/org/freedesktop/portal/desktop/request/{sender}/{token}")
                 };
                 let mut results: std::collections::HashMap<&str, Value> = Default::default();
+                let mut code = 0u32;
+                let mut bound_session = None;
                 let path = match member.as_str() {
                     "CreateSession" => {
                         let (options,): (Options,) = msg.body().deserialize().unwrap();
@@ -1224,13 +1280,62 @@ mod tests {
                             String,
                             Options,
                         );
-                        let (_, list, _, options): Body = msg.body().deserialize().unwrap();
+                        let (session, list, _, options): Body = msg.body().deserialize().unwrap();
+                        let mut granted = Vec::new();
                         for (id, o) in &list {
                             let trigger = o
                                 .get("preferred_trigger")
                                 .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
                                 .unwrap_or_default();
                             seen.lock().unwrap().push(format!("bind {id} {trigger}"));
+                            let description = o
+                                .get("description")
+                                .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
+                                .unwrap_or_default();
+                            granted.push((id.clone(), description, format!("Press {trigger}")));
+                        }
+                        let granted = || {
+                            granted
+                                .iter()
+                                .map(|(id, description, shown)| {
+                                    let mut o: std::collections::HashMap<&str, Value> =
+                                        Default::default();
+                                    o.insert("description", Value::from(description.clone()));
+                                    o.insert("trigger_description", Value::from(shown.clone()));
+                                    (id.clone(), o)
+                                })
+                                .collect::<Vec<_>>()
+                        };
+                        let announce = match reply {
+                            BindReply::Granted => {
+                                results.insert("shortcuts", Value::new(granted()));
+                                None
+                            }
+                            BindReply::Gnome48(garbage) => {
+                                code = garbage;
+                                bound_session = Some(session.clone());
+                                Some(session)
+                            }
+                            BindReply::Foreign => {
+                                code = 2;
+                                let other = "/org/freedesktop/portal/desktop/session/x/other";
+                                Some(zbus::zvariant::OwnedObjectPath::try_from(other).unwrap())
+                            }
+                            BindReply::Refused => {
+                                code = 2;
+                                None
+                            }
+                        };
+                        if let Some(session) = announce {
+                            let _ = conn
+                                .emit_signal(
+                                    header.sender().map(|n| n.as_str()),
+                                    "/org/freedesktop/portal/desktop",
+                                    "org.freedesktop.portal.GlobalShortcuts",
+                                    "ShortcutsChanged",
+                                    &(&session, granted()),
+                                )
+                                .await;
                         }
                         Some(request(token(&options)))
                     }
@@ -1249,9 +1354,22 @@ mod tests {
                                 object,
                                 "org.freedesktop.portal.Request",
                                 "Response",
-                                &(0u32, results),
+                                &(code, results),
                             )
                             .await;
+                        if let Some(session) = bound_session {
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            let none: std::collections::HashMap<&str, Value> = Default::default();
+                            let _ = conn
+                                .emit_signal(
+                                    header.sender().map(|n| n.as_str()),
+                                    "/org/freedesktop/portal/desktop",
+                                    "org.freedesktop.portal.GlobalShortcuts",
+                                    "Activated",
+                                    &(&session, "ask", 0u64, none),
+                                )
+                                .await;
+                        }
                     }
                     None => {
                         let _ = conn.reply(&header, &()).await;
@@ -1284,6 +1402,95 @@ mod tests {
         drop(keep);
         let got = calls.lock().unwrap().clone();
         Some(got)
+    }
+
+    type Fired = (Option<Command>, Vec<BTreeMap<String, String>>, Option<String>);
+
+    async fn bind_answered(desktop: Desktop, reply: BindReply) -> Option<Fired> {
+        let bus = PrivateBus::start()?;
+        let _calls = fake_shortcuts_portal_with(&bus, reply).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let (chans, mut keep) = channels(sample());
+        let labels: std::sync::Arc<Mutex<Vec<BTreeMap<String, String>>>> = Default::default();
+        let seen = labels.clone();
+        let bound_to = move |l: BTreeMap<String, String>| seen.lock().unwrap().push(l);
+        let no_store = |_: &[Shortcut]| anyhow::Ok(());
+        let run =
+            tokio::spawn(shortcuts_loop(portal, desktop, no_store, bound_to, |_| {}, STALL, chans));
+        let fired = tokio::time::timeout(STALL * 10, keep.0.recv()).await.ok().flatten();
+        let failed = if run.is_finished() {
+            run.await.ok().and_then(|r| r.err()).map(|e| format!("{e:#}"))
+        } else {
+            run.abort();
+            None
+        };
+        let got = labels.lock().unwrap().clone();
+        Some((fired, got, failed))
+    }
+
+    #[tokio::test]
+    async fn keys_gnome_48_bound_but_answered_as_failed_still_fire() {
+        for garbage in [2, 1, 7] {
+            let Some((fired, labels, failed)) =
+                bind_answered(Desktop::Gnome, BindReply::Gnome48(garbage)).await
+            else {
+                eprintln!("skipped: dbus-daemon is not installed");
+                return;
+            };
+            assert_eq!(fired, Some(Command::Ask), "code {garbage}, failed: {failed:?}");
+            assert_eq!(labels.len(), 1, "code {garbage}: {labels:?}");
+            assert_eq!(labels[0]["ask"], crate::i18n::accel_label("Press <Control><Alt>space"));
+            assert!(failed.is_none(), "code {garbage}: {failed:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_notice_for_another_session_does_not_count_as_bound() {
+        let Some((fired, labels, failed)) = bind_answered(Desktop::Gnome, BindReply::Foreign).await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(fired, None);
+        assert!(labels.is_empty(), "{labels:?}");
+        assert!(failed.is_some(), "another session's notice was taken as ours");
+    }
+
+    #[tokio::test]
+    async fn a_failed_answer_without_a_change_notice_stays_a_failure() {
+        let Some((fired, labels, failed)) = bind_answered(Desktop::Gnome, BindReply::Refused).await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(fired, None);
+        assert!(labels.is_empty(), "{labels:?}");
+        assert!(failed.is_some(), "the loop kept running after a refusal");
+    }
+
+    #[tokio::test]
+    async fn only_gnome_reads_a_failed_answer_after_a_change_notice_as_bound() {
+        let Some((fired, labels, failed)) =
+            bind_answered(Desktop::Kde, BindReply::Gnome48(2)).await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert_eq!(fired, None);
+        assert!(labels.is_empty(), "{labels:?}");
+        assert!(failed.is_some(), "KDE took a failed answer as bound");
+    }
+
+    #[tokio::test]
+    async fn a_granted_binding_fires_without_the_gnome_48_path() {
+        let Some((_, labels, failed)) = bind_answered(Desktop::Gnome, BindReply::Granted).await
+        else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert!(failed.is_none(), "{failed:?}");
+        assert_eq!(labels.len(), 1, "{labels:?}");
+        assert!(labels[0].contains_key("ask"), "{labels:?}");
     }
 
     fn bound(calls: &[String]) -> Vec<&str> {
