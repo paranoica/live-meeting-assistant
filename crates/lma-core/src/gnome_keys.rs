@@ -17,11 +17,24 @@ fn path_for(id: &str) -> String {
     format!("{ROOT}/lma-{id}/")
 }
 
+fn cli(exe: Option<&std::path::Path>) -> String {
+    let found = exe.and_then(|p| {
+        let bin = if p.file_name()? == "lma" { p.to_path_buf() } else { p.with_file_name("lma") };
+        bin.is_file().then(|| bin.to_str().map(str::to_owned)).flatten()
+    });
+    found.unwrap_or_else(|| "lma".to_owned())
+}
+
+fn quoted(bin: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+".contains(c);
+    if !bin.is_empty() && bin.chars().all(plain) {
+        return bin.to_owned();
+    }
+    format!("'{}'", bin.replace('\'', "'\\''"))
+}
+
 pub fn entries(cfg: &Config) -> Vec<Entry> {
-    let bin = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.to_str().map(str::to_owned))
-        .unwrap_or_else(|| "lma".to_owned());
+    let bin = quoted(&cli(std::env::current_exe().ok().as_deref()));
     crate::app::shortcuts(&cfg.hotkeys)
         .into_iter()
         .map(|s| Entry {
@@ -146,16 +159,34 @@ fn gget(schema: &str, key: &str) -> anyhow::Result<String> {
 
 pub fn apply(cfg: &Config) -> anyhow::Result<Vec<Entry>> {
     let entries = entries(cfg);
-    for e in &entries {
-        let sub = format!("{SUB}:{}", e.path);
-        gset(&sub, "name", &gvar_str(&e.name))?;
-        gset(&sub, "command", &gvar_str(&e.command))?;
-        gset(&sub, "binding", &gvar_str(&e.accel))?;
-    }
     let current = parse_list(&gget(BASE, "custom-keybindings")?);
-    let ours: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-    gset(BASE, "custom-keybindings", &gvar_list(&merge(&current, &ours)))?;
+    write(&entries, &current, false, gset)?;
     Ok(entries)
+}
+
+pub fn refresh(cfg: &Config) -> anyhow::Result<Vec<Entry>> {
+    let entries = entries(cfg);
+    let current = parse_list(&gget(BASE, "custom-keybindings")?);
+    write(&entries, &current, true, gset)?;
+    Ok(entries)
+}
+
+fn write(
+    entries: &[Entry],
+    current: &[String],
+    keep_bindings: bool,
+    mut set: impl FnMut(&str, &str, &str) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    for e in entries {
+        let sub = format!("{SUB}:{}", e.path);
+        set(&sub, "name", &gvar_str(&e.name))?;
+        set(&sub, "command", &gvar_str(&e.command))?;
+        if !keep_bindings || !current.contains(&e.path) {
+            set(&sub, "binding", &gvar_str(&e.accel))?;
+        }
+    }
+    let ours: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    set(BASE, "custom-keybindings", &gvar_list(&merge(current, &ours)))
 }
 
 pub fn clear(cfg: &Config) -> anyhow::Result<usize> {
@@ -181,7 +212,7 @@ pub fn changed_keybinding_id(line: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-fn labels_from_gnome(
+pub fn labels(
     h: &crate::config::HotkeyConfig,
 ) -> std::collections::BTreeMap<String, String> {
     crate::app::shortcuts(h)
@@ -211,7 +242,7 @@ pub fn watch(
         let Some(out) = child.stdout.take() else { return };
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             if changed_keybinding_id(&line).is_some() {
-                on_change(labels_from_gnome(&h));
+                on_change(labels(&h));
             }
         }
     });
@@ -234,6 +265,98 @@ mod tests {
             let action = e.command.rsplit(' ').next().expect("an action word");
             assert!(crate::control::Command::parse(action).is_some(), "{}", e.command);
         }
+    }
+
+    fn bin_dir(name: &str, files: &[&str]) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("lma-keys-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for f in files {
+            std::fs::write(d.join(f), b"").unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn shortcuts_written_by_the_desktop_app_call_the_cli_beside_it() {
+        let d = bin_dir("beside", &["lma-desktop", "lma"]);
+        let got = cli(Some(&d.join("lma-desktop")));
+        assert_eq!(got, d.join("lma").to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn shortcuts_written_by_the_cli_call_the_cli_itself() {
+        let d = bin_dir("itself", &["lma"]);
+        assert_eq!(cli(Some(&d.join("lma"))), d.join("lma").to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn without_a_cli_beside_the_app_shortcuts_call_lma_from_path() {
+        let d = bin_dir("alone", &["lma-desktop"]);
+        assert_eq!(cli(Some(&d.join("lma-desktop"))), "lma");
+        assert_eq!(cli(None), "lma");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn entry(id: &str) -> Entry {
+        Entry {
+            path: path_for(id),
+            name: format!("LMA: {id}"),
+            command: format!("/usr/bin/lma {id}"),
+            accel: format!("<Control><Alt>{id}"),
+        }
+    }
+
+    fn written(current: &[String], keep_bindings: bool) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let entries = [entry("ask"), entry("solve")];
+        write(&entries, current, keep_bindings, |schema, key, value| {
+            out.push((schema.to_owned(), key.to_owned(), value.to_owned()));
+            Ok(())
+        })
+        .unwrap();
+        out
+    }
+
+    #[test]
+    fn a_refresh_rewrites_names_and_commands_but_keeps_the_users_keys() {
+        let foreign = format!("{ROOT}/custom0/");
+        let current = [foreign.clone(), path_for("ask")];
+        let out = written(&current, true);
+        let ask = format!("{SUB}:{}", path_for("ask"));
+        let solve = format!("{SUB}:{}", path_for("solve"));
+        let has = |schema: &str, key: &str| out.iter().any(|(s, k, _)| s == schema && k == key);
+        assert!(has(&ask, "name") && has(&ask, "command"), "{out:?}");
+        assert!(!has(&ask, "binding"), "the user's key for ask is overwritten: {out:?}");
+        assert!(has(&solve, "binding"), "a new action gets its key: {out:?}");
+        let list = &out.last().unwrap();
+        assert_eq!((list.0.as_str(), list.1.as_str()), (BASE, "custom-keybindings"));
+        assert_eq!(
+            list.2,
+            gvar_list(&[foreign, path_for("ask"), path_for("solve")]),
+            "foreign entries stay and every action is listed"
+        );
+    }
+
+    #[test]
+    fn a_setup_writes_every_key() {
+        let out = written(&[path_for("ask")], false);
+        for id in ["ask", "solve"] {
+            let sub = format!("{SUB}:{}", path_for(id));
+            let binding = out.iter().find(|(s, k, _)| *s == sub && k == "binding");
+            assert_eq!(binding.map(|b| b.2.clone()), Some(gvar_str(&format!("<Control><Alt>{id}"))));
+        }
+    }
+
+    #[test]
+    fn a_cli_path_with_spaces_or_quotes_stays_one_shell_word() {
+        assert_eq!(quoted("/usr/bin/lma"), "/usr/bin/lma");
+        assert_eq!(quoted("lma"), "lma");
+        assert_eq!(quoted("/home/u/My Apps/lma"), "'/home/u/My Apps/lma'");
+        assert_eq!(quoted("/home/u/it's/lma"), "'/home/u/it'\\''s/lma'");
+        assert_eq!(quoted("/tmp/$HOME/lma"), "'/tmp/$HOME/lma'");
     }
 
     #[test]

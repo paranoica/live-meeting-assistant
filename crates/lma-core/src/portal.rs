@@ -215,6 +215,10 @@ fn worth_retrying(e: &ashpd::Error) -> bool {
     }
 }
 
+pub fn missing(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<ashpd::Error>(), Some(ashpd::Error::PortalNotFound(_)))
+}
+
 pub fn denied(e: &anyhow::Error) -> bool {
     matches!(
         e.downcast_ref::<ashpd::Error>(),
@@ -742,6 +746,7 @@ mod tests {
         Never,
         Fail(std::time::Duration),
         Refuse(&'static str, std::time::Duration),
+        NoSuchInterface,
     }
 
     const PORTAL_FAILED: &str = "org.freedesktop.portal.Error.Failed";
@@ -793,6 +798,8 @@ mod tests {
                     let member = header.member().map(|m| m.to_string()).unwrap_or_default();
                     let interface = if member == "GetAll" {
                         msg.body().deserialize::<String>().unwrap_or_default()
+                    } else if member == "Get" {
+                        msg.body().deserialize::<(String, String)>().unwrap_or_default().0
                     } else {
                         header.interface().map(|i| i.to_string()).unwrap_or_default()
                     };
@@ -812,6 +819,11 @@ mod tests {
                                 tokio::time::sleep(delay).await;
                                 let _ = conn.reply_error(&msg.header(), name, &"refused").await;
                             });
+                        }
+                        Answer::NoSuchInterface => {
+                            let name = "org.freedesktop.DBus.Error.InvalidArgs";
+                            let text = format!("No such interface \u{201c}{interface}\u{201d}");
+                            let _ = conn.reply_error(&msg.header(), name, &text).await;
                         }
                         Answer::Fail(delay) => {
                             tokio::spawn(async move {
@@ -1223,6 +1235,46 @@ mod tests {
         Gnome48(u32),
         Foreign,
         Refused,
+    }
+
+    async fn shortcuts_failure(answer: fn(&str, &str) -> Answer) -> Option<anyhow::Error> {
+        let bus = PrivateBus::start()?;
+        let _calls = bus.fake_portal(answer).await;
+        let portal = Portal::start(bus.connect().await, STALL);
+        let (chans, _keep) = channels(sample());
+        let no_store = |_: &[Shortcut]| anyhow::Ok(());
+        let run = shortcuts_loop(portal, Desktop::Gnome, no_store, |_| {}, |_| {}, STALL, chans);
+        let out = tokio::time::timeout(STALL * 10, run).await.expect("the loop gave up in time");
+        Some(out.expect_err("no shortcuts portal to bind with"))
+    }
+
+    #[tokio::test]
+    async fn a_desktop_without_the_shortcuts_portal_reads_as_missing() {
+        let answer = |member: &str, interface: &str| {
+            if member.starts_with("Get") && interface == "org.freedesktop.portal.GlobalShortcuts" {
+                Answer::NoSuchInterface
+            } else {
+                NOW
+            }
+        };
+        let Some(e) = shortcuts_failure(answer).await else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert!(missing(&e), "{e:#}");
+        assert!(!denied(&e), "{e:#}");
+    }
+
+    #[tokio::test]
+    async fn a_shortcuts_portal_that_fails_is_not_missing() {
+        let answer = |member: &str, _: &str| {
+            if member == "CreateSession" { Answer::Fail(std::time::Duration::ZERO) } else { NOW }
+        };
+        let Some(e) = shortcuts_failure(answer).await else {
+            eprintln!("skipped: dbus-daemon is not installed");
+            return;
+        };
+        assert!(!missing(&e), "{e:#}");
     }
 
     async fn fake_shortcuts_portal(bus: &PrivateBus) -> std::sync::Arc<Mutex<Vec<String>>> {

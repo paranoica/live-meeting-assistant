@@ -246,8 +246,9 @@ lma quit                 # or Ctrl+C
 Hotkeys come from the GlobalShortcuts portal: on the first `lma run` GNOME shows an
 **Add Keyboard Shortcuts** dialog; press **Add** (you can change the keys there, and the panel
 shows the keys GNOME actually bound). GNOME remembers the choice and asks again only when the
-list changes. While that dialog waits, the panel says so. If the portal is not available, bind
-GNOME custom shortcuts (Settings → Keyboard) to the commands above.
+list changes. While that dialog waits, the panel says so. Where GNOME has no such portal
+(Ubuntu 24.04), the app adds the keys to GNOME's own custom shortcuts (Settings → Keyboard), each
+running one of the commands above; once a portal holds the keys, those entries are removed.
 
 To start with the desktop session instead of by hand, install the user units from
 `apps/lma-desktop/systemd/` (they assume the repository in `~/projects/live-meeting-assistant`):

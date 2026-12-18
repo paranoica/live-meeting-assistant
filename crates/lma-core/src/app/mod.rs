@@ -194,22 +194,44 @@ pub async fn core(
         let labels = hub.clone();
         let (configure_tx, configure_rx) = mpsc::channel(1);
         keys_tx = Some(configure_tx);
+        let keys_cfg = cfg.clone();
         tokio::spawn(async move {
             let notes = labels.clone();
             let failed = labels.clone();
-            let bound = move |map| labels.set_hotkeys(map);
-            let (waiting_note, denied_note, failed_note) =
-                hotkey_notes(crate::desktop::Desktop::current());
+            let desktop = crate::desktop::Desktop::current();
+            let gnome = desktop == crate::desktop::Desktop::Gnome;
+            let ours = keys_cfg.clone();
+            let dropped = AtomicBool::new(false);
+            let bound = move |map: BTreeMap<String, String>| {
+                if gnome && !map.is_empty() && !dropped.swap(true, Ordering::Relaxed) {
+                    let ours = ours.clone();
+                    tokio::task::spawn_blocking(move || drop_gnome_fallback(&ours));
+                }
+                labels.set_hotkeys(map)
+            };
+            let (waiting_note, denied_note, failed_note) = hotkey_notes(desktop);
             let waiting = move |on: bool| notes.hotkeys_note(on.then_some(waiting_note));
-            if let Err(e) =
+            let Err(e) =
                 portal::run_shortcuts(conn, bound, waiting, tx, configure_rx, wish_rx).await
-            {
-                tracing::warn!(
-                    "global shortcuts unavailable ({e:#}); bind a desktop shortcut to `lma ask`"
-                );
-                let note = if portal::denied(&e) { denied_note } else { failed_note };
-                failed.hotkeys_note(Some(note));
+            else {
+                return;
+            };
+            if gnome && portal::missing(&e) {
+                let hub = failed.clone();
+                match tokio::task::spawn_blocking(move || gnome_fallback(&keys_cfg, hub)).await {
+                    Ok(Ok(())) => {
+                        tracing::info!("no global shortcuts portal: hotkeys set in GNOME settings");
+                        return;
+                    }
+                    Ok(Err(fallback)) => tracing::warn!("GNOME shortcuts: {fallback:#}"),
+                    Err(fallback) => tracing::warn!("GNOME shortcuts: {fallback}"),
+                }
             }
+            tracing::warn!(
+                "global shortcuts unavailable ({e:#}); bind a desktop shortcut to `lma ask`"
+            );
+            let note = if portal::denied(&e) { denied_note } else { failed_note };
+            failed.hotkeys_note(Some(note));
         });
     }
 
@@ -523,6 +545,23 @@ const HOTKEYS_DENIED_ANY: &str =
     "Хоткеи не привязаны: запрос сочетаний отклонён, перезапустите приложение и подтвердите его";
 const HOTKEYS_FAILED_ANY: &str =
     "Хоткеи не работают: портал рабочего стола их не держит, подробности в журнале";
+
+fn gnome_fallback(cfg: &Config, hub: Hub) -> anyhow::Result<()> {
+    crate::gnome_keys::refresh(cfg)?;
+    hub.set_hotkeys(crate::gnome_keys::labels(&cfg.hotkeys));
+    crate::gnome_keys::watch(cfg.hotkeys.clone(), move |map| hub.set_hotkeys(map));
+    Ok(())
+}
+
+fn drop_gnome_fallback(cfg: &Config) {
+    if !crate::gnome_keys::installed() {
+        return;
+    }
+    match crate::gnome_keys::clear(cfg) {
+        Ok(n) => tracing::info!("the portal holds the hotkeys: removed {n} GNOME shortcut(s)"),
+        Err(e) => tracing::warn!("GNOME shortcuts left in place: {e:#}"),
+    }
+}
 
 fn hotkey_notes(desktop: crate::desktop::Desktop) -> (&'static str, &'static str, &'static str) {
     if desktop == crate::desktop::Desktop::Gnome {
