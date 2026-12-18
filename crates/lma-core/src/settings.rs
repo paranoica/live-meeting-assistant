@@ -10,6 +10,7 @@ use crate::config::{AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, Confi
 pub struct Settings {
     pub language: Option<String>,
     pub subtitle_lines: Option<usize>,
+    pub fewer_effects: Option<bool>,
 
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
@@ -191,6 +192,7 @@ impl Settings {
         }
         set(&mut cfg.overlay.language, self.language.as_ref());
         set(&mut cfg.overlay.subtitle_lines, self.subtitle_lines.as_ref());
+        set(&mut cfg.overlay.fewer_effects, self.fewer_effects.as_ref());
         set(&mut cfg.overlay.pos_x, self.overlay_x.as_ref());
         set(&mut cfg.overlay.pos_y, self.overlay_y.as_ref());
         set(&mut cfg.overlay.width, self.overlay_width.as_ref());
@@ -315,9 +317,11 @@ mod tests {
             source: Some(AudioSource::System),
             show_drafts: Some(false),
             wait_for: Some(WaitFor::Speculate),
+            fewer_effects: Some(true),
             ..Settings::default()
         };
         s.apply(&mut cfg);
+        assert!(cfg.overlay.fewer_effects && !base.overlay.fewer_effects);
         assert_eq!(cfg.overlay.language, "en");
         assert_eq!((cfg.llm.context_secs, cfg.llm.remember), (60, false));
         assert_eq!(cfg.llm.answer_format, AnswerFormat::Natural);

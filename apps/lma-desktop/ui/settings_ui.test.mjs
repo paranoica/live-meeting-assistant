@@ -322,4 +322,20 @@ function russianLeft(doc, root) {
   assert.ok(linux.doc.querySelector("[data-setup-checks] [data-perm] [data-grant]"), "Linux keeps the Grant button");
 }
 
+{
+  const { w, doc, posted } = page();
+  const sw = () => doc.querySelector("[data-set=fewer_effects]");
+  assert.ok(sw(), "the general pane has a fewer effects switch");
+  w.__lmaSettings.load({ fewer_effects: true });
+  assert.equal(sw().checked, true, "a stored choice is shown");
+  w.__lmaSettings.load({ fewer_effects: false });
+  assert.equal(sw().checked, false);
+  posted.length = 0;
+  sw().click();
+  await new Promise((r) => setTimeout(r, 300));
+  const saves = posted.filter((m) => m.op === "save");
+  assert.ok(saves.length, "flipping it saves");
+  assert.equal(saves.at(-1).settings.fewer_effects, true);
+}
+
 console.log("settings ui: ok");

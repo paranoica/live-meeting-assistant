@@ -251,6 +251,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "rag": cfg.llm.rag,
         "embed_model": cfg.llm.embed_model,
         "remember": cfg.llm.remember,
+        "fewer_effects": cfg.overlay.fewer_effects,
         "save_sessions": cfg.session.save,
         "record_sound": cfg.session.sound,
         "engine": cfg.stt.engine,
@@ -366,6 +367,9 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     }
     if let Some(b) = v.get("remember").and_then(Value::as_bool) {
         s.remember = (b != base.llm.remember).then_some(b);
+    }
+    if let Some(b) = v.get("fewer_effects").and_then(Value::as_bool) {
+        s.fewer_effects = (b != base.overlay.fewer_effects).then_some(b);
     }
     if let Some(b) = v.get("save_sessions").and_then(Value::as_bool) {
         s.save_sessions = (b != base.session.save).then_some(b);
@@ -862,6 +866,7 @@ mod tests {
             "rag": !base.llm.rag,
             "embed_model": "mxbai-embed-large",
             "remember": !base.llm.remember,
+            "fewer_effects": !base.overlay.fewer_effects,
             "save_sessions": !base.session.save,
             "record_sound": !base.session.sound,
         })
@@ -879,6 +884,7 @@ mod tests {
         assert_eq!(s.rag, Some(!base.llm.rag));
         assert_eq!(s.embed_model.as_deref(), Some("mxbai-embed-large"));
         assert_eq!(s.remember, Some(!base.llm.remember));
+        assert_eq!(s.fewer_effects, Some(!base.overlay.fewer_effects));
         assert_eq!(s.save_sessions, Some(!base.session.save));
         assert_eq!(s.record_sound, Some(!base.session.sound));
 
@@ -895,6 +901,7 @@ mod tests {
             "rag": base.llm.rag,
             "embed_model": base.llm.embed_model,
             "remember": base.llm.remember,
+            "fewer_effects": base.overlay.fewer_effects,
             "save_sessions": base.session.save,
             "record_sound": base.session.sound,
         })

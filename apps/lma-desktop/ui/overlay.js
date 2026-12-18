@@ -527,8 +527,22 @@
     });
     list.forEach(function (b, i) { if (boxed[i]) b.classList.add("boxed"); });
   }
-  var reduceMotion = false;
-  try { reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+  var prefersReduced = false, autoLow = false, userEffects = window.__lmaFewerEffects !== true;
+  var reduceMotion = false, motionQuery = null;
+  try { motionQuery = matchMedia("(prefers-reduced-motion: reduce)"); prefersReduced = !!motionQuery.matches; } catch (e) {}
+  function applyEffects() {
+    var root = document.documentElement;
+    reduceMotion = prefersReduced || !userEffects;
+    root.classList.toggle("calm", reduceMotion);
+    if (reduceMotion || autoLow) root.dataset.perf = "low";
+    else delete root.dataset.perf;
+  }
+  function effects(on) { userEffects = !!on; applyEffects(); }
+  applyEffects();
+  if (motionQuery) {
+    var onMotion = function (e) { prefersReduced = !!e.matches; applyEffects(); };
+    try { motionQuery.addEventListener("change", onMotion); } catch (e) { try { motionQuery.addListener(onMotion); } catch (e2) {} }
+  }
   function am(k) {
     var s = (window.__anim || ""), parts = s.trim().split(/\s+/);
     for (var i = 0; i < parts.length; i++) {
@@ -1206,7 +1220,7 @@
     keep = nn; renderSubs(); updateEmpty();
   }
   setReadMode(readMode);
-  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang, stealth: stealthProbe, read: setReadMode, readNext: nextReadMode };
+  window.__lma = { apply: apply, focus: focusMode, view: view, geom: geom, nudge: nudge, subs: setSubs, ask: openQ, lang: setLang, stealth: stealthProbe, read: setReadMode, readNext: nextReadMode, effects: effects };
 
   var warmup = !!window.__warmup, booting = false, bootCur = 0, bootTarget = 0, bootRaf = null;
   function bootTick() {
@@ -1308,7 +1322,6 @@
   setInterval(tick, 1000);
 
   (function perfWatch() {
-    if (reduceMotion) { document.documentElement.dataset.perf = "low"; return; }
     var samples = [], last = 0, until = 0;
     function step(t) {
       if (!until) { until = t + 1300; last = t; requestAnimationFrame(step); return; }
@@ -1317,7 +1330,8 @@
       if (t < until) { requestAnimationFrame(step); return; }
       samples.sort(function (a, b) { return a - b; });
       if (samples.length >= 8 && samples[samples.length >> 1] > 28) {
-        document.documentElement.dataset.perf = "low";
+        autoLow = true;
+        applyEffects();
       }
     }
     requestAnimationFrame(step);

@@ -246,6 +246,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
           <div class="li"><div class="ld"><div class="t">Строк субтитров<span class="help" data-tip="Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.">?</span></div></div><div class="ct"><div class="seg" data-set="subtitle_lines"><button aria-pressed="false">0</button><button aria-pressed="false">1</button><button aria-pressed="true">2</button><button aria-pressed="false">3</button><button aria-pressed="false">4</button></div></div></div>
           <div class="li"><div class="ld"><div class="t">Панель<span class="help" data-tip="Ширина карточки ответов в пикселях. В режиме фокуса тяните за правый край или жмите +/-. Кнопка возвращает панель в центр сверху.">?</span></div></div><div class="ct"><input type="range" class="wrange" data-range="overlay_width" min="600" max="2000" step="10"><span class="wval" data-wval></span><button class="iconbtn" data-geom-center><span class="ic" data-i="center"></span></button></div></div>
           <div class="li" data-monitor-row hidden><div class="ld"><div class="t">Монитор<span class="help" data-tip="На каком мониторе показывать оверлей. Доступно, если мониторов несколько.">?</span></div></div><div class="ct"><select data-sel="overlay_monitor"></select></div></div>
+          <div class="li tap" data-sw><div class="ld"><div class="t">Меньше эффектов<span class="help" data-tip="Выключает анимации оверлея. Для слабого компьютера и удалённого рабочего стола.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="fewer_effects"><span class="tr"></span><span class="kn"></span></label></div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Источник звука<span class="help" data-tip="Что распознавать: звук собеседника, ваш микрофон или оба.">?</span></div></div><div class="ct"><select class="sel" data-set="source"><option>Только микрофон</option><option>Созвон и микрофон</option><option selected>Только звук созвона</option></select></div></div>
@@ -478,7 +479,7 @@ var DICT={
   "Язык интерфейса":"Interface language","Строк субтитров":"Subtitle lines","Источник звука":"Audio source",
   "Панель":"Panel",
   "Двигать панель":"Move panel","Менять ширину":"Change width","Монитор":"Monitor","На следующий монитор":"To next monitor",
-  "Глубина контекста":"Context depth","Помнить предыдущие вопросы":"Remember previous questions",
+  "Глубина контекста":"Context depth","Меньше эффектов":"Fewer effects","Помнить предыдущие вопросы":"Remember previous questions",
   "Окно подсказки":"Hint window","Минимум фраз":"Minimum phrases",
   "30 секунд":"30 seconds","1 минута":"1 minute","2 минуты":"2 minutes","3 минуты":"3 minutes","5 минут":"5 minutes",
   "Сколько последних секунд разговора берёт простая подсказка (Ctrl+Alt+Space), когда сама ищет последний вопрос.":"How many of the last seconds of the call a plain hint (Ctrl+Alt+Space) scans when it looks for the last question on its own.",
@@ -554,6 +555,7 @@ var TIP={
   "На каком мониторе показывать оверлей. Доступно, если мониторов несколько.":"Which monitor shows the overlay. Available when there is more than one.",
   "Что распознавать: звук собеседника, ваш микрофон или оба.":"Which audio to transcribe: the call, your mic, or both.",
   "Сколько недавнего разговора уходит в ИИ при запросе ответа. Меньше значит быстрее и дешевле.":"How much recent conversation goes to the AI with each request. Less is faster and cheaper.",
+  "Выключает анимации оверлея. Для слабого компьютера и удалённого рабочего стола.":"Turns off the overlay animations. For a slow computer or a remote desktop.",
   "Прошлые вопросы и ответы остаются контекстом, пока вы не начнете новый разговор.":"Past questions and answers stay in context until you start a new conversation.",
   "ИИ видит снимок экрана вместе с разговором, удобно для задач с кодом.":"The AI also sees a screenshot of your screen, useful for coding tasks.",
   "По умолчанию снимок экрана уходит только в «Решить». Включите, если хотите, чтобы ИИ видел экран и в подсказках — это медленнее.":"By default the screenshot goes only to Solve. Enable it if you want the AI to see the screen in hints too — this is slower.",
@@ -725,7 +727,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     var hw=q('[data-set=hint_window_secs]'); if(hw&&d.hint_window_secs!=null){setDrop(hw,HW_IDX[d.hint_window_secs]!=null?HW_IDX[d.hint_window_secs]:2);}
     var hs=q('[data-set=hint_window_min_segments]'); if(hs&&d.hint_window_min_segments!=null){setSeg(hs,Math.max(0,Math.min(4,(d.hint_window_min_segments|0)-1)));}
     var ms=q('[data-set=max_screenshots]'); if(ms&&d.max_screenshots!=null){setSeg(ms,Math.max(0,Math.min(4,(d.max_screenshots|0)-1)));}
-    ["screenshot","screenshot_on_hint","rag","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
     var em=q('[data-set=embed_model]'); if(em&&d.embed_model!=null){em.value=d.embed_model;}
     var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
     var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
@@ -829,7 +831,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     if(touched.hint_window_secs){var hw=q('[data-set=hint_window_secs]'); if(hw&&hw.selectedIndex>=0)o.hint_window_secs=IDX_HW[hw.selectedIndex];}
     if(touched.hint_window_min_segments){var hs=q('[data-set=hint_window_min_segments]'); if(hs)o.hint_window_min_segments=Math.max(0,segIdx(hs))+1;}
     if(touched.max_screenshots){var ms=q('[data-set=max_screenshots]'); if(ms)o.max_screenshots=Math.max(0,segIdx(ms))+1;}
-    ["screenshot","screenshot_on_hint","rag","remember","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
     if(touched.embed_model){var em=q('[data-set=embed_model]'); if(em)o.embed_model=em.value.trim();}
     if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
     if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
@@ -1156,7 +1158,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     inp.addEventListener("keydown",function(e){if(e.key==="Enter")done(true);else if(e.key==="Escape")done(false);});
     inp.addEventListener("blur",function(){done(false);});
   });
-  ["screenshot","screenshot_on_hint","rag","remember","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
+  ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   var emEl=q('[data-set=embed_model]'); if(emEl)emEl.addEventListener("input",function(){if(loading)return;touched.embed_model=true;push();});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"],['[data-set=hint_window_min_segments]',"hint_window_min_segments"],['[data-set=max_screenshots]',"max_screenshots"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"],['[data-set=hint_window_secs]',"hint_window_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});

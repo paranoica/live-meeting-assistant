@@ -423,6 +423,8 @@ pub struct OverlayConfig {
 
     pub stream_fast: bool,
 
+    pub fewer_effects: bool,
+
     pub window_label: String,
 }
 
@@ -443,6 +445,7 @@ impl Default for OverlayConfig {
             stealth: true,
             language: "en".into(),
             stream_fast: false,
+            fewer_effects: false,
             window_label: String::new(),
         }
     }

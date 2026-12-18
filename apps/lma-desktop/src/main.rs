@@ -592,6 +592,7 @@ fn main() -> anyhow::Result<()> {
     let win_label = config.overlay.window_label.clone();
     let ui_lang = if config.overlay.language == "ru" { "ru" } else { "en" };
     let stream_fast = config.overlay.stream_fast;
+    let fewer_effects = config.overlay.fewer_effects;
     let stealth = config.overlay.stealth;
     let hub = Hub::new(config.overlay.subtitle_lines.max(8));
     if let Ok(v) = std::env::var("LMA_DEMO_SUBS") {
@@ -788,7 +789,7 @@ fn main() -> anyhow::Result<()> {
         let warm = app::warmup_enabled();
         format!(
             "window.__lmaLang={ui_lang:?};window.__lmaI18n={{\"ru\":{I18N_RU},\"en\":{I18N_EN}}};\
-             window.__warmup={warm};window.__streamFast={stream_fast};window.__lmaShape={shape};\
+             window.__warmup={warm};window.__streamFast={stream_fast};window.__lmaFewerEffects={fewer_effects};window.__lmaShape={shape};\
              window.__lmaOs={os:?};{cls}",
             shape = cfg!(windows),
             os = std::env::consts::OS,
@@ -944,6 +945,8 @@ fn main() -> anyhow::Result<()> {
                         let lang = s.language.as_deref().unwrap_or(&base_ui.overlay.language);
                         let code = if lang == "ru" { "ru" } else { "en" };
                         let _ = webview.evaluate_script(&format!("window.__lma.lang({code:?})"));
+                        let fewer = s.fewer_effects.unwrap_or(base_ui.overlay.fewer_effects);
+                        let _ = webview.evaluate_script(&format!("window.__lma.effects({})", !fewer));
                         let gx = s.overlay_x.unwrap_or(base_ui.overlay.pos_x);
                         let gy = s.overlay_y.unwrap_or(base_ui.overlay.pos_y);
                         let gw = s.overlay_width.unwrap_or(base_ui.overlay.width);
@@ -1011,6 +1014,10 @@ fn main() -> anyhow::Result<()> {
                 let _ = webview.evaluate_script(&view_script(opacity, zoom));
                 let _ = webview
                     .evaluate_script(&format!("window.__lma.subs({})", base_ui.overlay.subtitle_lines));
+                let _ = webview.evaluate_script(&format!(
+                    "window.__lma.effects({})",
+                    !base_ui.overlay.fewer_effects
+                ));
                 let _ = webview.evaluate_script(&geom_script(
                     base_ui.overlay.pos_x,
                     base_ui.overlay.pos_y,
