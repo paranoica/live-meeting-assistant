@@ -38,6 +38,10 @@ pub fn denied(_e: &anyhow::Error) -> bool {
     false
 }
 
+pub fn missing(_e: &anyhow::Error) -> bool {
+    false
+}
+
 pub async fn run_shortcuts(
     _connection: Portal,
     _bound_to: impl Fn(BTreeMap<String, String>),
