@@ -54,7 +54,18 @@ pub enum SettingsMsg {
     StealthTest,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BenchStep {
+    pub step: String,
+    pub frames: u32,
+    pub p50: f32,
+    pub p95: f32,
+    pub max: f32,
+    pub over33: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum OverlayMsg {
     Ready,
@@ -64,6 +75,7 @@ pub enum OverlayMsg {
     DropTurn { id: u64 },
     DropSubtitle { id: u64 },
     Command { line: String },
+    Bench { results: Vec<BenchStep> },
 }
 
 pub fn settings(body: &str) -> Result<SettingsMsg, String> {
@@ -290,6 +302,20 @@ mod tests {
         assert_eq!(
             o(json!({"op": "command", "line": "question what is TLS?"})),
             OverlayMsg::Command { line: "question what is TLS?".into() }
+        );
+        let step = json!({"step": "zoom", "frames": 180, "p50": 16.7, "p95": 18.2, "max": 41.0, "over33": 1});
+        assert_eq!(
+            o(json!({"op": "bench", "results": [step]})),
+            OverlayMsg::Bench {
+                results: vec![BenchStep {
+                    step: "zoom".into(),
+                    frames: 180,
+                    p50: 16.7,
+                    p95: 18.2,
+                    max: 41.0,
+                    over33: 1,
+                }]
+            }
         );
     }
 

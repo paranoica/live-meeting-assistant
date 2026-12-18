@@ -31,6 +31,7 @@ type Rect = (i32, i32, i32, i32);
 type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
 
 const OVERLAY_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/overlay.html"));
+const UI_BENCH: &str = include_str!("../ui/bench.js");
 const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
 const I18N_RU: &str = include_str!("../ui/i18n/ru.json");
 const I18N_EN: &str = include_str!("../ui/i18n/en.json");
@@ -782,6 +783,13 @@ fn main() -> anyhow::Result<()> {
             }
             None => eprintln!("lma-desktop: overlay sent an unknown command"),
         },
+        Ok(OverlayMsg::Bench { results }) if cfg!(debug_assertions) => {
+            for r in results {
+                println!("{}", serde_json::to_string(&r).unwrap_or_default());
+            }
+            let _ = ready_proxy.send_event(UserEvent::QuitRequested);
+        }
+        Ok(OverlayMsg::Bench { .. }) => {}
         Err(e) => eprintln!("lma-desktop: overlay {e}"),
     };
 
@@ -794,7 +802,11 @@ fn main() -> anyhow::Result<()> {
             shape = cfg!(windows),
             os = std::env::consts::OS,
             cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
-        )
+        ) + if cfg!(debug_assertions) && std::env::var_os("LMA_UI_BENCH").is_some() {
+            UI_BENCH
+        } else {
+            ""
+        }
     };
     #[cfg(target_os = "linux")]
     let webview = {
