@@ -49,7 +49,10 @@ in `../lib/lma`) are found without `LD_LIBRARY_PATH`.
 
 Packages are built in Docker: `apps/lma-desktop/packaging/linux/build.sh deb` makes one `.deb`
 on Ubuntu 24.04 that installs on Ubuntu 24.04 and 26.04 and Debian 13, and `build.sh rpm` makes
-the Fedora `.rpm`. Both land in `target/packages`.
+the Fedora `.rpm`. Both land in `target/packages`. The Windows installer comes from
+`apps/lma-desktop/packaging/windows/build.sh`: it cross-builds with `cargo xwin` and packs a
+per-user NSIS setup (no admin rights, WebView2 installed if missing) into the same folder. It is
+not code-signed, so SmartScreen warns on first run.
 
 Then, once per user:
 
