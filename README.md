@@ -47,6 +47,10 @@ The tao + wry shell (overlay + settings windows) is `apps/lma-desktop`; build it
 carries the same rpath (`$ORIGIN:$ORIGIN/../lib/lma`), so the two shared libraries beside it (or
 in `../lib/lma`) are found without `LD_LIBRARY_PATH`.
 
+Packages are built in Docker: `apps/lma-desktop/packaging/linux/build.sh deb` makes one `.deb`
+on Ubuntu 24.04 that installs on Ubuntu 24.04 and 26.04 and Debian 13, and `build.sh rpm` makes
+the Fedora `.rpm`. Both land in `target/packages`.
+
 Then, once per user:
 
 ```sh
