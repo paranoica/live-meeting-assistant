@@ -343,6 +343,12 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
+Overlay smoothness: a debug build started with `LMA_UI_BENCH=1` (for example
+`LMA_UI_BENCH=1 apps/lma-desktop/run.sh --config test.toml`, with `[hotkeys] portal = false` in
+the test config) plays scripted scenes in the real overlay, prints frame-time p50, p95 and the
+longest frame per scene as JSON lines and quits. On a 60 Hz screen every scene should keep p95
+under 33 ms.
+
 ## Licence
 
 MIT, see `LICENSE`.
