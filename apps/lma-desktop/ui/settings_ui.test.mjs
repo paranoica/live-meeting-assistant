@@ -308,4 +308,18 @@ function russianLeft(doc, root) {
   assert.equal(early.doc.querySelectorAll("[data-setup-models] i").length, 1, "loading the same language again leaves the rows alone");
 }
 
+{
+  const win = page("setup");
+  win.w.__lmaSettings.setup({
+    models: [],
+    checks: [{ ru: "Ollama", en: "Ollama", ok: false }],
+    grant: false,
+  });
+  assert.equal(win.doc.querySelector("[data-setup-checks] [data-perm]"), null, "no screenshot permission row where the system grants nothing");
+  assert.equal(win.doc.querySelectorAll("[data-setup-checks] .srow").length, 1, "the checks themselves are still listed");
+  const linux = page("setup");
+  linux.w.__lmaSettings.setup({ models: [], checks: [{ ru: "Портал", en: "Portal", ok: true }], grant: true });
+  assert.ok(linux.doc.querySelector("[data-setup-checks] [data-perm] [data-grant]"), "Linux keeps the Grant button");
+}
+
 console.log("settings ui: ok");

@@ -545,12 +545,32 @@ fn local_addr(root: &str) -> Option<String> {
     matches!(host, "127.0.0.1" | "localhost" | "[::1]").then(|| addr.to_owned())
 }
 
-fn find_ollama() -> Option<std::path::PathBuf> {
-    let mut dirs: Vec<std::path::PathBuf> =
+pub(crate) fn find_ollama() -> Option<std::path::PathBuf> {
+    let path: Vec<std::path::PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend(lma_platform::paths::Paths::current().user_bin());
+    let places = ollama_places(
+        path,
+        lma_platform::paths::Paths::current().user_bin(),
+        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from),
+        cfg!(windows),
+    );
+    places.into_iter().find(|p| p.is_file())
+}
+
+fn ollama_places(
+    path: Vec<std::path::PathBuf>,
+    user_bin: Option<std::path::PathBuf>,
+    local_app_data: Option<std::path::PathBuf>,
+    windows: bool,
+) -> Vec<std::path::PathBuf> {
+    let mut dirs = path;
+    if windows {
+        dirs.extend(local_app_data.map(|d| d.join("Programs").join("Ollama")));
+        return dirs.into_iter().map(|d| d.join("ollama.exe")).collect();
+    }
+    dirs.extend(user_bin);
     dirs.extend(["/usr/local/bin", "/usr/bin"].map(std::path::PathBuf::from));
-    dirs.into_iter().map(|d| d.join("ollama")).find(|p| p.is_file())
+    dirs.into_iter().map(|d| d.join("ollama")).collect()
 }
 
 pub async fn unload(root: &str, model: &str) -> anyhow::Result<()> {
@@ -594,6 +614,33 @@ pub fn unload_all_blocking() {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn on_windows_ollama_is_looked_for_as_an_exe_on_path_and_where_its_installer_puts_it() {
+        let path = vec![PathBuf::from("winbin")];
+        let places = ollama_places(path, None, Some(PathBuf::from("appdata")), true);
+        assert_eq!(
+            places,
+            vec![
+                PathBuf::from("winbin/ollama.exe"),
+                PathBuf::from("appdata/Programs/Ollama/ollama.exe"),
+            ]
+        );
+    }
+
+    #[test]
+    fn on_linux_ollama_is_looked_for_on_path_in_the_user_bin_and_the_system_bins() {
+        let path = vec![PathBuf::from("/opt/x")];
+        let places =
+            ollama_places(path, Some(PathBuf::from("/h/.local/bin")), Some("appdata".into()), false);
+        assert_eq!(
+            places,
+            ["/opt/x/ollama", "/h/.local/bin/ollama", "/usr/local/bin/ollama", "/usr/bin/ollama"]
+                .map(PathBuf::from)
+                .to_vec()
+        );
+    }
 
     fn provider(base: Option<&str>) -> crate::llm::ProviderConfig {
         let mut text = "name = \"x\"\nkind = \"openai\"\nmodel = \"m\"\n".to_owned();

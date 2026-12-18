@@ -391,46 +391,80 @@ fn gpu_count() -> Option<usize> {
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tool {
+    PipeWire,
+    Gpu,
+    PdfToText,
+    Ollama,
+    Portal,
+}
+
+fn needs(windows: bool) -> &'static [Tool] {
+    if windows {
+        return &[Tool::Ollama];
+    }
+    &[Tool::PipeWire, Tool::Gpu, Tool::PdfToText, Tool::Ollama, Tool::Portal]
+}
+
 pub fn checks() -> Vec<Check> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
-    let gpu = gpu_count().is_some_and(|n| n > 0);
-    vec![
-        Check {
+    needs(cfg!(windows)).iter().map(|n| check(*n)).collect()
+}
+
+fn check(tool: Tool) -> Check {
+    match tool {
+        Tool::PipeWire => Check {
             ru: "PipeWire — звук микрофона и звонка",
             en: "PipeWire: the microphone and the call's sound",
-            ok: runtime.join("pipewire-0").exists(),
+            ok: std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .is_some_and(|r| r.join("pipewire-0").exists()),
             fix: "install pipewire and pipewire-pulse, log in again",
         },
-        Check {
+        Tool::Gpu => Check {
             ru: "Видеокарта для Whisper (Vulkan)",
             en: "A GPU for Whisper (Vulkan)",
-            ok: gpu,
+            ok: gpu_count().is_some_and(|n| n > 0),
             fix: "install the Vulkan driver (vulkan-radeon, vulkan-intel or nvidia-utils); without it Parakeet alone recognises",
         },
-        Check {
+        Tool::PdfToText => Check {
             ru: "pdftotext — CV и документы в PDF",
             en: "pdftotext: CV and documents as PDF",
             ok: on_path("pdftotext"),
             fix: "install poppler; Markdown and text work without it",
         },
-        Check {
+        Tool::Ollama => Check {
             ru: "Ollama — ответы без ключа API",
             en: "Ollama: answers without an API key",
-            ok: on_path("ollama"),
+            ok: crate::local::find_ollama().is_some(),
             fix: "install Ollama (ollama.com); with an API key it is not needed",
         },
-        Check {
+        Tool::Portal => Check {
             ru: "Портал рабочего стола — скриншоты и горячие клавиши",
             en: "The desktop portal: screenshots and shortcuts",
-            ok: runtime.join("bus").exists() && on_path("xdg-desktop-portal")
+            ok: std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .is_some_and(|r| r.join("bus").exists())
+                && on_path("xdg-desktop-portal")
                 || portal_installed(|p| p.exists()),
             fix: "install xdg-desktop-portal and your desktop's backend (xdg-desktop-portal-gnome or xdg-desktop-portal-kde)",
         },
-    ]
+    }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn windows_setup_checks_only_what_windows_needs_from_outside() {
+        assert_eq!(super::needs(true), &[super::Tool::Ollama]);
+    }
+
+    #[test]
+    fn linux_setup_checks_sound_gpu_pdf_ollama_and_the_portal() {
+        use super::Tool::*;
+        assert_eq!(super::needs(false), &[PipeWire, Gpu, PdfToText, Ollama, Portal]);
+    }
 
     #[test]
     fn the_portal_is_found_where_each_distro_installs_it() {

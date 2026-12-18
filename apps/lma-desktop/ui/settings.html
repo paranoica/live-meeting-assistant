@@ -1079,6 +1079,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
       var nm=document.createElement("span");nm.className="nm";nm.textContent=lang==="en"?c.en:c.ru;
       row.append(dot,nm);cl.appendChild(row);
     });
+      if(d.grant===false)return;
       var prow=document.createElement("div");prow.className="srow";prow.setAttribute("data-perm","");
       var pdot=document.createElement("span");pdot.className="dot no";
       var pnm=document.createElement("span");pnm.className="nm";pnm.textContent=lang==="en"?"Screenshot permission":"Разрешение на скриншоты";

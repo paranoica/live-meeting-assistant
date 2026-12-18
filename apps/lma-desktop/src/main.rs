@@ -225,14 +225,16 @@ fn open_settings(
     pane: Option<&str>,
 ) -> anyhow::Result<(tao::window::Window, wry::WebView)> {
     use tao::dpi::LogicalSize;
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title("Настройки")
         .with_inner_size(LogicalSize::new(920.0, 680.0))
         .with_min_inner_size(LogicalSize::new(720.0, 520.0))
         .with_visible(false)
         .with_focused(true)
-        .with_decorations(false)
-        .build(target)?;
+        .with_decorations(false);
+    #[cfg(windows)]
+    let builder = builder.with_window_icon(app_icon());
+    let window = builder.build(target)?;
 
     if let Some(mon) = anchor.current_monitor().or_else(|| window.primary_monitor()) {
         let scale = mon.scale_factor();
@@ -353,7 +355,7 @@ fn open_settings(
             .build_gtk(vbox)?
     };
     #[cfg(not(target_os = "linux"))]
-    let webview = WebViewBuilder::new()
+    let webview = WebViewBuilder::new_with_web_context(&mut wry::WebContext::new(webview_data()))
         .with_background_color((14, 17, 22, 255))
         .with_ipc_handler(ipc)
         .with_initialization_script(&open_pane)
@@ -492,6 +494,24 @@ fn exit_now() -> ! {
     std::process::exit(0)
 }
 
+fn forwarded(args: &[String]) -> Option<Command> {
+    match args {
+        [word] if !word.starts_with('-') => Command::parse(word),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn webview_data() -> Option<std::path::PathBuf> {
+    cfg!(windows).then(|| Config::data_dir().join("webview"))
+}
+
+#[cfg(any(windows, test))]
+fn app_icon() -> Option<tao::window::Icon> {
+    let rgba = include_bytes!("../../../assets/brand/lma-icon-64.rgba").to_vec();
+    tao::window::Icon::from_rgba(rgba, 64, 64).ok()
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let console = lma_platform::process::borrow_parent_console();
@@ -530,6 +550,14 @@ fn main() -> anyhow::Result<()> {
     lma_core::portal::remove_legacy_desktop();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(command) = forwarded(&args) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let reply =
+            rt.block_on(lma_core::control::send(&lma_core::control::socket_path()?, command))?;
+        println!("{reply}");
+        anyhow::ensure!(!reply.starts_with("err"), "the running instance refused");
+        return Ok(());
+    }
     let config_path = args
         .iter()
         .position(|a| a == "--config")
@@ -710,7 +738,10 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let builder = {
         use tao::platform::windows::WindowBuilderExtWindows;
-        builder.with_no_redirection_bitmap(true).with_undecorated_shadow(false)
+        builder
+            .with_no_redirection_bitmap(true)
+            .with_undecorated_shadow(false)
+            .with_window_icon(app_icon())
     };
     let window = builder.build(&event_loop).unwrap();
     keep_hidden(&window, stealth, "overlay");
@@ -777,7 +808,7 @@ fn main() -> anyhow::Result<()> {
             .build_gtk(vbox)?
     };
     #[cfg(not(target_os = "linux"))]
-    let webview = WebViewBuilder::new()
+    let webview = WebViewBuilder::new_with_web_context(&mut wry::WebContext::new(webview_data()))
         .with_transparent(true)
         .with_initialization_script(init_js.clone())
         .with_ipc_handler(ipc)
@@ -1595,10 +1626,35 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_ID_DEV, Report, Shown, clamp_monitor, import_in_background, monitor_title,
-        next_monitor, plain_name, session_in, synth_env, window_rects,
+        APP_ID, APP_ID_DEV, Report, Shown, app_icon, clamp_monitor, forwarded,
+        import_in_background, monitor_title, next_monitor, plain_name, session_in, synth_env,
+        window_rects,
     };
     use lma_core::config::BRAND;
+    use lma_core::control::Command;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn a_single_command_word_goes_to_the_running_app() {
+        assert_eq!(forwarded(&args(&["quit"])), Some(Command::Quit));
+        assert_eq!(forwarded(&args(&["toggle"])), Some(Command::Toggle));
+    }
+
+    #[test]
+    fn options_extra_words_and_unknown_words_start_the_app_instead() {
+        assert_eq!(forwarded(&args(&[])), None);
+        assert_eq!(forwarded(&args(&["--config", "quit"])), None);
+        assert_eq!(forwarded(&args(&["quit", "now"])), None);
+        assert_eq!(forwarded(&args(&["nonsense"])), None);
+    }
+
+    #[test]
+    fn the_window_icon_is_a_64_pixel_rgba_image() {
+        assert!(app_icon().is_some());
+    }
 
     #[test]
     fn the_app_id_marks_the_overlay_and_the_dev_id_does_not() {
