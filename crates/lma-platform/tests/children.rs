@@ -24,10 +24,25 @@ fn long_child() -> Command {
 
 #[cfg(target_os = "linux")]
 fn alive(pid: u32) -> bool {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat.rsplit(')').next().and_then(|r| r.split_whitespace().next()) != Some("Z"),
-        Err(_) => false,
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| running(&stat))
+}
+
+#[cfg(target_os = "linux")]
+fn running(stat: &str) -> bool {
+    let state = stat.rsplit(')').next().and_then(|r| r.split_whitespace().next());
+    !matches!(state, Some("Z" | "X"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_being_reaped_is_not_running() {
+    for state in ["Z", "X"] {
+        assert!(!running(&format!("42 (sleep) {state} 1 42 42 0")), "{state}");
     }
+    for state in ["R", "S", "D", "T"] {
+        assert!(running(&format!("42 (sleep) {state} 1 42 42 0")), "{state}");
+    }
+    assert!(running("42 (a) Z b) S 1 42 42 0"), "the name may hold a bracket");
 }
 
 #[cfg(windows)]
