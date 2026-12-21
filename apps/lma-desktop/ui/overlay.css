@@ -95,6 +95,7 @@ html.calm .who.pending i{opacity:.6}
 #subs:empty{display:none}
 #subs.over::before{content:"";position:absolute;top:0;left:0;right:0;height:26px;background:linear-gradient(#0f141c,rgba(15,20,28,0));z-index:2;pointer-events:none}
 #subs>.bubble{flex:none}
+#subs>.bubble:last-child{margin-bottom:auto}
 .bubble{display:flex;gap:9px;align-items:flex-start;position:relative}
 
 .bubble .txt{font-size:13px;line-height:var(--sub-lh);color:#cfd6e2;background:var(--panel2);border-radius:10px;border-top-left-radius:3px;padding:var(--sub-pad) 11px;min-width:0;overflow-wrap:anywhere}

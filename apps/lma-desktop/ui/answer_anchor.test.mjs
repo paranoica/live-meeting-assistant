@@ -195,4 +195,24 @@ const css = readFileSync(join(here, "overlay.css"), "utf8");
   pass++;
 }
 
+{
+  const page = readFileSync(join(here, "overlay.html"), "utf8").replace("@@LMA_CSS@@", css).replace("@@LMA_JS@@\n", "");
+  const dom = new JSDOM(page, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window;
+  w.ipc = { postMessage() {} };
+  w.eval(js);
+  const lines = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, who: "them", text: "line " + (i + 1), draft: false, voice: 1 }));
+  w.__lma.apply({ type: "snapshot", state: state({ subtitles: lines(2) }) });
+  const bubbles = () => Array.from(w.document.querySelectorAll("#subs > .bubble"));
+  const below = (b) => w.getComputedStyle(b).marginBottom;
+  assert.equal(bubbles().length, 2);
+  assert.equal(below(bubbles()[1]), "auto", "the room under short lines stays below them, so they do not drop when the zone grows");
+  assert.notEqual(below(bubbles()[0]), "auto", "only the newest line takes the room");
+  w.__lma.apply({ type: "snapshot", state: state({ subtitles: lines(5) }) });
+  assert.equal(below(bubbles().at(-1)), "auto", "still the newest one once the zone is full");
+  assert.equal(bubbles().filter((b) => below(b) === "auto").length, 1);
+  w.close();
+  pass++;
+}
+
 console.log("answer anchor: ok (" + pass + " checks)");
