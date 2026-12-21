@@ -622,13 +622,44 @@ pub fn looks_like_question(text: &str) -> bool {
         "а",
         "и",
     ];
-    let opens = |t: &str| {
+    const REQUESTS: &[&str] = &[
+        "tell",
+        "explain",
+        "describe",
+        "walk",
+        "расскажите",
+        "расскажи",
+        "объясните",
+        "объясни",
+        "опишите",
+        "опиши",
+        "приведите",
+    ];
+    const SOFTENERS: &[&str] = &["please", "пожалуйста", "теперь", "давайте", "next", "then"];
+    let starts_with = |t: &str, words: &[&str]| {
         let first = t
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase)
             .find(|w| !LEADINS.contains(&w.as_str()));
-        matches!(first, Some(word) if OPENERS.contains(&word.as_str()))
+        matches!(first, Some(word) if words.contains(&word.as_str()))
+    };
+    let opens = |t: &str| starts_with(t, OPENERS);
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let pleads = words.windows(2).any(|p| {
+        ["please", "пожалуйста"].contains(&p[0].as_str()) && REQUESTS.contains(&p[1].as_str())
+    });
+    let requests = |s: &str| {
+        let first = s
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .find(|w| !LEADINS.contains(&w.as_str()) && !SOFTENERS.contains(&w.as_str()));
+        matches!(first, Some(word) if REQUESTS.contains(&word.as_str()))
     };
     let t = text.trim();
     if t.ends_with('?') && t.chars().any(char::is_alphanumeric) {
@@ -641,7 +672,10 @@ pub fn looks_like_question(text: &str) -> bool {
             .filter(|w| !w.is_empty())
             .all(|w| LEADINS.contains(&w.to_lowercase().as_str()))
     };
-    opens(t) || announced(t).any(|(before, tail)| led_in(before) && opens(tail))
+    opens(t)
+        || announced(t).any(|(before, tail)| led_in(before) && opens(tail))
+        || pleads
+        || t.split(['.', '!', '…']).skip(1).any(requests)
 }
 
 fn announced(t: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -1239,6 +1273,13 @@ mod tests {
             "Ты уверен...?",
             "Вопрос, конечно, непростой. Вопрос: как бы ты это сделал.",
             "İstanbul team asked. Вопрос: как бы ты это сделал.",
+            "So let's start. Please tell me a little about yourself.",
+            "Please tell me about yourself",
+            "Хорошо, начнём. Пожалуйста, расскажите о себе.",
+            "Thanks for joining. Walk me through your last project.",
+            "So let's start, please tell me a little about yourself.",
+            "Отлично. Теперь расскажите о себе.",
+            "Great. Next, tell me about yourself.",
         ] {
             assert!(looks_like_question(q), "{q}");
         }
@@ -1265,6 +1306,14 @@ mod tests {
             "Вопросы, как бы, остались.",
             "Не вопрос, как скажешь.",
             "No question, what you built is impressive.",
+            "So let's start. We have forty five minutes.",
+            "Please hold on a second.",
+            "Please give me a second.",
+            "Please do mute yourself when you're not speaking.",
+            "Okay, great. Please share your screen.",
+            "Спасибо. Пожалуйста, поделитесь экраном.",
+            "Пожалуйста, можете не торопиться.",
+            "Хорошо, начнём. Сначала о планах.",
         ] {
             assert!(!looks_like_question(not), "{not}");
         }
