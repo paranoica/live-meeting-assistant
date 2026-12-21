@@ -1,0 +1,33 @@
+Source: sidepanel
+Section: utils
+Priority: optional
+Maintainer: sidepanel maintainers <noreply@sidepanel.invalid>
+Build-Depends: debhelper-compat (= 13),
+               rustc-1.97,
+               cargo-1.97,
+               clang,
+               libclang-dev,
+               cmake,
+               pkgconf,
+               libpipewire-0.3-dev,
+               libx11-dev,
+               libxcb1-dev,
+               libwebkit2gtk-4.1-dev,
+               libgtk-3-dev,
+               libsoup-3.0-dev,
+               libvulkan-dev,
+               glslc,
+               libssl-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/paranoica/live-meeting-assistant
+Rules-Requires-Root: no
+
+Package: sidepanel
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, xdg-desktop-portal
+Recommends: pipewire
+Suggests: poppler-utils
+Description: live meeting subtitles and on-demand answers in a hidden overlay
+ Live subtitles from the microphone and system audio, answers from a language
+ model on demand, in an overlay hidden from screen capture where the desktop
+ allows it and on a phone page.

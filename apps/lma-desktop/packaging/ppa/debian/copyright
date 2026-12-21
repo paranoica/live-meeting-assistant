@@ -1,0 +1,22 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: sidepanel
+Source: https://github.com/paranoica/live-meeting-assistant
+
+Files: *
+Copyright: 2026 paranoica
+License: MIT
+
+Files: vendor/*
+Copyright: the authors of each crate, see its Cargo.toml
+License: various, see the license files of each crate
+
+Files: sherpa/*
+Copyright: Xiaomi Corporation and the sherpa-onnx authors; Microsoft Corporation (onnxruntime)
+License: Apache-2.0 and MIT
+
+License: MIT
+ See the LICENSE file in the source tree.
+
+License: Apache-2.0
+ On Debian systems, the full text of the Apache License 2.0 is in
+ /usr/share/common-licenses/Apache-2.0.

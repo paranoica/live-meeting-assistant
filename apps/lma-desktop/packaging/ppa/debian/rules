@@ -1,0 +1,44 @@
+#!/usr/bin/make -f
+
+export PATH := /usr/lib/rust-1.97/bin:$(PATH)
+export CARGO_HOME := $(CURDIR)/debian/cargo-home
+export CARGO_TARGET_DIR := $(CURDIR)/target
+export SHERPA_ONNX_LIB_DIR := $(CURDIR)/sherpa/lib
+export CARGO_BUILD_JOBS := $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),2)
+
+pkg := debian/sidepanel
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	mkdir -p $(CARGO_HOME)
+	printf '[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "%s/vendor"\n\n[net]\noffline = true\n' "$(CURDIR)" > $(CARGO_HOME)/config.toml
+
+override_dh_auto_build:
+	cargo build --release --frozen -p lma-desktop -p lma
+
+override_dh_auto_test:
+
+override_dh_auto_install:
+	install -Dm755 target/release/lma-desktop target/release/lma -t $(pkg)/usr/bin/
+	install -Dm644 target/release/libsherpa-onnx-c-api.so target/release/libonnxruntime.so -t $(pkg)/usr/lib/lma/
+	install -Dm644 apps/lma-desktop/packaging/io.github.sidepanel.App.desktop -t $(pkg)/usr/share/applications/
+	install -Dm644 assets/brand/lma-icon.svg $(pkg)/usr/share/icons/hicolor/scalable/apps/io.github.sidepanel.App.svg
+	install -Dm644 apps/lma-desktop/packaging/sidepanel.service -t $(pkg)/usr/lib/systemd/user/
+
+override_dh_installsystemduser:
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(CURDIR)/$(pkg)/usr/lib/lma
+
+override_dh_dwz:
+
+override_dh_strip:
+	dh_strip -Xusr/lib/lma/
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo-home
+
+override_dh_clean:
+	dh_clean -XCargo.toml.orig

@@ -33,12 +33,16 @@ prepare() {
   grep -A1 '^name = "sherpa-onnx-sys"$' Cargo.lock | grep -qx 'version = "2.0.1"' \
     || { echo "Cargo.lock wants another sherpa-onnx-sys; update _sherpa and its checksum" >&2; return 1; }
   export RUSTUP_TOOLCHAIN=stable
+  export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+  apps/lma-desktop/packaging/patch-crates.sh "$CARGO_HOME"/registry/src/*/
+  rm -rf target/*/build/whisper-rs-sys-*
 }
 
 build() {
   cd "$_repo"
   export RUSTUP_TOOLCHAIN=stable
+  export CARGO_HOME="$srcdir/cargo-home"
   export CARGO_TARGET_DIR="$srcdir/$_repo/target"
   export SHERPA_ONNX_LIB_DIR="$srcdir/$_sherpa/lib"
   cargo build --frozen --release -p lma-desktop -p lma
