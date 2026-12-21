@@ -90,7 +90,8 @@ html.calm .who.pending i{opacity:.6}
 
 .clears{display:flex;align-items:center;gap:2px}
 
-#subs{position:relative;--keep:4;--sub-lh:20px;--sub-pad:7px;--sub-gap:9px;display:flex;flex-direction:column;justify-content:flex-end;gap:var(--sub-gap);overflow:hidden;flex:none;height:calc(var(--keep) * (var(--sub-lh) + 2 * var(--sub-pad)) + (var(--keep) - 1) * var(--sub-gap) + var(--sub-lh))}
+#subs{position:relative;--keep:4;--sub-lh:20px;--sub-pad:7px;--sub-gap:9px;display:flex;flex-direction:column;justify-content:flex-end;gap:var(--sub-gap);overflow:hidden;flex:none;--subs-h:calc(var(--keep) * (var(--sub-lh) + 2 * var(--sub-pad)) + (var(--keep) - 1) * var(--sub-gap) + var(--sub-lh));max-height:var(--subs-h)}
+.chat:has(#answers>.ans) #subs{height:var(--subs-h)}
 #subs:empty{display:none}
 #subs.over::before{content:"";position:absolute;top:0;left:0;right:0;height:26px;background:linear-gradient(#0f141c,rgba(15,20,28,0));z-index:2;pointer-events:none}
 #subs>.bubble{flex:none}

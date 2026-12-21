@@ -162,10 +162,36 @@ check("the transcript zone is sized for the configured line count", ({ L, subs }
 const css = readFileSync(join(here, "overlay.css"), "utf8");
 {
   const rule = css.match(/#subs\{[^}]*\}/)[0];
-  assert.match(rule, /height:calc\(var\(--keep\)/, "the transcript zone has a fixed height");
+  assert.match(rule, /--subs-h:calc\(var\(--keep\)/, "the zone height comes from the configured line count");
   assert.match(rule, /justify-content:flex-end/, "new lines sit at the bottom of the zone");
   assert.match(rule, /overflow:hidden/, "older lines leave through the top");
   assert.match(css, /#subs>\.bubble\{flex:none\}/, "lines never squeeze to fit");
+  pass++;
+}
+
+{
+  const page = readFileSync(join(here, "overlay.html"), "utf8").replace("@@LMA_CSS@@", css).replace("@@LMA_JS@@\n", "");
+  const dom = new JSDOM(page, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window;
+  w.ipc = { postMessage() {} };
+  w.eval(js);
+  const subs = w.document.getElementById("subs");
+  const cs = () => w.getComputedStyle(subs);
+  w.__lma.apply({ type: "snapshot", state: state({ subtitles: [{ id: 1, who: "them", text: "first line", draft: false, voice: 1 }], turns: [] }) });
+  assert.equal(subs.childElementCount, 1);
+  assert.ok(!/calc|var/.test(cs().height), "with no answer the zone is only as tall as its lines: " + cs().height);
+  assert.equal(cs().maxHeight, "var(--subs-h)", "with no answer the zone still stops at the configured line count");
+  w.__lma.apply({ type: "snapshot", state: state({ subtitles: [{ id: 1, who: "them", text: "first line", draft: false, voice: 1 }] }) });
+  assert.ok(w.document.querySelector("#answers > .ans"), "the saved turns are on screen");
+  assert.equal(cs().height, "var(--subs-h)", "with an answer on screen the zone keeps its full height so the answer does not move");
+  w.__lma.apply({ type: "snapshot", state: state({ turns: [], kind: "hint", answering: true, ask_seq: 1 }) });
+  assert.ok(w.document.querySelector("#answers > .ans"), "the answer being written is on screen");
+  assert.equal(cs().height, "var(--subs-h)", "a hint still being written keeps the zone at full height too");
+  w.__lma.apply({ type: "snapshot", state: state({ turns: [] }) });
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(w.document.querySelector("#answers > .ans"), null);
+  assert.ok(!/calc|var/.test(cs().height), "once the answers are gone the zone shrinks back to its lines: " + cs().height);
+  w.close();
   pass++;
 }
 
