@@ -458,13 +458,31 @@ fn a_hint_names_the_question_and_its_language_or_that_there_was_none() {
     let p = pointed("Answer.", None, true, ru, true);
     assert_eq!(
         p,
-        format!("Answer.\n\n{NOTES_TASK}\nWrite it in Russian."),
+        format!("Answer.\n\n{HELP_TASK}\nWrite it in Russian."),
         "a task of the user's own is kept"
     );
-    let p = pointed(crate::config::DEFAULT_TASK, None, true, "Them: we release daily", true);
-    assert_eq!(p, format!("{NOTES_TASK}\nWrite it in English."), "the default one gives way");
+    let default = crate::config::DEFAULT_TASK;
+    let p = pointed(default, None, true, "Them: we release daily", true);
+    assert_eq!(
+        p,
+        format!("{default}\n\n{HELP_TASK}\nWrite it in English."),
+        "the default one stays"
+    );
     assert_eq!(pointed("Answer.", None, false, ru, true), "Answer.", "not looked for");
-    assert_eq!(pointed(crate::config::DEFAULT_TASK, None, true, "", true), NOTES_TASK);
+    assert_eq!(pointed(default, None, true, "", true), format!("{default}\n\n{HELP_TASK}"));
+}
+
+#[test]
+fn a_hint_with_no_question_still_gives_words_to_say_never_a_summary() {
+    let asked = "Them: if you have one or two points, throw them at me";
+    for task in [crate::config::DEFAULT_TASK, crate::presets::get("sales").hint, "Answer."] {
+        let p = pointed(task, None, true, asked, true);
+        assert!(p.contains(HELP_TASK), "{p}");
+        let lower = p.to_lowercase();
+        assert!(!lower.contains("sum up") && !lower.contains("note what"), "{p}");
+    }
+    assert!(HELP_TASK.contains("first person"));
+    assert!(HELP_TASK.to_lowercase().contains("never a summary"));
 }
 
 #[test]
@@ -701,11 +719,11 @@ async fn a_stack_of_screenshots_all_reach_the_request() {
 }
 
 #[test]
-fn reply_presets_give_way_to_notes_when_nothing_was_asked_and_meeting_notes_do_not() {
+fn reply_presets_keep_their_task_and_help_me_speak_when_nothing_was_asked() {
     let sales = crate::presets::get("sales").hint;
     assert_eq!(
         pointed(sales, None, true, "Them: у нас три тарифа", true),
-        format!("{NOTES_TASK}\nWrite it in Russian.")
+        format!("{sales}\n\n{HELP_TASK}\nWrite it in Russian.")
     );
     let meeting = crate::presets::get("meeting").hint;
     let p = pointed(meeting, None, true, "Them: релиз в пятницу", true);
@@ -754,6 +772,14 @@ fn the_reply_language_anchor_is_the_last_line_and_follows_the_question_and_the_s
     };
     let (f, _) = job(&forced, Some("How does the GC work?".into())).prompt(&transcript, None, &[], Vec::new());
     assert!(ends_with(&f, "Reply in Russian."), "English question but answer_language=Ru:\n{}", f.text);
+
+    let english = crate::config::LlmConfig { preset: "english".into(), ..Default::default() };
+    let asked = Some("Почему вы ушли с прошлой работы?");
+    let (e, _) = job(&english, None).prompt(&transcript, asked, &[], Vec::new());
+    assert!(ends_with(&e, "Reply in English."), "English preset, Russian question:\n{}", e.text);
+    let typed = Some("Как работает GC?".into());
+    let (t, _) = job(&english, typed).prompt(&transcript, None, &[], Vec::new());
+    assert!(ends_with(&t, "Reply in Russian."), "a typed question keeps its own:\n{}", t.text);
 }
 
 #[test]
@@ -2392,4 +2418,126 @@ fn hotkey_notes_send_the_user_to_gnome_only_on_gnome() {
             "{desktop:?}"
         );
     }
+}
+
+#[test]
+fn a_question_already_hinted_is_dropped_once_they_went_on_and_kept_otherwise() {
+    let llm = crate::config::LlmConfig::default();
+    let job = |typed: Option<String>| AskJob {
+        kind: AskKind::Hint,
+        find_question: true,
+        llm: &llm,
+        started: Instant::now(),
+        upto: 3,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: None,
+        image: false,
+        typed,
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
+    };
+    let q = "Do you have experience with Kubernetes?";
+    let transcript = Mutex::new(Transcript::default());
+    transcript.lock().unwrap().confirm(1, Duration::from_secs(1), Some(Speaker::Them), Some(q));
+    let hinted = [q.to_owned()];
+    let other = ["Why Rust?".to_owned()];
+    assert_eq!(job(None).open_question(&transcript, &[]).as_deref(), Some(q));
+    assert_eq!(job(None).open_question(&transcript, &hinted).as_deref(), Some(q), "pressed again");
+    transcript.lock().unwrap().confirm(
+        2,
+        Duration::from_secs(9),
+        Some(Speaker::Me),
+        Some("Some, our services ran on EKS and I scaled the workers by queue length."),
+    );
+    assert_eq!(job(None).open_question(&transcript, &hinted).as_deref(), Some(q), "only I spoke");
+    transcript.lock().unwrap().confirm(
+        3,
+        Duration::from_secs(20),
+        Some(Speaker::Them),
+        Some("Okay, great. Sebastian, anything from your side? No? Good."),
+    );
+    assert_eq!(job(None).open_question(&transcript, &hinted), None, "answered, and they went on");
+    assert_eq!(job(None).open_question(&transcript, &other).as_deref(), Some(q), "never hinted");
+    let typed = job(Some(q.to_owned())).open_question(&transcript, &hinted);
+    assert_eq!(typed.as_deref(), Some(q), "a typed question is the user's own");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_hint_sees_the_first_and_does_not_answer_its_question_again() {
+    let q = "Do you have experience with Kubernetes?";
+    let left = Left {
+        finals: Arc::default(),
+        drafts: Arc::default(),
+        draft_up: Arc::new(AtomicBool::new(false)),
+        loaded: Arc::new(AtomicBool::new(true)),
+    };
+    let llm = crate::config::LlmConfig::default();
+    let job = |upto: u64| AskJob {
+        kind: AskKind::Hint,
+        find_question: true,
+        llm: &llm,
+        started: Instant::now(),
+        upto,
+        began: Instant::now(),
+        budget: Budget::CLOUD,
+        fallback: None,
+        image: false,
+        typed: None,
+        from: Duration::ZERO,
+        whole: false,
+        cut: Arc::default(),
+    };
+    let asked = || {
+        let tr = Arc::new(Mutex::new(Transcript::default()));
+        tr.lock().unwrap().confirm(1, Duration::from_secs(1), Some(Speaker::Them), Some(q));
+        tr
+    };
+
+    let (router, got) = llm_server(0).await;
+    let hub = Hub::new(8);
+    let transcript = asked();
+    answer(job(1), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
+        .await
+        .unwrap();
+    let first = got.lock().unwrap()[0].clone();
+    assert!(first.contains("The question to answer now") && first.contains(q), "{first}");
+    transcript.lock().unwrap().confirm(
+        2,
+        Duration::from_secs(20),
+        Some(Speaker::Them),
+        Some("Okay, great. Sebastian, anything from your side? No? Good."),
+    );
+    answer(job(2), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
+        .await
+        .unwrap();
+    let body = got.lock().unwrap()[1].clone();
+    assert!(body.contains("Hello"), "the earlier hint goes along: {body}");
+    assert!(!body.contains("The question to answer now"), "answered, and they went on: {body}");
+    assert!(body.contains("Me asked for help"), "{body}");
+    assert_eq!(hub.snapshot().question, None, "the card does not show the old question");
+
+    let (router, got) = llm_server(0).await;
+    let hub = Hub::new(8);
+    let transcript = asked();
+    answer(job(1), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
+        .await
+        .unwrap();
+    answer(job(1), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
+        .await
+        .unwrap();
+    let again = got.lock().unwrap()[1].clone();
+    assert!(again.contains("The question to answer now"), "pressed again at once: {again}");
+    assert!(again.contains("Hello"), "{again}");
+}
+
+#[test]
+fn the_english_preset_keeps_english_when_nothing_was_asked() {
+    let english = crate::presets::get("english").hint;
+    let p = pointed(english, None, true, "Me: так, секунду, сейчас скажу", true);
+    assert!(p.contains(HELP_TASK), "{p}");
+    assert!(!p.contains("Write it in"), "{p}");
+    let other = crate::presets::get("interview").hint;
+    assert!(pointed(other, None, true, "Me: так, секунду", true).ends_with("Write it in Russian."));
 }

@@ -636,6 +636,7 @@ async fn focus_docs(
     transcript: &Mutex<crate::transcript::Transcript>,
     budget_docs: usize,
     typed: Option<&str>,
+    answered: &[String],
 ) {
     if !llm.rag || llm.embed_model.trim().is_empty() || budget_docs == 0 {
         return;
@@ -656,6 +657,7 @@ async fn focus_docs(
                 u64::from(llm.hint_window_secs),
                 llm.hint_window_min_segments,
             )
+            .filter(|q| still_open(&tr, q, answered))
             .map(str::to_owned)
             .unwrap_or_else(|| tr.last_words(8))
         }
@@ -1225,7 +1227,8 @@ impl Core {
                 }
             }
             let upto = last_id.load(Ordering::SeqCst);
-            focus_docs(&rag, &mut llm, &transcript, budget.docs, typed.as_deref()).await;
+            let answered = hub.snapshot().answered_questions();
+            focus_docs(&rag, &mut llm, &transcript, budget.docs, typed.as_deref(), &answered).await;
             let will_shoot = may_shoot && llm.screenshot && router.wants_image();
             let staged = if use_staged(kind, router.wants_image()) {
                 shots.lock().expect("shots lock").take()

@@ -334,8 +334,11 @@ the other side of the call (Them): in Me's own words, first person, in the langu
 question, correct and concrete, even when the topic is outside Me's background. Facts about Me \
 only from the CV and what Me said; when they show no such experience, say so honestly and name \
 the closest one. Never invent numbers, percentages, dates, metrics or results; if the CV and \
-notes give no figure, give none. Count years from the dates. Only the reply itself: no \"Me:\" label, no \
-summary, no action items. If Them asked nothing, sum up in two lines what Them said last.";
+notes give no figure, give none. Me's life outside work (pets, family, hobbies, free time, \
+weekends, home, tastes) only from Me's documents and words; when they say nothing about it, give \
+no answer to that part at all, not even \"I don't have one\" or \"nothing special\", only its own \
+line \"Answer this one yourself: \" and the topic. Count years from the dates. Only the reply \
+itself: no \"Me:\" label, no summary, no action items.";
 
 pub const DEFAULT_SOLVE_TASK: &str = "Solve the task shown on the screenshot: a coding problem, \
 a test question, an error message or whatever the participant is looking at. Give the answer \
@@ -1022,6 +1025,14 @@ mod tests {
         assert!(!task.contains("list open action items"), "{task}");
         assert!(task.contains("only from the CV") && task.contains("say so honestly"), "{task}");
         assert!(task.contains("first person") && task.contains("no \"Me:\" label"), "{task}");
+    }
+
+    #[test]
+    fn the_hint_never_falls_back_to_a_summary_and_leaves_personal_life_to_me() {
+        assert!(!DEFAULT_TASK.contains("sum up"), "{DEFAULT_TASK}");
+        assert!(DEFAULT_TASK.contains("pets, family, hobbies"), "{DEFAULT_TASK}");
+        assert!(DEFAULT_TASK.contains("\"Answer this one yourself: \""), "{DEFAULT_TASK}");
+        assert!(DEFAULT_TASK.contains("not even \"I don't have one\""), "{DEFAULT_TASK}");
     }
 
     #[test]

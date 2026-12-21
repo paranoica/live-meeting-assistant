@@ -266,6 +266,20 @@ impl Transcript {
             .find(|t| looks_like_question(t))
     }
 
+    pub fn them_went_on_after(&self, question: &str) -> bool {
+        let Some(at) =
+            self.segments.iter().rposition(|s| s.who != Some(Speaker::Me) && s.text == question)
+        else {
+            return false;
+        };
+        let words: usize = self.segments[at + 1..]
+            .iter()
+            .filter(|s| s.who != Some(Speaker::Me) && !s.draft)
+            .map(|s| s.text.split_whitespace().count())
+            .sum();
+        words >= WENT_ON_WORDS
+    }
+
     #[cfg(any(test, feature = "test-util"))]
     pub fn render(&self, max_chars: usize) -> String {
         self.render_since(max_chars, Duration::ZERO)
@@ -514,6 +528,8 @@ pub fn changes_meaning(draft: &str, accurate: &str) -> bool {
 }
 
 pub const OMITTED: &str = "[earlier part of the meeting omitted for length]";
+
+const WENT_ON_WORDS: usize = 3;
 
 pub fn looks_like_question(text: &str) -> bool {
     const OPENERS: &[&str] = &[
@@ -1412,6 +1428,34 @@ mod tests {
             tr.last_question_windowed(60, 3),
             Some("Расскажите про архитектуру?"),
             "a long question inside the time window survives a shorter later line"
+        );
+    }
+
+    #[test]
+    fn them_going_on_after_a_question_takes_a_few_words_of_theirs() {
+        let mut tr = Transcript::default();
+        assert!(!tr.them_went_on_after("Kubernetes?"), "no such question");
+        tr.push(t(1), Some(Speaker::Them), "Do you have experience with Kubernetes?");
+        assert!(!tr.them_went_on_after("Do you have experience with Kubernetes?"));
+        tr.push(t(3), Some(Speaker::Them), "Mm.");
+        tr.push(
+            t(5),
+            Some(Speaker::Me),
+            "Some, our services ran on EKS and I scaled the workers by queue length.",
+        );
+        assert!(
+            !tr.them_went_on_after("Do you have experience with Kubernetes?"),
+            "a filler and my words are not theirs"
+        );
+        tr.push(t(20), Some(Speaker::Them), "Okay, great.");
+        assert!(
+            tr.them_went_on_after("Do you have experience with Kubernetes?"),
+            "three words of theirs"
+        );
+        tr.push(t(25), Some(Speaker::Them), "Do you have experience with Kubernetes?");
+        assert!(
+            !tr.them_went_on_after("Do you have experience with Kubernetes?"),
+            "asked again, the newest counts"
         );
     }
 

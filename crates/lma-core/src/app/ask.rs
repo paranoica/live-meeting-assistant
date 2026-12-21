@@ -97,7 +97,6 @@ impl Budget {
 }
 
 pub(super) struct Said {
-    pub(super) question: Option<String>,
     pub(super) text: String,
 
     pub(super) drafts: Vec<(u64, String)>,
@@ -118,6 +117,18 @@ impl AskJob<'_> {
                 .map(str::to_owned)
             })
             .flatten()
+    }
+
+    pub(super) fn open_question(
+        &self,
+        transcript: &Mutex<Transcript>,
+        answered: &[String],
+    ) -> Option<String> {
+        let q = self.question(transcript)?;
+        if self.typed.is_some() {
+            return Some(q);
+        }
+        still_open(&transcript.lock().expect("transcript lock"), &q, answered).then_some(q)
     }
 
     pub(super) fn recent(&self, transcript: &Mutex<Transcript>) -> String {
@@ -203,6 +214,13 @@ impl AskJob<'_> {
         let lang = match self.llm.answer_language {
             AnswerLanguage::En => Some("English"),
             AnswerLanguage::Ru => Some("Russian"),
+            AnswerLanguage::Auto
+                if self.typed.is_none()
+                    && self.kind == AskKind::Hint
+                    && english_only(self.llm.hint_task()) =>
+            {
+                Some("English")
+            }
             AnswerLanguage::Auto => self
                 .typed
                 .as_deref()
@@ -230,20 +248,7 @@ impl AskJob<'_> {
         if text.starts_with(crate::transcript::OMITTED) {
             self.cut.store(true, Ordering::Relaxed);
         }
-        Said {
-            question: self
-                .find_question
-                .then(|| {
-                    tr.last_question_windowed(
-                        u64::from(self.llm.hint_window_secs),
-                        self.llm.hint_window_min_segments,
-                    )
-                    .map(str::to_owned)
-                })
-                .flatten(),
-            text,
-            drafts: tr.drafts(self.upto),
-        }
+        Said { text, drafts: tr.drafts(self.upto) }
     }
 }
 
@@ -257,7 +262,8 @@ pub(super) async fn answer(
     current: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), crate::llm::LlmError> {
     let llm = job.llm;
-    let preview = job.question(transcript);
+    let answered = hub.snapshot().answered_questions();
+    let preview = job.open_question(transcript, &answered);
     hub.ask_begin(job.kind, preview.as_deref(), llm.remember);
     if job.image {
         hub.reading(true);
@@ -270,8 +276,8 @@ pub(super) async fn answer(
     if !current() {
         return Ok(());
     }
-    let asked = job.question(transcript);
-    if asked != preview && asked.is_some() {
+    let asked = job.open_question(transcript, &answered);
+    if asked != preview {
         hub.answer_again(asked.as_deref());
     }
     let prefer_image =
@@ -304,11 +310,10 @@ pub(super) async fn answer(
     {
         Some(result) => result,
         None => {
-            let asked = job.question(transcript);
-            let (prompt, again) =
-                job.prompt(transcript, asked.as_deref(), &history, images);
+            let asked = job.open_question(transcript, &answered);
+            let (prompt, _) = job.prompt(transcript, asked.as_deref(), &history, images);
             tracing::info!("the accurate text changed a term; asking again");
-            hub.answer_again(again.question.as_deref());
+            hub.answer_again(asked.as_deref());
             let none: Option<std::future::Ready<bool>> = None;
             stream(router, &prompt, prefer_image, hub, job.began, current, none)
                 .await
@@ -555,13 +560,25 @@ pub(super) fn render_history(history: &[Turn], budget: usize) -> String {
     out
 }
 
+fn english_only(task: &str) -> bool {
+    task == crate::presets::get("english").hint
+}
+
+pub(super) fn still_open(tr: &Transcript, question: &str, answered: &[String]) -> bool {
+    !answered.iter().any(|a| a == question) || !tr.them_went_on_after(question)
+}
+
 pub const HISTORY_CHARS: usize = 12_000;
 
 const STUB_CHARS: usize = 80;
 
-pub(super) const NOTES_TASK: &str = "Nobody asked the participant (Me) a question just now. In two short \
-lines note what the other side (Them) said last. These are notes for Me to read, not words to \
-say: no first person, no greeting, no reply.";
+pub(super) const HELP_TASK: &str = "Nobody asked the participant (Me) a direct question just \
+now, but Me asked for help, so Me needs words to say next. Read the last part of the call and give \
+what helps Me most: a reply to a request or an invitation said without a question mark (\"if you \
+have one or two points, throw them at me\", \"I'd be curious what you think\", \"feel free to \
+add\"), Me's own view, idea or a good question back on what Them is talking about, the rest of \
+what Me started to say, or a short polite closing when the call is ending. Write only what Me \
+says, first person, ready to say out loud. Never a summary or notes of what Them said.";
 
 pub(super) fn language_of(text: &str) -> Option<&'static str> {
     let letters = text.chars().filter(|c| c.is_alphabetic());
@@ -603,12 +620,13 @@ pub fn pointed(
             (format!("{task}\n\nThe question to answer now: \"{q}\""), language_of(q))
         }
 
-        None if searched && crate::presets::replies(task) => {
-            (NOTES_TASK.to_owned(), language_of(recent))
+        None if searched && crate::presets::builtin(task) && !crate::presets::replies(task) => {
+            (task.to_owned(), language_of(recent))
         }
-
-        None if searched && crate::presets::builtin(task) => (task.to_owned(), language_of(recent)),
-        None if searched => (format!("{task}\n\n{NOTES_TASK}"), language_of(recent)),
+        None if searched => {
+            let lang = if english_only(task) { None } else { language_of(recent) };
+            (format!("{task}\n\n{HELP_TASK}"), lang)
+        }
         None => return task.to_owned(),
     };
     if auto_language && let Some(lang) = lang {

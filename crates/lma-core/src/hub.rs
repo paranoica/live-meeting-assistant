@@ -98,6 +98,16 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    pub fn answered_questions(&self) -> Vec<String> {
+        let live = self.kind.is_some() && self.error.is_none() && !self.answer.trim().is_empty();
+        self.turns
+            .iter()
+            .filter(|t| t.error.is_none() && !t.answer.trim().is_empty())
+            .filter_map(|t| t.question.clone())
+            .chain(self.question.clone().filter(|_| live))
+            .collect()
+    }
+
     fn stamped(&self) -> Self {
         let mut s = self.clone();
         let total = self.rec_base + self.rec_since.map_or(Duration::ZERO, |t| t.elapsed());
@@ -318,10 +328,8 @@ impl Hub {
             s.answering = true;
             s.provider = None;
             s.first_token_ms = None;
-            if question.is_some() {
-                s.question = question.map(str::to_owned);
-                s.show_question = true;
-            }
+            s.question = question.map(str::to_owned);
+            s.show_question = question.is_some() || s.kind == Some(AskKind::Solve);
         });
     }
 
@@ -908,5 +916,32 @@ mod tests {
     fn update_json_shape_is_tagged() {
         let json = serde_json::to_string(&Update::AnswerDelta { text: "a".into() }).unwrap();
         assert_eq!(json, r#"{"type":"answer_delta","text":"a"}"#);
+    }
+
+    #[test]
+    fn only_hints_that_showed_an_answer_count_as_answered() {
+        let hub = Hub::new(8);
+        assert!(hub.snapshot().answered_questions().is_empty());
+        hub.ask_begin(AskKind::Hint, Some("Why Rust?"), true);
+        assert!(hub.snapshot().answered_questions().is_empty(), "nothing shown yet");
+        hub.answer_delta("Speed.");
+        assert_eq!(hub.snapshot().answered_questions(), ["Why Rust?"], "the live one counts");
+        hub.ask_begin(AskKind::Hint, Some("And Go?"), true);
+        hub.error("claude failed: 529");
+        hub.ask_begin(AskKind::Hint, None, true);
+        hub.answer_delta("Sure.");
+        assert_eq!(hub.snapshot().answered_questions(), ["Why Rust?"], "a failed one does not");
+    }
+
+    #[test]
+    fn asking_again_with_no_question_clears_the_old_one() {
+        let hub = Hub::new(8);
+        hub.ask_begin(AskKind::Hint, Some("Why Rust?"), true);
+        hub.answer_again(None);
+        assert_eq!(hub.snapshot().question, None);
+        assert!(!hub.snapshot().show_question);
+        hub.ask_begin(AskKind::Solve, None, true);
+        hub.answer_again(None);
+        assert!(hub.snapshot().show_question, "a Solve keeps its bar");
     }
 }
