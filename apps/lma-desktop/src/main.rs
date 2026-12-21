@@ -748,6 +748,14 @@ fn main() -> anyhow::Result<()> {
     let window = builder.build(&event_loop).unwrap();
     keep_hidden(&window, stealth, "overlay");
     #[cfg(windows)]
+    if stealth {
+        use tao::platform::windows::WindowExtWindows;
+        if let Err(e) = lma_platform::capture::keep_off_taskbar(window.hwnd()) {
+            eprintln!("lma-desktop: the overlay stays on the taskbar: {e}");
+        }
+        let _ = window.set_skip_taskbar(true);
+    }
+    #[cfg(windows)]
     let _click_hook = lma_platform::clickthrough::install()
         .map_err(|e| eprintln!("lma-desktop: overlay clicks will not pass through: {e}"))
         .ok();
