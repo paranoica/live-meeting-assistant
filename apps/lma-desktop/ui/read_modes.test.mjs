@@ -269,7 +269,7 @@ check("a snapshot carrying a shorter copy of the same answer keeps the place", (
 });
 
 const css = readFileSync(join(here, "overlay.css"), "utf8");
-assert.match(css, /#app\.read-col \.overlay\{width:300px\}/);
+assert.match(css, /#app\.read-col \.overlay\{width:380px\}/);
 assert.match(css, /#app\.read-prompt #subs,#app\.read-prompt #answers\{display:none\}/);
 assert.ok(!/#app\.read-col #subs/.test(css), "the column keeps the conversation");
 assert.ok(!/#app\.read-col #answers>\.ans:not/.test(css), "the column keeps earlier answers");

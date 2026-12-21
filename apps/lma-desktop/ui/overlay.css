@@ -206,7 +206,7 @@ html.lma-warmup #splash{display:flex;opacity:0}
 .btrack>i::after{content:"";position:absolute;inset:0;border-radius:5px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);background-size:45% 100%;animation:bsheen 1.25s linear infinite}
 @keyframes bsheen{0%{background-position:-60% 0}100%{background-position:160% 0}}
 
-#app.read-col .overlay{width:300px}
+#app.read-col .overlay{width:380px}
 #app.read-prompt .overlay{width:440px}
 #app.read-col .wgrip,#app.read-prompt .wgrip{display:none}
 #app.read-prompt #subs,#app.read-prompt #answers{display:none}
