@@ -22,6 +22,13 @@ DEB_BUILD_OPTIONS="parallel=3 nocheck" dpkg-buildpackage -b -us -uc
 
 Install `libmutter-18-0`, `gir1.2-mutter-18`, `mutter-common` and `mutter-common-bin`, then log in again.
 
+## Fedora 44
+
+Fedora 44 ships mutter 50.6. `%autosetup -S git` applies patches without fuzz, and two of
+them only apply to 50.6 with fuzz, so `fedora/` holds 0001 and 0008 with their context
+regenerated from the 50.6 tree. The added and removed lines are the same as in the Ubuntu
+versions. `../copr.sh 44` uses them in place of the files here.
+
 ## Checked
 
 - `screencast-hidden-tests` and `cursor-tests` pass in a development build.

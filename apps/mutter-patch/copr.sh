@@ -11,7 +11,16 @@ esac
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 out=$(mkdir -p "${2:-$root/target/copr/mutter-f$fedora}" && cd "${2:-$root/target/copr/mutter-f$fedora}" && pwd)
-patches=$(cd "$here/$set_dir" && pwd)
+patches=$(mktemp -d)
+trap 'rm -rf "$patches"' EXIT
+chmod 755 "$patches"
+cp "$here/$set_dir"/00*.patch "$patches/"
+if [ -d "$here/$set_dir/fedora" ]; then
+  for f in "$here/$set_dir"/fedora/00*.patch; do
+    [ -f "$here/$set_dir/$(basename "$f")" ] || { echo "$f replaces no patch in $set_dir" >&2; exit 1; }
+    cp "$f" "$patches/"
+  done
+fi
 rm -f "$out"/mutter-*.src.rpm
 
 docker run --rm -v "$patches:/set:ro" -v "$out:/out" \
@@ -34,7 +43,7 @@ docker run --rm -v "$patches:/set:ro" -v "$out:/out" \
 
 if [ "${3:-}" = --check ]; then
   name="sidepanel-copr-mutter-$fedora-$$"
-  trap 'docker rm -f "$name" > /dev/null 2>&1 || true' EXIT
+  trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$patches"' EXIT
   docker run --name "$name" -v "$out:/src:ro" "fedora:$fedora" bash -euc '
     dnf -q install -y rpm-build dnf-plugins-core > /dev/null
     dnf -q builddep -y /src/mutter-*.lma1.*.src.rpm > /dev/null'
