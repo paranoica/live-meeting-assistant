@@ -6,6 +6,10 @@ Files: *
 Copyright: 2026 paranoica
 License: MIT
 
+Files: apps/lma-desktop/ui/fonts/*
+Copyright: The Inter Project Authors; IBM Corp.
+License: OFL-1.1
+
 Files: vendor/*
 Copyright: the authors of each crate, see its Cargo.toml
 License: various, see the license files of each crate
@@ -16,6 +20,10 @@ License: Apache-2.0 and MIT
 
 License: MIT
  See the LICENSE file in the source tree.
+
+License: OFL-1.1
+ See the OFL-*.txt files in apps/lma-desktop/ui/fonts, installed in
+ /usr/share/doc/sidepanel.
 
 License: Apache-2.0
  On Debian systems, the full text of the Apache License 2.0 is in

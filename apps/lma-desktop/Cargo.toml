@@ -48,6 +48,7 @@ assets = [
     ["packaging/io.github.sidepanel.App.desktop", "usr/share/applications/", "644"],
     ["../../assets/brand/lma-icon.svg", "usr/share/icons/hicolor/scalable/apps/io.github.sidepanel.App.svg", "644"],
     ["packaging/sidepanel.service", "usr/lib/systemd/user/", "644"],
+    ["ui/fonts/OFL-*.txt", "usr/share/doc/sidepanel/", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -62,6 +63,8 @@ assets = [
     { source = "packaging/io.github.sidepanel.App.desktop", dest = "/usr/share/applications/io.github.sidepanel.App.desktop", mode = "644" },
     { source = "../../assets/brand/lma-icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.sidepanel.App.svg", mode = "644" },
     { source = "packaging/sidepanel.service", dest = "/usr/lib/systemd/user/sidepanel.service", mode = "644" },
+    { source = "ui/fonts/OFL-Inter.txt", dest = "/usr/share/licenses/sidepanel/OFL-Inter.txt", mode = "644" },
+    { source = "ui/fonts/OFL-IBMPlexMono.txt", dest = "/usr/share/licenses/sidepanel/OFL-IBMPlexMono.txt", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]

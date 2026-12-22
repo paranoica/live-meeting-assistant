@@ -29,7 +29,7 @@ fi
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-cp "$here/sidepanel.nsi" "$here/sidepanel.ico" "$webview2" "$stage/"
+cp "$here/sidepanel.nsi" "$here/sidepanel.ico" "$here"/../../ui/fonts/OFL-*.txt "$webview2" "$stage/"
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$stage:/work:ro" -v "$bin:/bin-win:ro" -v "$out:/out" -w /work sidepanel-build-nsis \
   makensis -V2 -DVERSION="$version" -DBIN=/bin-win -DOUT=/out sidepanel.nsi

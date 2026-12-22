@@ -18,7 +18,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resourc
 sed "s/@VERSION@/$version/g" "$here/Info.plist" >"$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 cp "$bin/lma-desktop" "$app/Contents/MacOS/"
-cp "$root/LICENSE" "$app/Contents/Resources/"
+cp "$root/LICENSE" "$root"/apps/lma-desktop/ui/fonts/OFL-*.txt "$app/Contents/Resources/"
 
 for size in 16 32 128 256; do
   sips -z $size $size "$root/assets/brand/lma-icon-512.png" --out "$stage/sidepanel.iconset/icon_${size}x${size}.png" >/dev/null

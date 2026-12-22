@@ -6,6 +6,7 @@ pkgbase = sidepanel-git
 	arch = x86_64
 	license = MIT
 	license = Apache-2.0
+	license = OFL-1.1
 	makedepends = git
 	makedepends = cargo
 	makedepends = clang

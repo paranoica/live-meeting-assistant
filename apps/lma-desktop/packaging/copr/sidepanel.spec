@@ -8,7 +8,7 @@ Name:           sidepanel
 Version:        0.1.0
 Release:        1%{?dist}
 Summary:        Live meeting subtitles and on-demand answers in a hidden overlay
-License:        MIT AND Apache-2.0
+License:        MIT AND Apache-2.0 AND OFL-1.1
 URL:            https://github.com/paranoica/live-meeting-assistant
 Source0:        sidepanel-%{version}.tar.xz
 Source1:        %{sherpa}.tar.bz2
@@ -61,7 +61,7 @@ install -Dm644 assets/brand/lma-icon.svg %{buildroot}%{_datadir}/icons/hicolor/s
 install -Dm644 apps/lma-desktop/packaging/sidepanel.service -t %{buildroot}%{_userunitdir}/
 
 %files
-%license LICENSE
+%license LICENSE apps/lma-desktop/ui/fonts/OFL-*.txt
 %{_bindir}/lma-desktop
 %{_bindir}/lma
 %{_prefix}/lib/lma/
