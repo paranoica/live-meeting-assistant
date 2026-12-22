@@ -350,7 +350,7 @@
   }
   function fillBubble(b, x) {
     b._text = x.text; b._sig = sigOf(x);
-    b.className = "bubble" + (x.draft ? " draft" : "") + (x.who ? "" : " nowho");
+    b.className = "bubble" + (x.draft ? " draft" : "") + (x.who === "me" ? " me" : x.who ? "" : " nowho");
     b._txt.textContent = capWords(x.text);
     var w = b._who;
     if (x.who) {
@@ -516,17 +516,6 @@
     };
   }
 
-  function classifyBubbles() {
-    var list = [], boxed = [];
-    subEls.forEach(function (b) { b.classList.remove("boxed"); list.push(b); });
-    list.forEach(function (b) {
-      var cs = getComputedStyle(b._txt);
-      var lh = parseFloat(cs.lineHeight) || 19.5;
-      var pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      boxed.push(Math.round((b._txt.offsetHeight - pad) / lh) >= 3);
-    });
-    list.forEach(function (b, i) { if (boxed[i]) b.classList.add("boxed"); });
-  }
   var prefersReduced = false, autoLow = false, userEffects = window.__lmaFewerEffects !== true;
   var reduceMotion = false, motionQuery = null;
   try { motionQuery = matchMedia("(prefers-reduced-motion: reduce)"); prefersReduced = !!motionQuery.matches; } catch (e) {}
@@ -612,7 +601,6 @@
       prev = b;
     });
     subEls.forEach(function (b, id) { if (!seen.has(id) && !b._deleting) { b.remove(); subEls.delete(id); } });
-    classifyBubbles();
     renderSubs._fresh = fresh;
     if (!suppressSubAnim && fresh.length <= 2) fresh.forEach(reveal);
     capAnswers();
@@ -639,8 +627,7 @@
   function card(o) {
     var ans = el("div");
     ans._kind = o.kind;
-    ans.className = "ans" + (o.kind === "solve" ? " solvek" : "") + (o.hero ? " hero" : "") +
-      (o.open ? " open" : " collapsed");
+    ans.className = "ans" + (o.open ? " open" : " collapsed");
     var bar = el("div", "bar");
     var badge = el("span", "badge " + (o.kind === "solve" ? "solve" : "hint"));
     var bi = el("span", "ic"); bi.append(mksvg(o.kind === "solve" ? "code" : "light"));
@@ -722,7 +709,6 @@
 
   function toTurn(c, tn) {
     if (c._inAnim) c._inAnim.cancel();
-    c.classList.remove("hero");
     setText(c.querySelector(".qt"), qOf(tn.kind, tn.question));
     setText(c.querySelector(".meta"), metaOf(tn.provider, tn.first_token_ms));
     var body = c.querySelector(".body"); body.replaceChildren();
@@ -761,7 +747,7 @@
     turnEls.forEach(function (c, id) { if (!seen.has(id)) { if (pinned === c) pinned = null; turnEls.delete(id); openTurns.delete(id); collapseRemove(c); } });
 
     if (s.kind && (s.answering || s.answer || s.error)) {
-      var o = { kind: s.kind, hero: true, live: true, open: liveOpen, busy: s.answering,
+      var o = { kind: s.kind, live: true, open: liveOpen, busy: s.answering,
         question: qOf(s.kind, s.question), answer: s.answer, error: s.error, reading: s.reading,
         meta: metaOf(s.provider, s.first_token_ms) };
       if (curCard && curAsked === s.ask_seq && curCard._kind === o.kind) {
@@ -1285,7 +1271,7 @@
   function warmGpu(done) {
     if (reduceMotion || !document.body) { if (done) done(); return; }
     var w = document.createElement("div");
-    w.style.cssText = "position:fixed;left:0;top:0;width:48px;height:48px;background:#12161e;opacity:.01;pointer-events:none;border-radius:8px;z-index:-1";
+    w.style.cssText = "position:fixed;left:0;top:0;width:48px;height:48px;background:#1c1d1f;opacity:.01;pointer-events:none;border-radius:8px;z-index:-1";
     document.body.appendChild(w);
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
@@ -1304,13 +1290,6 @@
   }
   updateEmpty();
 
-  try {
-    var lastW = 0;
-    new ResizeObserver(function () {
-      var w = $("subs").clientWidth;
-      if (w && w !== lastW) { lastW = w; if (s && subEls.size) classifyBubbles(); }
-    }).observe($("subs"));
-  } catch (e) {}
   window.addEventListener("resize", capAnswers);
   window.addEventListener("resize", scheduleRects);
   ["transitionend", "transitioncancel"].forEach(function (ev) {

@@ -376,4 +376,26 @@ function russianLeft(doc, root) {
   assert.equal(saves.at(-1).settings.fewer_effects, true);
 }
 
+{
+  const { w, doc } = page();
+  const tabs = [...doc.querySelectorAll("header .nav button")];
+  assert.equal(tabs.length, doc.querySelectorAll(".pane").length, "every pane has its tab in the header");
+  assert.ok(doc.querySelector("header [data-close]"), "the close button sits in the header with the tabs");
+  assert.deepEqual(tabs.map((b) => b.title), tabs.map((b) => b.textContent.trim()), "a tab shown as an icon still says its name");
+  w.__lmaSettings.load({ language: "en" });
+  assert.equal(tabs[0].title, "General");
+  assert.deepEqual(tabs.map((b) => b.title), tabs.map((b) => b.textContent.trim()));
+  assert.equal(doc.querySelectorAll("link[rel=stylesheet], script[src]").length, 0, "the page loads nothing from the network");
+}
+
+{
+  const { w, doc } = page();
+  const row = doc.querySelector("[data-monitor-row]");
+  w.__lmaSettings.load({});
+  assert.equal(w.getComputedStyle(row).display, "none", "one monitor leaves nothing to choose");
+  w.__lmaMonitors = 2;
+  w.__lmaSettings.load({ overlay_monitor: 1 });
+  assert.equal(w.getComputedStyle(row).display, "flex", "two monitors show the choice");
+}
+
 console.log("settings ui: ok");

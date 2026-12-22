@@ -32,7 +32,7 @@ type RectList = std::rc::Rc<std::cell::RefCell<Vec<Rect>>>;
 
 const OVERLAY_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/overlay.html"));
 const UI_BENCH: &str = include_str!("../ui/bench.js");
-const SETTINGS_HTML: &str = include_str!("../ui/settings.html");
+const SETTINGS_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/settings.html"));
 const I18N_RU: &str = include_str!("../ui/i18n/ru.json");
 const I18N_EN: &str = include_str!("../ui/i18n/en.json");
 
@@ -349,7 +349,7 @@ fn open_settings(
         use wry::WebViewBuilderExtUnix;
         let vbox = window.default_vbox().ok_or_else(|| anyhow::anyhow!("no gtk vbox"))?;
         WebViewBuilder::new()
-            .with_background_color((14, 17, 22, 255))
+            .with_background_color((22, 23, 24, 255))
             .with_ipc_handler(ipc)
             .with_initialization_script(&open_pane)
             .with_html(SETTINGS_HTML)
@@ -357,7 +357,7 @@ fn open_settings(
     };
     #[cfg(not(target_os = "linux"))]
     let webview = WebViewBuilder::new_with_web_context(&mut wry::WebContext::new(webview_data()))
-        .with_background_color((14, 17, 22, 255))
+        .with_background_color((22, 23, 24, 255))
         .with_ipc_handler(ipc)
         .with_initialization_script(&open_pane)
         .with_html(SETTINGS_HTML)
@@ -1705,15 +1705,25 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, APP_ID_DEV, Report, Shown, app_icon, clamp_monitor, forwarded,
-        import_in_background, monitor_title, next_monitor, plain_name, session_in, synth_env,
-        window_rects,
+        APP_ID, APP_ID_DEV, OVERLAY_HTML, Report, SETTINGS_HTML, Shown, app_icon, clamp_monitor,
+        forwarded, import_in_background, monitor_title, next_monitor, plain_name, session_in,
+        synth_env, window_rects,
     };
     use lma_core::config::BRAND;
     use lma_core::control::Command;
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn both_pages_carry_their_fonts() {
+        for page in [OVERLAY_HTML, SETTINGS_HTML] {
+            assert_eq!(page.matches("@font-face{").count(), 6);
+            assert_eq!(page.matches("base64,d09GMg").count(), 6, "every font is a woff2 file");
+            assert!(!page.contains("@@LMA_"), "no marker is left");
+            assert!(!page.contains("fonts.googleapis.com"));
+        }
     }
 
     #[test]

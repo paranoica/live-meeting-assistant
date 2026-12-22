@@ -137,6 +137,33 @@ fn overlay_reading_modes_and_prompter_follow_the_speaker() {
 }
 
 #[test]
+fn own_lines_stand_on_the_right_in_the_overlay_and_on_the_phone() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    if !ui.join("node_modules").join("jsdom").exists() {
+        eprintln!(
+            "SKIP own_lines_stand_on_the_right_in_the_overlay_and_on_the_phone: jsdom not installed"
+        );
+        return;
+    }
+    let out = match Command::new("node").arg("bubble_sides.test.mjs").current_dir(&ui).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "SKIP own_lines_stand_on_the_right_in_the_overlay_and_on_the_phone: node not found on PATH"
+            );
+            return;
+        }
+        Err(e) => panic!("failed to launch node: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "bubble sides test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
+
+#[test]
 fn overlay_fewer_effects_stops_animations() {
     let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
     if !ui.join("node_modules").join("jsdom").exists() {
