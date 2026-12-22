@@ -46,5 +46,22 @@
   "Суфлёр": "Суфлёр",
   "Ждём подсказку": "Ждём подсказку",
   "Режим чтения: обычный, узкая колонка под камерой или суфлёр, который идёт за вашей речью": "Режим чтения: обычный, узкая колонка под камерой или суфлёр, который идёт за вашей речью",
-  "В ответе нет текста для чтения": "В ответе нет текста для чтения"
+  "В ответе нет текста для чтения": "В ответе нет текста для чтения",
+  "audio capture failed": "Звук не записывается",
+  "cannot resume capture": "Не удалось продолжить запись",
+  "cannot restart capture": "Не удалось перезапустить запись",
+  "macOS blocks microphone access: System Settings > Privacy & Security > Microphone": "macOS не даёт доступ к микрофону. Разрешите его в «Системных настройках»: «Конфиденциальность и безопасность», «Микрофон»",
+  "Windows blocks microphone access for desktop apps: Settings > Privacy & security > Microphone": "Windows не даёт доступ к микрофону. Разрешите его для классических приложений: «Параметры», «Конфиденциальность и защита», «Микрофон»",
+  "the microphone is in exclusive use by another app": "микрофон занят другим приложением",
+  "the speakers are in exclusive use by another app": "динамики заняты другим приложением",
+  "no microphone found": "микрофон не найден",
+  "no speakers or headphones found": "динамики или наушники не найдены",
+  "speech recognition is off": "Распознавание речи не работает",
+  "quick drafts are off": "Быстрый черновик не работает",
+  "accurate recognition is off, drafts are kept": "Точное распознавание не работает, остаётся черновик",
+  "speech model not found at ": "нет модели речи ",
+  "; Settings, Setup downloads it": ". Скачать её можно в настройках, вкладка «Установка»",
+  "speech models are missing: Settings, Setup downloads them (or `lma setup`)": "Нет моделей речи. Скачать их можно в настройках, вкладка «Установка»",
+  "nothing was said yet: no summary": "Пока ничего не сказано, итога нет",
+  "local model unavailable": "Локальная модель недоступна"
 }

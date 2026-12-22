@@ -6,10 +6,11 @@ import { JSDOM } from "jsdom";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = readFileSync(join(here, "overlay.js"), "utf8");
-const m = js.match(/ {2}function renderNotice\(text\) \{[\s\S]*?\n {2}\}\n/);
+const m = js.match(/ {2}function noticeText\(s\) \{[\s\S]*?\n {2}function renderNotice\(text\) \{[\s\S]*?\n {2}\}\n/);
 if (!m) throw new Error("renderNotice not found in overlay.js");
 
 const en = JSON.parse(readFileSync(join(here, "i18n", "en.json"), "utf8"));
+const ru = JSON.parse(readFileSync(join(here, "i18n", "ru.json"), "utf8"));
 const waiting = "Хоткеи ждут подтверждения: найдите окно GNOME «Добавить сочетания клавиш» через Super";
 
 function overlay(lang) {
@@ -22,11 +23,11 @@ function overlay(lang) {
     `var reduceMotion = true;
      function capAnswers() {}
      function $(id) { return document.getElementById(id); }
-     function t(k) { var d = lang === "en" ? dict : {}; return d[k] != null ? d[k] : k; }
+     function t(k) { var d = dict; return d[k] != null ? d[k] : k; }
      ${m[0]}
      return renderNotice;`,
   );
-  return { render: make(doc, lang, en), box: doc.getElementById("notice") };
+  return { render: make(doc, lang, lang === "en" ? en : ru), box: doc.getElementById("notice") };
 }
 
 {
@@ -62,6 +63,26 @@ function overlay(lang) {
   assert.equal(noticeOf({ notice: "audio", access_note: "screen" }), "audio", "a failure outranks a missing permission");
   assert.equal(noticeOf({ notice: null, access_note: "screen" }), "screen");
   assert.equal(noticeOf({ notice: "audio" }), "audio", "an older core without the field still shows its notice");
+}
+
+{
+  const { render, box } = overlay("ru");
+  const latin = /[a-z]{4,}/;
+  const say = (text) => { render(text); return box.textContent; };
+  assert.match(say("audio capture failed: macOS blocks microphone access: System Settings > Privacy & Security > Microphone"), /^Звук не записывается: macOS не даёт доступ к микрофону/);
+  assert.match(say("audio capture failed: Windows blocks microphone access for desktop apps: Settings > Privacy & security > Microphone"), /Windows не даёт доступ к микрофону/);
+  assert.doesNotMatch(say("cannot resume capture: no microphone found"), latin);
+  const path = "C:\\Users\\a: b\\models\\ggml.bin";
+  assert.equal(say(`speech recognition is off: speech model not found at ${path}; Settings, Setup downloads it`), `Распознавание речи не работает: нет модели речи ${path}. Скачать её можно в настройках, вкладка «Установка»`);
+  assert.equal(say("audio capture failed: Mic audio error 0x88890001"), "Звук не записывается: Mic audio error 0x88890001", "an unknown detail stays as sent");
+  assert.equal(say("something new"), "something new");
+}
+
+{
+  const { render, box } = overlay("en");
+  const text = "audio capture failed: macOS blocks microphone access: System Settings > Privacy & Security > Microphone";
+  render(text);
+  assert.equal(box.textContent, text, "the English overlay shows it as sent");
 }
 
 console.log("notice render: ok");

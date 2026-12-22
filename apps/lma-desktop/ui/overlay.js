@@ -888,10 +888,16 @@
   function noticeOf(s) {
     return s.capture_note || s.hotkeys_note || s.notice || s.access_note || null;
   }
+  function noticeText(s) {
+    var whole = t(s), i = s.indexOf(": "), m;
+    if (whole !== s) return whole;
+    if ((m = s.match(/^(speech model not found at )(.+)(; Settings, Setup downloads it)$/))) return t(m[1]) + m[2] + t(m[3]);
+    return i < 0 ? s : t(s.slice(0, i)) + ": " + noticeText(s.slice(i + 2));
+  }
   function renderNotice(text) {
     var n = $("notice");
     if (!n) return;
-    var want = text ? t(text) : "";
+    var want = text ? noticeText(text) : "";
     if (want === (n._text || "")) return;
     n._text = want;
     if (!want) {

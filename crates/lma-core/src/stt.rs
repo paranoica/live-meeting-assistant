@@ -130,7 +130,7 @@ pub fn detector_path() -> Option<PathBuf> {
 pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
     #[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(unused))]
     let need = |p: &Path| {
-        anyhow::ensure!(p.exists(), "speech model not found at {}; see the README", p.display());
+        anyhow::ensure!(p.exists(), "speech model not found at {}; Settings, Setup downloads it", p.display());
         Ok(p.to_path_buf())
     };
     Ok(match cfg.engine.as_str() {
