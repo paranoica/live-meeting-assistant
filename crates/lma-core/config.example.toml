@@ -33,9 +33,10 @@ dictionaries = ["it"] # term lists that help spell domain words: it, med
 words = ""            # your own words: project names, surnames, abbreviations
 
 [llm]
-# Tried in this order; a provider whose key variable is unset is skipped, and a provider that
+# Set enabled = true on the providers that may answer, here or in Settings, Models. They are
+# tried in this order; a provider whose key variable is unset is skipped, and a provider that
 # fails before its first token hands over to the next one.
-order = ["claude", "openai", "gemini", "deepseek", "ollama"]
+order = ["claude", "openai", "gemini", "deepseek", "grok", "ollama"]
 screenshot = true
 max_image_edge = 1568
 max_transcript_chars = 60000
@@ -62,6 +63,7 @@ preset = "interview"  # interview | behavioural | system-design | live-coding | 
 
 [[llm.providers]]
 name = "claude"
+enabled = false
 kind = "anthropic"
 model = "claude-opus-5-5"
 api_key_env = "ANTHROPIC_API_KEY"
@@ -70,25 +72,37 @@ fallbacks = true      # server-side refusal fallbacks (first-party API only)
 
 [[llm.providers]]
 name = "openai"
+enabled = false
 kind = "openai"
-model = "set-a-current-openai-vision-model"
+model = "gpt-6.2-sol"
 api_key_env = "OPENAI_API_KEY"
 
 [[llm.providers]]
 name = "gemini"
+enabled = false
 kind = "gemini"
-model = "set-a-current-gemini-model"
+model = "gemini-3.8-flash"
 api_key_env = "GEMINI_API_KEY"
 
 [[llm.providers]]
 name = "deepseek"
+enabled = false
 kind = "openai"
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 api_key_env = "DEEPSEEK_API_KEY"
 
 [[llm.providers]]
+name = "grok"
+enabled = false
+kind = "openai"
+base_url = "https://api.x.ai/v1"
+model = "grok-4.3"
+api_key_env = "XAI_API_KEY"
+
+[[llm.providers]]
 name = "ollama"
+enabled = false
 kind = "openai"
 base_url = "http://127.0.0.1:11434/v1"
 model = "gemma3:4b"   # ~2 s per answer beside Whisper on a GTX 1060; the settings window lists others
@@ -105,7 +119,7 @@ top_margin = 48       # top centre, below the GNOME top bar
 opacity = 1.0         # 0.2..1 for the whole window; Ctrl+Alt+[ and ] change it live
 font_size = 14.0
 subtitle_lines = 4    # recent speech above the answer; 0 hides it
-language = "ru"       # "ru", "en" or "auto" (from the locale)
+language = "en"       # "ru", "en" or "auto" (from the locale)
 hide_from_screencast = true   # honoured only by the patched Mutter (apps/mutter-patch)
 stealth = true        # false gives the overlay an ordinary app id, so it shows up in screen
                       # recording and screenshots for development; keep true for real use
@@ -138,7 +152,7 @@ solve = "<Control><Alt>s"     # Solve the task on the screen
 toggle = "<Control><Alt>v"    # Show/Hide
 focus = "<Control><Alt>g"     # make the panel clickable and draggable, or click-through again
 read_mode = "<Control><Alt>j" # reading mode: normal, narrow column, prompter that follows your speech
-record = "<Control><Alt>o"    # pause/resume listening (the microphone is released)
+record = "<Control><Alt>o"    # start/pause listening (the microphone is released)
 clear = "<Control><Alt>n"     # new conversation: forget earlier answers
 zoom_in = "<Control><Alt>equal"
 zoom_out = "<Control><Alt>minus"

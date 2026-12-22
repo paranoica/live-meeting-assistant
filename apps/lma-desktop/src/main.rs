@@ -828,8 +828,7 @@ fn main() -> anyhow::Result<()> {
     let ready_proxy = proxy.clone();
     let hotkeys_hub = hub.clone();
     let ipc_hub = hub.clone();
-    #[cfg(target_os = "linux")]
-    let kwin_hub = hub.clone();
+    let note_hub = hub.clone();
     let ipc = move |req: Request<String>| match ipc::overlay(req.body()) {
         Ok(OverlayMsg::Ready) => {
             let _ = ready_proxy.send_event(UserEvent::Ready);
@@ -1555,7 +1554,7 @@ fn main() -> anyhow::Result<()> {
                     match lma_core::desktop::Desktop::current() {
                         lma_core::desktop::Desktop::Kde => {
                             let app_id = if stealth { APP_ID } else { APP_ID_DEV };
-                            let hub = kwin_hub.clone();
+                            let hub = note_hub.clone();
                             rt.spawn(async move {
                                 if let Err(e) = lma_core::kwin::install(app_id, stealth).await {
                                     eprintln!("lma-desktop: KDE: {e:#}");
@@ -1566,7 +1565,7 @@ fn main() -> anyhow::Result<()> {
                             });
                         }
                         lma_core::desktop::Desktop::Hyprland if stealth => {
-                            let hub = kwin_hub.clone();
+                            let hub = note_hub.clone();
                             rt.spawn_blocking(move || {
                                 let Some(h) = hypr else {
                                     hub.capture_note(Some(lma_core::hypr::NOTE_FAILED));
@@ -1587,7 +1586,7 @@ fn main() -> anyhow::Result<()> {
                             });
                         }
                         lma_core::desktop::Desktop::Gnome if stealth => {
-                            let hub = kwin_hub.clone();
+                            let hub = note_hub.clone();
                             rt.spawn_blocking(move || {
                                 if lma_core::mutter::patched() == Some(false) {
                                     eprintln!("lma-desktop: GNOME runs a Mutter without the LMA patch");
@@ -1595,7 +1594,14 @@ fn main() -> anyhow::Result<()> {
                                 }
                             });
                         }
+                        lma_core::desktop::Desktop::Other if stealth => {
+                            note_hub.capture_note(Some(lma_core::desktop::NOTE_NO_WAY));
+                        }
                         _ => {}
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    if stealth && !lma_platform::capture::hidden_from_capture(window_handle(&window)) {
+                        note_hub.capture_note(Some(lma_core::desktop::NOTE_REFUSED));
                     }
                 }
                 ShellEvent::OpenQuestion => {

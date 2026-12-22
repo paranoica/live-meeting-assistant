@@ -1126,6 +1126,20 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_example_shows_the_real_defaults() {
+        let mut cfg = parse(EXAMPLE).unwrap();
+        let def = parse("").unwrap();
+        let names: Vec<_> = def.llm.providers.iter().map(|p| p.name.clone()).collect();
+        assert_eq!(cfg.llm.order, names);
+        cfg.llm.order.clear();
+        let lines = |c: &Config| format!("{c:#?}").lines().map(str::to_owned).collect::<Vec<_>>();
+        for (example, default) in lines(&cfg).iter().zip(&lines(&def)) {
+            assert_eq!(example, default);
+        }
+        assert_eq!(lines(&cfg).len(), lines(&def).len());
+    }
+
+    #[test]
     fn active_providers_keeps_only_the_enabled_ones_in_order() {
         let def = Config::default();
         assert!(
