@@ -47,7 +47,7 @@ COMMANDS:
     url           print the phone page address
     status        one-line state of the running instance
     quit          stop the running instance
-    init-config   write the example config to ~/.config/lma/config.toml
+    init-config   write the example config to ~/.config/sidepanel/config.toml
     check-config  parse the config and list the providers that have keys
     setup         once per user: install the desktop entry the portals need and allow
                   LMA to take screenshots without a dialog

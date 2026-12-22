@@ -32,4 +32,4 @@ Install `libmutter-14-0`, `gir1.2-mutter-14`, `mutter-common` and `mutter-common
 
 - `screencast-hidden-tests` and `native-unit` (with the screencast tests Ubuntu turns off)
   pass in a development build; the test runner needs `pipewire` and `wireplumber` running.
-- Not yet checked in a live GNOME 46 session.
+- In a live Ubuntu 24.04 session the panel is on screen but missing from the screencast.

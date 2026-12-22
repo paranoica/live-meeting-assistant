@@ -28,4 +28,4 @@ Install `libmutter-16-0`, `gir1.2-mutter-16`, `mutter-common` and `mutter-common
 
 - `screencast-hidden-tests`, `cursor-tests`, `native-screen-cast` and `remote-desktop-tests` pass
   in a development build.
-- Not yet checked in a live GNOME 48 session.
+- In a live Debian 13 session the panel is on screen but missing from the screencast.
