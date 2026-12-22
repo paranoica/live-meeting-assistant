@@ -116,4 +116,4 @@ Packages, each into `target/packages`:
 | deb | `apps/lma-desktop/packaging/linux/build.sh deb` | Docker |
 | rpm | `apps/lma-desktop/packaging/linux/build.sh rpm` | Docker |
 | Windows installer | `apps/lma-desktop/packaging/windows/build.sh` | `cargo-xwin`, Docker |
-| macOS image | `apps/lma-desktop/packaging/macos/build.sh` | a Mac with Apple silicon |
+| macOS image | `SIDEPANEL_ARCHS="arm64 x86_64" apps/lma-desktop/packaging/macos/build.sh` | a Mac, `rustup target add` for the other architecture |
