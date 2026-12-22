@@ -4,7 +4,7 @@ Source: https://github.com/paranoica/live-meeting-assistant
 
 Files: *
 Copyright: 2026 paranoica
-License: MIT
+License: AGPL-3+
 
 Files: apps/lma-desktop/ui/fonts/*
 Copyright: The Inter Project Authors; IBM Corp.
@@ -18,8 +18,13 @@ Files: sherpa/*
 Copyright: Xiaomi Corporation and the sherpa-onnx authors; Microsoft Corporation (onnxruntime)
 License: Apache-2.0 and MIT
 
-License: MIT
- See the LICENSE file in the source tree.
+License: AGPL-3+
+ This program is free software: you can redistribute it and/or modify it
+ under the terms of the GNU Affero General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or (at your
+ option) any later version.
+ .
+ The full text is in the LICENSE file in the source tree.
 
 License: OFL-1.1
  See the OFL-*.txt files in apps/lma-desktop/ui/fonts, installed in

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 description = "LMA desktop shell (web UI over the Rust core): the overlay and settings windows."
-license = "MIT"
+license = "AGPL-3.0-or-later"
 publish = false
 
 [dependencies]

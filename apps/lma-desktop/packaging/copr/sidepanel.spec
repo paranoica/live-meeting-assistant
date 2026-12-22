@@ -8,7 +8,7 @@ Name:           sidepanel
 Version:        0.1.0
 Release:        1%{?dist}
 Summary:        Live meeting subtitles and on-demand answers in a hidden overlay
-License:        MIT AND Apache-2.0 AND OFL-1.1
+License:        AGPL-3.0-or-later AND MIT AND Apache-2.0 AND OFL-1.1
 URL:            https://github.com/paranoica/live-meeting-assistant
 Source0:        sidepanel-%{version}.tar.xz
 Source1:        %{sherpa}.tar.bz2

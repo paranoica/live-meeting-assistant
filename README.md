@@ -115,5 +115,5 @@ interviews and exams forbid any help. Checking that is up to you.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The Mutter patches are under GPL-2.0-or-later, as Mutter is. The Inter
+AGPL-3.0-or-later, see [LICENSE](LICENSE). The Mutter patches are under GPL-2.0-or-later, as Mutter is. The Inter
 and IBM Plex Mono fonts are under the SIL Open Font License.
