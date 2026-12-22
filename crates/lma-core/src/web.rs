@@ -56,15 +56,11 @@ impl AppState {
     }
 }
 
-pub fn resolve_bind(bind: &str) -> anyhow::Result<IpAddr> {
+pub fn resolve_bind(bind: &str) -> anyhow::Result<Option<IpAddr>> {
     if bind != "auto" {
-        return bind.parse().map_err(|e| anyhow::anyhow!("web.bind {bind:?}: {e}"));
+        return bind.parse().map(Some).map_err(|e| anyhow::anyhow!("web.bind {bind:?}: {e}"));
     }
-    let ip = pick_lan(&interfaces()).unwrap_or(Ipv4Addr::LOCALHOST);
-    if ip.is_loopback() {
-        tracing::warn!("no LAN address found; the page is reachable from this machine only");
-    }
-    Ok(IpAddr::V4(ip))
+    Ok(pick_lan(&interfaces()).map(IpAddr::V4))
 }
 
 fn interfaces() -> Vec<(String, Ipv4Addr)> {
@@ -117,37 +113,56 @@ pub fn router(
         .with_state(AppState { hub, token, commands, last_ask: Default::default() })
 }
 
+pub struct Served {
+    pub addr: SocketAddr,
+    handle: axum_server::Handle<SocketAddr>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Served {
+    pub async fn stop(self) {
+        self.handle.shutdown();
+        let _ = self.task.await;
+    }
+}
+
 pub async fn serve(
     addr: SocketAddr,
     hub: Hub,
     token: String,
     tls: Option<&Tls>,
     commands: Option<tokio::sync::mpsc::Sender<Command>>,
-) -> anyhow::Result<SocketAddr> {
-    let app = router(hub, token, commands);
-    let Some(tls) = tls else {
-        let listener = tokio::net::TcpListener::bind(addr).await?;
-        let bound = listener.local_addr()?;
-        tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, app).await {
-                tracing::error!("web server stopped: {e}");
-            }
-        });
-        return Ok(bound);
+) -> anyhow::Result<Served> {
+    let app = router(hub, token, commands).into_make_service();
+    let tls = match tls {
+        Some(t) => Some(
+            axum_server::tls_rustls::RustlsConfig::from_pem(t.cert_pem.clone(), t.key_pem.clone())
+                .await?,
+        ),
+        None => None,
     };
-    let config =
-        axum_server::tls_rustls::RustlsConfig::from_pem(tls.cert_pem.clone(), tls.key_pem.clone())
-            .await?;
     let listener = std::net::TcpListener::bind(addr)?;
     listener.set_nonblocking(true)?;
-    let bound = listener.local_addr()?;
-    let server = axum_server::tls_rustls::from_tcp_rustls(listener, config)?;
-    tokio::spawn(async move {
-        if let Err(e) = server.serve(app.into_make_service()).await {
-            tracing::error!("web server stopped: {e}");
+    let addr = listener.local_addr()?;
+    let handle = axum_server::Handle::new();
+    let stopper = handle.clone();
+    let task = match tls {
+        Some(tls) => {
+            let server = axum_server::from_tcp_rustls(listener, tls)?.handle(stopper);
+            tokio::spawn(async move { ended(server.serve(app).await) })
         }
-    });
-    Ok(bound)
+        None => {
+            let server = axum_server::from_tcp(listener)?.handle(stopper);
+            tokio::spawn(async move { ended(server.serve(app).await) })
+        }
+    };
+    Ok(Served { addr, handle, task })
+}
+
+fn ended(result: std::io::Result<()>) {
+    if let Err(e) = result {
+        tracing::error!("web server stopped: {e}");
+    }
 }
 
 pub struct Tls {
@@ -300,7 +315,8 @@ mod tests {
         let token = new_token();
         let addr = serve("127.0.0.1:0".parse().unwrap(), hub.clone(), token.clone(), None, None)
             .await
-            .unwrap();
+            .unwrap()
+            .addr;
         (addr, hub, token)
     }
 
@@ -335,7 +351,8 @@ mod tests {
         let token = new_token();
         let addr = serve("127.0.0.1:0".parse().unwrap(), hub, token.clone(), Some(&tls), None)
             .await
-            .unwrap();
+            .unwrap()
+            .addr;
         let cert = reqwest::Certificate::from_pem(&tls.cert_pem).unwrap();
         let client = reqwest::Client::builder().add_root_certificate(cert).build().unwrap();
         let base = format!("https://127.0.0.1:{}", addr.port());
@@ -396,9 +413,9 @@ mod tests {
 
     #[test]
     fn explicit_bind_parses_and_garbage_does_not() {
-        assert_eq!(resolve_bind("127.0.0.1").unwrap(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(resolve_bind("127.0.0.1").unwrap(), Some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
         assert!(resolve_bind("not-an-ip").is_err());
-        assert!(!resolve_bind("auto").unwrap().is_unspecified());
+        assert!(!resolve_bind("auto").unwrap().is_some_and(|ip| ip.is_loopback()));
         assert!(interfaces().iter().any(|(_, ip)| ip.is_loopback()));
     }
 
@@ -426,7 +443,8 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(4);
         let addr = serve("127.0.0.1:0".parse().unwrap(), hub, token.clone(), None, Some(tx))
             .await
-            .unwrap();
+            .unwrap()
+            .addr;
         let c = reqwest::Client::new();
         let ask =
             |t: &str, body: String| c.post(format!("http://{addr}/ask?t={t}")).body(body).send();

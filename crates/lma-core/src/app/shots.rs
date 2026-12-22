@@ -56,7 +56,11 @@ mod tests {
         s.push(vec![3], 3);
         s.push(vec![4], 3);
         assert_eq!(s.len(), 3);
-        assert_eq!(s.take(), vec![vec![2], vec![3], vec![4]], "oldest dropped, newest kept, in order");
+        assert_eq!(
+            s.take(),
+            vec![vec![2], vec![3], vec![4]],
+            "oldest dropped, newest kept, in order"
+        );
     }
 
     #[test]

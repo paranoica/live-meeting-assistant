@@ -3,6 +3,8 @@ use std::path::Path;
 use lma_core::config::{
     AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, CARD_MAX, CARD_MIN, Config, WaitFor,
 };
+use lma_core::page::Page;
+use lma_core::qr::Qr;
 use lma_core::settings::Settings;
 use serde_json::{Value, json};
 
@@ -226,6 +228,14 @@ pub fn bench_result_json(
     js_safe(v.to_string())
 }
 
+pub fn page_json(page: &Page) -> String {
+    let mut v = serde_json::to_value(page).unwrap_or_default();
+    if let Some(qr) = page.url().and_then(Qr::new) {
+        v["qr"] = json!({ "size": qr.size(), "path": qr.path() });
+    }
+    js_safe(v.to_string())
+}
+
 pub fn system_preview_json(base: &Config, path: &Path) -> String {
     let settings = Settings::load(path);
     let mut cfg = settings.merged(base).unwrap_or_else(|_| base.clone());
@@ -259,6 +269,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "fewer_effects": cfg.overlay.fewer_effects,
         "save_sessions": cfg.session.save,
         "record_sound": cfg.session.sound,
+        "phone_page": cfg.web.for_phone(),
         "engine": cfg.stt.engine,
         "show_drafts": cfg.stt.show_drafts,
         "speech_language": cfg.stt.language,
@@ -381,6 +392,9 @@ pub fn save_general(base: &Config, path: &Path, page: &str) -> anyhow::Result<Se
     }
     if let Some(b) = v.get("record_sound").and_then(Value::as_bool) {
         s.record_sound = (b != base.session.sound).then_some(b);
+    }
+    if let Some(b) = v.get("phone_page").and_then(Value::as_bool) {
+        s.phone_page = (b != base.web.for_phone()).then_some(b);
     }
     if let Some(e) = v.get("engine").and_then(Value::as_str) {
         s.engine = (e != base.stt.engine).then(|| e.to_owned());
@@ -874,6 +888,7 @@ mod tests {
             "fewer_effects": !base.overlay.fewer_effects,
             "save_sessions": !base.session.save,
             "record_sound": !base.session.sound,
+            "phone_page": !base.web.for_phone(),
         })
         .to_string();
         let s = save_general(&base, &path, &page).unwrap();
@@ -892,6 +907,8 @@ mod tests {
         assert_eq!(s.fewer_effects, Some(!base.overlay.fewer_effects));
         assert_eq!(s.save_sessions, Some(!base.session.save));
         assert_eq!(s.record_sound, Some(!base.session.sound));
+        assert_eq!(s.phone_page, Some(!base.web.for_phone()));
+        assert!(s.merged(&base).unwrap().web.for_phone(), "the switch opens it to the network");
 
         let same = json!({
             "language": base.overlay.language,
@@ -909,11 +926,27 @@ mod tests {
             "fewer_effects": base.overlay.fewer_effects,
             "save_sessions": base.session.save,
             "record_sound": base.session.sound,
+            "phone_page": base.web.for_phone(),
         })
         .to_string();
         let s2 = save_general(&base, &path, &same).unwrap();
         assert_eq!(s2, Settings::default(), "nothing equal to the config is stored");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_page_state_carries_a_code_only_with_a_link() {
+        let url = "https://192.168.0.7:47615/?t=abc".to_owned();
+        let on = Page::On { url: url.clone(), fingerprint: Some("AB:CD".into()) };
+        let v: Value = serde_json::from_str(&page_json(&on)).unwrap();
+        assert_eq!((&v["state"], &v["url"]), (&json!("on"), &json!(url)));
+        assert_eq!(v["fingerprint"], "AB:CD");
+        assert_eq!(v["qr"]["size"], 29);
+        assert!(v["qr"]["path"].as_str().unwrap().starts_with("M0 0h1v1h-1z"));
+        for (page, state) in [(Page::Off, "off"), (Page::Offline, "offline")] {
+            let v: Value = serde_json::from_str(&page_json(&page)).unwrap();
+            assert_eq!(v, json!({ "state": state }));
+        }
     }
 
     fn ui_bound_keys(html: &str) -> Vec<String> {

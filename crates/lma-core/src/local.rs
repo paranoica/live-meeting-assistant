@@ -601,7 +601,9 @@ pub fn unload_all_blocking() {
         return;
     }
     let run = || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            return;
+        };
         rt.block_on(async {
             for (root, model) in targets {
                 let _ = tokio::time::timeout(Duration::from_secs(2), unload(root, model)).await;
@@ -638,8 +640,12 @@ pub(crate) mod tests {
     #[test]
     fn on_linux_ollama_is_looked_for_on_path_in_the_user_bin_and_the_system_bins() {
         let path = vec![PathBuf::from("/opt/x")];
-        let places =
-            ollama_places(path, Some(PathBuf::from("/h/.local/bin")), Some("appdata".into()), false);
+        let places = ollama_places(
+            path,
+            Some(PathBuf::from("/h/.local/bin")),
+            Some("appdata".into()),
+            false,
+        );
         assert_eq!(
             places,
             ["/opt/x/ollama", "/h/.local/bin/ollama", "/usr/local/bin/ollama", "/usr/bin/ollama"]
@@ -802,8 +808,7 @@ pub(crate) mod tests {
         let Some((exe, root)) = fake_serve(&dir) else { return };
         let server = Server::start_with(Some(exe));
         assert!(server.ensure(&root).await.unwrap());
-        let pid: i32 =
-            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
         let alive = || lives(pid);
         let gone_within = |ms: u64| {
             let alive = &alive;
@@ -834,8 +839,7 @@ pub(crate) mod tests {
         assert!(gone_within(3000).await, "stopped once the download is over");
 
         assert!(server.ensure(&root).await.unwrap());
-        let pid: i32 =
-            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
         let alive = || lives(pid);
         let queued = Ollama::shared(&root).queued;
         queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -873,13 +877,11 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(answers(&root).await, "still up after the asking thread ended");
         assert!(!server.ensure(&root).await.unwrap(), "up already: not started twice");
-        let pid: i32 =
-            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
         unsafe { libc::kill(pid, libc::SIGKILL) };
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(server.ensure(&root).await.unwrap(), "started again after it died");
-        let pid: i32 =
-            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
         let s = server.clone();
         tokio::task::spawn_blocking(move || s.stop()).await.unwrap();
         assert!(!lives(pid), "stopped with LMA");

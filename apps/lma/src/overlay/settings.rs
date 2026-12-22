@@ -494,9 +494,12 @@ impl SettingsWindow {
             .selected_text(at_label(at))
             .width(320.0)
             .show_ui(ui, |ui| {
-                for a in
-                    [AnswerTone::Neutral, AnswerTone::Lively, AnswerTone::Dry, AnswerTone::Assertive]
-                {
+                for a in [
+                    AnswerTone::Neutral,
+                    AnswerTone::Lively,
+                    AnswerTone::Dry,
+                    AnswerTone::Assertive,
+                ] {
                     ui.selectable_value(&mut at, a, at_label(a));
                 }
             });

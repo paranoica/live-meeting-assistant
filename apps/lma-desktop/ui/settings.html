@@ -176,6 +176,18 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 .custbox{display:flex;gap:6px;align-items:center}.custbox .cust{flex:1;min-width:0}
 .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;border:1px solid transparent;background:var(--inset);color:var(--dim);cursor:pointer;flex:none;transition:background-color .15s,border-color .15s,color .15s,transform .12s}
 .iconbtn:hover{color:var(--fg);background:var(--row-hov)}.iconbtn:active{transform:scale(.94)}
+.phone{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .26s cubic-bezier(.2,0,0,1),opacity .2s}
+.phone.open{grid-template-rows:1fr;opacity:1}
+.phone-in{overflow:hidden;min-height:0}
+.phone-on{display:flex;gap:18px;padding:14px;border-top:1px solid var(--line-soft)}.phone-on[hidden],.phone-n[hidden]{display:none}
+.qr{width:168px;height:168px;flex:none;border-radius:10px;background:#fff}
+.phone-t{min-width:0;display:flex;flex-direction:column;gap:7px}.phone-t .t{font-size:13px}
+.phone-t .s,.phone-n{font-size:11.5px;line-height:1.45;color:var(--faint)}
+.phone-t .warn{color:var(--rec)}
+.phone-n{padding:12px 14px;border-top:1px solid var(--line-soft)}.phone-n.bad{color:var(--rec)}
+.phone-l{display:flex;align-items:center;gap:8px}
+.url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--mono);color:var(--accent)}
+.sha{display:block;font:10.5px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
 .iconbtn .ic{width:15px;height:15px}.iconbtn .ic svg{width:15px;height:15px}
 .iconbtn.ok{color:var(--good);border-color:var(--good-weak);background:var(--good-weak)}
 .iconbtn.bad{color:var(--rec);border-color:var(--rec-weak);background:var(--rec-weak)}
@@ -268,6 +280,25 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
         <div class="grp"><div class="list">
           <div class="li tap" data-sw><div class="ld"><div class="t">Сохранять историю созвонов<span class="help" data-tip="Транскрипт, ответы и итог каждого созвона сохраняются в папку на диске.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="save_sessions" data-parent="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
           <div class="li tap disabled" data-sw><div class="ld"><div class="t">Записывать звук созвона<span class="help" data-tip="Дополнительно сохраняет mic.wav и system.wav, около 115 МБ в час.">?</span></div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="record_sound" disabled data-child="rec"><span class="tr"></span><span class="kn"></span></label></div></div>
+        </div></div>
+        <div class="grp"><div class="list">
+          <div class="li tap" data-sw><div class="ld"><div class="t">Страница на телефоне<span class="help" data-tip="Телефон не попадает в демонстрацию экрана. Страница видна только в вашей локальной сети и только по этой ссылке. Каждое включение создаёт новую ссылку, выключение закрывает уже открытые страницы.">?</span></div><div class="s">Субтитры и ответы на телефоне или планшете в той же сети.</div></div><div class="ct"><label class="sw"><input type="checkbox" data-set="phone_page"><span class="tr"></span><span class="kn"></span></label></div></div>
+          <div class="phone" data-phone><div class="phone-in">
+            <div class="phone-on" data-phone-on hidden>
+              <svg class="qr" data-qr role="img"></svg>
+              <div class="phone-t">
+                <div class="t">Наведите камеру телефона на код</div>
+                <div class="s" data-cert>При первом открытии телефон предупредит о сертификате. Так и должно быть: сертификат создал этот компьютер.</div>
+                <div class="s warn" data-plain hidden>Шифрование выключено в config.toml. Любой в этой сети может прочитать ссылку и разговор.</div>
+                <div class="phone-l"><span class="url" data-info data-url></span><button class="iconbtn" data-copyurl><span class="ic" data-i="copy"></span></button></div>
+                <div class="s" data-sha-row>Отпечаток сертификата SHA-256:<span class="sha" data-info data-sha></span></div>
+                <div class="s">Не открывается? Проверьте, что телефон в той же сети, а брандмауэр пропускает порт <span data-port></span>.</div>
+              </div>
+            </div>
+            <div class="phone-n" data-phone-wait hidden>Включаю страницу…</div>
+            <div class="phone-n" data-phone-offline hidden>Нет локальной сети. Подключитесь к Wi-Fi или кабелю, страница включится сама.</div>
+            <div class="phone-n bad" data-phone-failed hidden><span>Страница не включилась. Попробую снова через несколько секунд.</span> <span data-info data-err></span></div>
+          </div></div>
         </div></div>
         <div class="grp"><div class="list">
           <div class="li"><div class="ld"><div class="t">Размер и прозрачность</div><div class="s">Сбросить масштаб и прозрачность окна.</div></div><div class="ct"><button class="btn" data-reset="view"><span class="ic" data-i="retr"></span>Сбросить</button></div></div>
@@ -425,6 +456,7 @@ textarea.inp:disabled{opacity:.5;cursor:not-allowed;resize:none}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
   <g id="i-chev"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-x"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></g>
+  <g id="i-copy"><path d="M9 9h10v11H9zM5 15V4h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-retr"><path d="M3 12a9 9 0 1 0 2.6-6.3M3 4v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-refresh"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
   <g id="i-sliders"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M18 17h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="currentColor"/><circle cx="10" cy="12" r="2" fill="currentColor"/><circle cx="16" cy="17" r="2" fill="currentColor"/></g>
@@ -493,6 +525,14 @@ var DICT={
   "Прикладывать скриншот экрана":"Attach a screenshot","Скриншот и для подсказок":"Screenshot for hints too","Сохранять историю созвонов":"Save call history",
   "Кадров в стеке":"Screenshots in stack","Сколько снимков экрана можно накопить и отправить в «Решить» одним запросом. Добавляйте кадры клавишей (Ctrl+Alt+D), отправляйте «Решить».":"How many screenshots you can collect and send to Solve in one request. Add frames with the key (Ctrl+Alt+D), then run Solve.",
   "Добавить кадр в стек":"Add a frame to the stack","Очистить стек кадров":"Clear the frame stack",
+  "Страница на телефоне":"Page on your phone","Субтитры и ответы на телефоне или планшете в той же сети.":"Subtitles and answers on a phone or tablet in the same network.",
+  "Наведите камеру телефона на код":"Point the phone camera at the code",
+  "При первом открытии телефон предупредит о сертификате. Так и должно быть: сертификат создал этот компьютер.":"On the first visit the phone warns about the certificate. That is expected: this computer made it.",
+  "Шифрование выключено в config.toml. Любой в этой сети может прочитать ссылку и разговор.":"Encryption is off in config.toml. Anyone on this network can read the link and the conversation.",
+  "Отпечаток сертификата SHA-256:":"Certificate fingerprint, SHA-256:",
+  "Не открывается? Проверьте, что телефон в той же сети, а брандмауэр пропускает порт":"Does not open? Check that the phone is in the same network and the firewall allows port ",
+  "Включаю страницу…":"Switching the page on…","Нет локальной сети. Подключитесь к Wi-Fi или кабелю, страница включится сама.":"No local network. Connect to Wi-Fi or a cable and the page comes on by itself.",
+  "Страница не включилась. Попробую снова через несколько секунд.":"The page did not come on. Trying again in a few seconds.",
   "Проверить скрытность":"Check stealth","Проверить":"Check","Результат появится на оверлее.":"The result shows on the overlay.",
   "Снимет экран через портал (так его видит демонстрация в браузере: Meet, Zoom в браузере) и покажет на оверлее, виден ли он. Не покрывает прямую запись экрана через драйвер (OBS, GPU Screen Recorder).":"Takes a screenshot through the portal (what a browser screen-share such as Meet or Zoom-in-browser sees) and shows on the overlay whether it is visible. Does not cover direct driver-level capture (OBS, GPU Screen Recorder).",
   "Записывать звук созвона":"Record call audio","Размер и прозрачность":"Size & opacity","Сбросить все настройки":"Reset all settings","Вернуть все параметры к значениям по умолчанию.":"Restore all settings to their defaults.","Тип звонка":"Call type",
@@ -556,6 +596,7 @@ var TIP={
   "Ваше резюме в PDF. Отсюда ИИ берет ваш опыт и проекты для ответов от вашего лица.":"Your résumé as a PDF. The AI pulls your experience and projects from it to answer in your voice.",
   "Документ о компании и продукте в PDF. На него ИИ опирается в ответах про компанию.":"A document about the company and product as a PDF. The AI leans on it for answers about the company.",
   "Готовый системный промпт целиком: ваш текст, язык, формат и документы в том виде, в каком их получает ИИ. На локальной модели документы могут обрезаться по длине.":"The full assembled system prompt: your text, language, format and documents exactly as the AI receives them. On the local model the documents may be cut for length.",
+  "Телефон не попадает в демонстрацию экрана. Страница видна только в вашей локальной сети и только по этой ссылке. Каждое включение создаёт новую ссылку, выключение закрывает уже открытые страницы.":"A phone never shows up in screen sharing. The page is reachable only from your local network and only by this link. Each switch-on makes a new link; switching off closes the pages already open.",
   "Сколько строк распознанной речи держать на экране. 0 скрывает субтитры.":"How many lines of recognized speech to keep on screen. 0 hides subtitles.",
   "Ширина карточки ответов в пикселях. В режиме фокуса тяните за правый край или жмите +/-. Кнопка возвращает панель в центр сверху.":"Answer card width in pixels. In focus mode drag the right edge or press +/-. The button returns the panel to the top center.",
   "На каком мониторе показывать оверлей. Доступно, если мониторов несколько.":"Which monitor shows the overlay. Available when there is more than one.",
@@ -607,7 +648,7 @@ var PH={
 function firstText(el){for(var n=el.firstChild;n;n=n.nextSibling){if(n.nodeType===3&&n.nodeValue.trim())return n;}return null;}
 var TXT=[],TIPS=[],PHS=[],OPTS=[],RELABEL=[];
 function regText(el){if(el.closest(".seg-lang"))return;if(el.hasAttribute&&(el.hasAttribute("data-grant")||el.hasAttribute("data-info")))return;var n=firstText(el);if(!n)return;var k=n.nodeValue.trim();if(DICT[k]!=null)TXT.push({node:n,ru:n.nodeValue,en:DICT[k]});}
-[".nav .lab",".head h2",".gcap",".li .t",".li .s",".pickhead .t",".pickhead .s",".pick .pt",".pick .ps",".btn",".padd",".pchip",".chip",".about",".val",".srow .nm",".srow .size",".seg button"].forEach(function(sel){document.querySelectorAll(sel).forEach(regText);});
+[".nav .lab",".head h2",".gcap",".li .t",".li .s",".phone .t",".phone .s",".phone-n",".phone-n span",".pickhead .t",".pickhead .s",".pick .pt",".pick .ps",".btn",".padd",".pchip",".chip",".about",".val",".srow .nm",".srow .size",".seg button"].forEach(function(sel){document.querySelectorAll(sel).forEach(regText);});
 document.querySelectorAll("[data-tip]").forEach(function(el){var k=el.getAttribute("data-tip");if(TIP[k]!=null)TIPS.push({el:el,ru:k,en:TIP[k]});});
 document.querySelectorAll("[placeholder]").forEach(function(el){var k=el.getAttribute("placeholder");if(PH[k]!=null)PHS.push({el:el,ru:k,en:PH[k]});});
 
@@ -733,7 +774,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     var hw=q('[data-set=hint_window_secs]'); if(hw&&d.hint_window_secs!=null){setDrop(hw,HW_IDX[d.hint_window_secs]!=null?HW_IDX[d.hint_window_secs]:2);}
     var hs=q('[data-set=hint_window_min_segments]'); if(hs&&d.hint_window_min_segments!=null){setSeg(hs,Math.max(0,Math.min(4,(d.hint_window_min_segments|0)-1)));}
     var ms=q('[data-set=max_screenshots]'); if(ms&&d.max_screenshots!=null){setSeg(ms,Math.max(0,Math.min(4,(d.max_screenshots|0)-1)));}
-    ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
+    ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound","phone_page"].forEach(function(k){var el=q('[data-set='+k+']'); if(el&&d[k]!=null){el.checked=!!d[k]; el.dispatchEvent(new Event("change",{bubbles:true}));}});
     var em=q('[data-set=embed_model]'); if(em&&d.embed_model!=null){em.value=d.embed_model;}
     var eng=q('[data-set=engine]'); if(eng&&d.engine!=null){setDrop(eng,ENG_IDX[d.engine]!=null?ENG_IDX[d.engine]:0);}
     var slang=q('[data-set=speech_language]'); if(slang&&d.speech_language!=null){setDrop(slang,SLANG_IDX[d.speech_language]!=null?SLANG_IDX[d.speech_language]:0);}
@@ -837,7 +878,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     if(touched.hint_window_secs){var hw=q('[data-set=hint_window_secs]'); if(hw&&hw.selectedIndex>=0)o.hint_window_secs=IDX_HW[hw.selectedIndex];}
     if(touched.hint_window_min_segments){var hs=q('[data-set=hint_window_min_segments]'); if(hs)o.hint_window_min_segments=Math.max(0,segIdx(hs))+1;}
     if(touched.max_screenshots){var ms=q('[data-set=max_screenshots]'); if(ms)o.max_screenshots=Math.max(0,segIdx(ms))+1;}
-    ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
+    ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound","phone_page"].forEach(function(k){if(touched[k]){var el=q('[data-set='+k+']'); if(el)o[k]=!!el.checked;}});
     if(touched.embed_model){var em=q('[data-set=embed_model]'); if(em)o.embed_model=em.value.trim();}
     if(touched.engine){var eng=q('[data-set=engine]'); if(eng&&eng.selectedIndex>=0)o.engine=IDX_ENG[eng.selectedIndex];}
     if(touched.speech_language){var slang=q('[data-set=speech_language]'); if(slang&&slang.selectedIndex>=0)o.speech_language=IDX_SLANG[slang.selectedIndex];}
@@ -859,6 +900,37 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
   var timer=null;
   function push(){ if(!post||loading)return; clearTimeout(timer); timer=setTimeout(function(){post({op:"save",settings:gather()});},140); }
   window.__lmaSettings={load:applyGeneral};
+  var phoneState={state:"off"};
+  function paintPhone(){
+    var box=q("[data-phone]"),sw=q("[data-set=phone_page]"); if(!box||!sw)return;
+    var p=phoneState,on=sw.checked,st=!on?"":p.state==="off"?"wait":p.state;
+    if(on)["on","wait","offline","failed"].forEach(function(k){q("[data-phone-"+k+"]").hidden=k!==st;});
+    box.classList.toggle("open",on); box.inert=!on;
+    if(st==="on"){
+      var svg=q("[data-qr]"); svg.replaceChildren();
+      if(p.qr){var n=p.qr.size+8; svg.setAttribute("viewBox","-4 -4 "+n+" "+n); svg.setAttribute("shape-rendering","crispEdges");
+        var d=document.createElementNS("http://www.w3.org/2000/svg","path"); d.setAttribute("d",p.qr.path); d.setAttribute("fill","#121314"); svg.appendChild(d);}
+      svg.style.display=p.qr?"":"none";
+      q("[data-url]").textContent=p.url; q("[data-port]").textContent=(p.url.match(/:(\d+)\/\?/)||["",""])[1];
+      q("[data-sha-row]").hidden=q("[data-cert]").hidden=!p.fingerprint; q("[data-plain]").hidden=!!p.fingerprint; q("[data-sha]").textContent=p.fingerprint||"";
+    }
+    q("[data-err]").textContent=st==="failed"?p.error:"";
+  }
+  var phoneAsked=false;
+  window.__lmaSettings.page=function(p){
+    phoneState=p||{state:"off"}; paintPhone();
+    if(!phoneAsked||phoneState.state==="off")return;
+    phoneAsked=false;
+    setTimeout(function(){q("[data-phone]").scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});},280);
+  };
+  q("[data-set=phone_page]").addEventListener("change",function(e){if(!loading)phoneAsked=e.target.checked;paintPhone();});
+  var cu=q("[data-copyurl]"),cuT;
+  function cuTitle(){tt(cu,"Скопировать ссылку","Copy the link");} cuTitle(); RELABEL.push(cuTitle);
+  cu.addEventListener("click",function(){
+    var ta=document.createElement("textarea"); ta.value=phoneState.url||""; ta.style.cssText="position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
+    var ok=false; try{ok=document.execCommand("copy");}catch(e){} ta.remove(); if(!ok)return;
+    setRes(cu,"check","ok"); clearTimeout(cuT); cuT=setTimeout(function(){setRes(cu,"copy");},1400);
+  });
   document.querySelectorAll('.prov[data-provider] [data-save]').forEach(function(btn){btn.addEventListener("click",function(){var row=btn.closest(".prov");var env=row.getAttribute("data-env");if(!env||!post)return;var ki=row.querySelector(".key");var key=ki?ki.value.trim():"";post({op:"save-key",var:env,key:key});setRes(btn,"check","ok");if(ki){ki.value="";ki.placeholder=key?"••••••••••••":(lang==="en"?"API key":"API-ключ");}var kbt=row.querySelector("[data-keybtn]"),kbx=row.querySelector("[data-keybox]");if(kbt){kbt.classList.toggle("ok",!!key);if(key)tt(kbt,"Ключ сохранён. Нажмите, чтобы заменить","Key saved. Click to replace it");else tt(kbt,"Ввести API-ключ","Enter the API key");}if(kbx){kbx.hidden=true;if(kbt)kbt.classList.remove("open");}});});
   document.querySelectorAll('.prov[data-provider] [data-test]').forEach(function(btn){btn.addEventListener("click",function(){if(!post)return;var row=btn.closest(".prov");setBusy(btn);post({op:"test-provider",name:row.getAttribute("data-provider")});});});
   var provList=q('[data-provlist]'); var provDragRow=null;
@@ -1176,7 +1248,7 @@ RELABEL.push(function(){if(!capK)renderKeys(curOS);});
     inp.addEventListener("keydown",function(e){if(e.key==="Enter")done(true);else if(e.key==="Escape")done(false);});
     inp.addEventListener("blur",function(){done(false);});
   });
-  ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
+  ["screenshot","screenshot_on_hint","rag","remember","fewer_effects","save_sessions","record_sound","phone_page"].forEach(function(k){var el=q('[data-set='+k+']'); if(el)el.addEventListener("change",function(){if(loading)return;touched[k]=true;push();});});
   var emEl=q('[data-set=embed_model]'); if(emEl)emEl.addEventListener("input",function(){if(loading)return;touched.embed_model=true;push();});
   [[".seg-lang","language"],['[data-set=subtitle_lines]',"subtitle_lines"],['[data-set=hint_window_min_segments]',"hint_window_min_segments"],['[data-set=max_screenshots]',"max_screenshots"]].forEach(function(p){var g=q(p[0]); if(g)g.querySelectorAll("button").forEach(function(b){b.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});
   [['[data-set=source]',"source"],['[data-set=context_secs]',"context_secs"],['[data-set=engine]',"engine"],['[data-set=speech_language]',"speech_language"],['[data-set=preset]',"preset"],['[data-set=answer_language]',"answer_language"],['[data-set=answer_format]',"answer_format"],['[data-set=answer_tone]',"answer_tone"],['[data-set=hint_window_secs]',"hint_window_secs"]].forEach(function(p){var sel=q(p[0]);if(!sel)return;var w=sel.closest(".ddwrap");if(w)w.querySelectorAll(".dd-menu .dd-opt").forEach(function(o){o.addEventListener("click",function(){touched[p[1]]=true;setTimeout(push,0);});});});

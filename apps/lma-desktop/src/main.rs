@@ -13,6 +13,7 @@ use lma_core::app::{self, Options, ShellEvent};
 use lma_core::config::Config;
 use lma_core::control::Command;
 use lma_core::hub::{Hub, Subtitle, Update};
+use lma_core::page::Page;
 use lma_core::settings::Settings;
 
 mod ipc;
@@ -93,8 +94,13 @@ enum UserEvent {
     SettingsRebind(String, String),
     SettingsSuppress(bool),
     SettingsHistRefresh,
+    SettingsPage,
     SettingsAddProvider(NewProvider),
     SettingsRemoveProvider(String),
+}
+
+fn page_script(page: &Page) -> String {
+    format!("window.__lmaSettings.page({})", settings_bridge::page_json(page))
 }
 
 fn to_json(u: &Update) -> String {
@@ -580,13 +586,15 @@ fn main() -> anyhow::Result<()> {
         .and_then(|i| args.get(i + 1))
         .map(std::path::PathBuf::from)
         .unwrap_or_else(Config::default_path);
-    let base = Config::load(&config_path)?;
+    let mut base = Config::load(&config_path)?;
+    base.web.enabled = false;
     let settings_path = Settings::path(&config_path);
-    let config = match Settings::load(&settings_path).merged(&base) {
+    let saved = Settings::load(&settings_path);
+    let config = match saved.merged(&base) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("lma-desktop: {} ignored: {e:#}", settings_path.display());
-            base.clone()
+            Config { web: saved.web(&base), ..base.clone() }
         }
     };
 
@@ -735,13 +743,24 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
+    let (page_tx, page) = tokio::sync::watch::channel(Page::Off);
+    {
+        let mut page = page.clone();
+        let proxy = proxy.clone();
+        rt.spawn(async move {
+            while page.changed().await.is_ok() {
+                let _ = proxy.send_event(UserEvent::SettingsPage);
+            }
+        });
+    }
+
     let ipc_cmd = cmd_tx.clone();
     let settings_cmd = cmd_tx.clone();
 
     let base_ui = base.clone();
     {
         let hub = hub.clone();
-        let opts = Options { config, base, config_path, overlay: true, web: false };
+        let opts = Options { config, base, config_path, overlay: true, web: true, page: page_tx };
         let proxy = proxy.clone();
         rt.spawn(async move {
             if let Err(e) =
@@ -1003,9 +1022,15 @@ fn main() -> anyhow::Result<()> {
                         wv.evaluate_script(&format!("window.__lmaMonitors={monitor_count}"));
                     let json = settings_bridge::current_general_json(&base_ui, &settings_path);
                     let _ = wv.evaluate_script(&format!("window.__lmaSettings.load({json})"));
+                    let _ = wv.evaluate_script(&page_script(&page.borrow()));
                     keep_hidden(w, stealth, "settings");
                     w.set_visible(true);
                     w.set_focus();
+                }
+            }
+            Event::UserEvent(UserEvent::SettingsPage) => {
+                if let Some((_, wv)) = &settings {
+                    let _ = wv.evaluate_script(&page_script(&page.borrow()));
                 }
             }
             Event::UserEvent(UserEvent::SettingsSave(json)) => {

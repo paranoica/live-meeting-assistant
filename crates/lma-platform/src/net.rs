@@ -13,7 +13,9 @@ pub fn ipv4_interfaces() -> Vec<(String, Ipv4Addr)> {
         while !cur.is_null() {
             let ifa = &*cur;
             let up = ifa.ifa_flags & (libc::IFF_UP as u32) != 0;
+            let tunnel = ifa.ifa_flags & (libc::IFF_POINTOPOINT as u32) != 0;
             if up
+                && !tunnel
                 && !ifa.ifa_addr.is_null()
                 && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET
             {
@@ -93,11 +95,12 @@ struct Adapter {
 
 #[cfg(any(windows, test))]
 fn lan_view(all: Vec<Adapter>) -> Vec<(String, Ipv4Addr)> {
+    const PPP: u32 = 23;
     const LOOPBACK: u32 = 24;
     const PROP_VIRTUAL: u32 = 53;
     const TUNNEL: u32 = 131;
     let real: Vec<Adapter> =
-        all.into_iter().filter(|a| a.kind != PROP_VIRTUAL && a.kind != TUNNEL).collect();
+        all.into_iter().filter(|a| ![PPP, PROP_VIRTUAL, TUNNEL].contains(&a.kind)).collect();
     let any_routed = real.iter().any(|a| a.kind != LOOPBACK && a.routed);
     real.into_iter()
         .filter(|a| a.kind == LOOPBACK || a.routed || !any_routed)
@@ -132,6 +135,7 @@ mod tests {
                 a("ZeroTier One [8056c2e21c000001]", [192, 168, 191, 7], 6, false),
                 a("WireGuard", [10, 8, 0, 2], 53, true),
                 a("OpenVPN Wintun", [10, 9, 0, 2], 131, true),
+                a("Office VPN", [10, 7, 0, 2], 23, true),
                 a("vEthernet (External)", [192, 168, 1, 20], 6, true),
             ]
         };

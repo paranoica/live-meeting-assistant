@@ -168,6 +168,24 @@
           listening:"listening", asking:"thinking", askph:"Your own question to the model…", asks:"Ask",
           askfail:"The question was not sent" },
   };
+  const NOTES = {
+    "audio capture failed":"Звук не записывается", "cannot resume capture":"Не удалось продолжить запись", "cannot restart capture":"Не удалось перезапустить запись",
+    "macOS blocks microphone access: System Settings > Privacy & Security > Microphone":"macOS не даёт доступ к микрофону. Разрешите его в «Системных настройках»: «Конфиденциальность и безопасность», «Микрофон»",
+    "Windows blocks microphone access for desktop apps: Settings > Privacy & security > Microphone":"Windows не даёт доступ к микрофону. Разрешите его для классических приложений: «Параметры», «Конфиденциальность и защита», «Микрофон»",
+    "the microphone is in exclusive use by another app":"микрофон занят другим приложением", "the speakers are in exclusive use by another app":"динамики заняты другим приложением",
+    "no microphone found":"микрофон не найден", "no speakers or headphones found":"динамики или наушники не найдены",
+    "speech recognition is off":"Распознавание речи не работает", "quick drafts are off":"Быстрый черновик не работает",
+    "accurate recognition is off, drafts are kept":"Точное распознавание не работает, остаётся черновик",
+    "speech models are missing: Settings, Setup downloads them (or `lma setup`)":"Нет моделей речи. Скачать их можно в настройках, вкладка «Установка»",
+    "nothing was said yet: no summary":"Пока ничего не сказано, итога нет", "local model unavailable":"Локальная модель недоступна",
+  };
+  const note = (s) => {
+    if (lang !== "ru" || !s) return s;
+    const lost = s.match(/^speech model not found at (.+); Settings, Setup downloads it$/);
+    if (lost) return "нет модели речи " + lost[1] + ". Скачать её можно в настройках, вкладка «Установка»";
+    const i = s.indexOf(": ");
+    return NOTES[s] || (i < 0 ? s : (NOTES[s.slice(0, i)] || s.slice(0, i)) + ": " + note(s.slice(i + 2)));
+  };
   const $ = (id) => document.getElementById(id);
   const stored = (() => { try { return localStorage.getItem("lma-lang"); } catch (e) { return null; } })();
   let lang = stored || ((navigator.language || "").startsWith("ru") ? "ru" : "en");
@@ -266,7 +284,7 @@
       d.className = [x.who === "me" ? "me" : "", x.draft ? "draft" : ""].filter(Boolean).join(" ");
       return d;
     }));
-    $("notice").textContent = s.notice || "";
+    $("notice").textContent = note(s.notice || "");
     if (turnsStale) { turnsStale = false; renderTurns(t); }
     const q = s.show_question ? (s.question || (s.kind === "solve" ? t.task : "")) : "";
     $("q").textContent = q; $("q").style.display = q ? "block" : "none";

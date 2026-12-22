@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use crate::overlay::{self, Overlay, UiEvent};
 use crate::settings::Settings;
 
 pub use lma_core::app::{Budget, Options, ShellEvent, local_model};
+use lma_core::page::Page;
 
 fn ui_event(e: ShellEvent) -> Option<UiEvent> {
     Some(match e {
@@ -45,6 +47,22 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
     let (done_tx, done_rx) = oneshot::channel::<anyhow::Result<()>>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(16);
     let (settings_tx, settings_rx) = mpsc::channel::<Settings>(4);
+
+    let mut page = opts.page.subscribe();
+    if std::io::stderr().is_terminal() {
+        rt.spawn(async move {
+            while page.changed().await.is_ok() {
+                if let Page::On { url, fingerprint } = &*page.borrow_and_update() {
+                    eprintln!("LMA page for a phone or tablet on this network:\n  {url}");
+                    if let Some(sha) = fingerprint {
+                        eprintln!(
+                            "  accept the certificate once on the phone; its SHA-256 is\n  {sha}"
+                        );
+                    }
+                }
+            }
+        });
+    }
 
     let overlay_on = opts.overlay && opts.config.overlay.enabled;
     let overlay_cfg = opts.config.overlay.clone();

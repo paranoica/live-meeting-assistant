@@ -195,7 +195,8 @@ impl AskJob<'_> {
         let tail = self.reply_tail(transcript, asked);
         let (system, task, said) = self.compose(self.budget, transcript, asked, &earlier, n_images);
         let solve = self.kind == AskKind::Solve;
-        let mut prompt = build_prompt(&system, &task, &said.text, &earlier, images.clone(), cap, &tail);
+        let mut prompt =
+            build_prompt(&system, &task, &said.text, &earlier, images.clone(), cap, &tail);
         prompt.solve = solve;
         if let Some(b) = self.fallback {
             let earlier = render_history(history, b.history);
@@ -282,8 +283,7 @@ pub(super) async fn answer(
     }
     let prefer_image =
         matches!(job.kind, AskKind::Solve) && llm.solve_prefers_cloud && !images.is_empty();
-    let (first, said) =
-        job.prompt(transcript, asked.as_deref(), &history, images.clone());
+    let (first, said) = job.prompt(transcript, asked.as_deref(), &history, images.clone());
     let speculating = llm.wait_for == WaitFor::Speculate && !said.drafts.is_empty();
     let corrected = async {
         let deadline = tokio::time::Instant::from_std(job.began + SETTLE_LIMIT);

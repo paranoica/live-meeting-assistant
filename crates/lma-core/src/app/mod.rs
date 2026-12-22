@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::audio::{Block, Capture, Channel, Cutter, Plan, SAMPLE_RATE};
@@ -11,10 +11,11 @@ use crate::config::{AudioSource, Config, SttConfig, WaitFor};
 use crate::control::{self, Command};
 use crate::hub::{AskKind, Hub, Subtitle, Turn};
 use crate::llm::{LlmEvent, Prompt, Router, Timeouts};
+use crate::page::Page;
+use crate::portal;
 use crate::settings::Settings;
 use crate::stt::Hear;
 use crate::transcript::{Speaker, Transcript, looks_like_question};
-use crate::{portal, web};
 
 #[derive(Debug, Clone, Copy)]
 pub enum ShellEvent {
@@ -48,6 +49,7 @@ pub struct Options {
     pub config_path: std::path::PathBuf,
     pub overlay: bool,
     pub web: bool,
+    pub page: watch::Sender<Page>,
 }
 
 struct Core {
@@ -63,7 +65,8 @@ struct Core {
     router: Arc<Router>,
     transcript: Arc<Mutex<Transcript>>,
     portal: Option<portal::Portal>,
-    url: Option<String>,
+    page: watch::Receiver<Page>,
+    web_wish: Option<watch::Sender<crate::config::WebConfig>>,
     asking: Option<JoinHandle<()>>,
 
     ask_gen: Arc<AtomicU64>,
@@ -124,45 +127,13 @@ pub async fn core(
     }
     let router = Arc::new(Router::new(cfg.active_providers()?, Timeouts::default())?);
 
-    let url = if opts.web && cfg.web.enabled {
-        let ip = web::resolve_bind(&cfg.web.bind)?;
-        let token = web::new_token();
-        let tls = if cfg.web.tls {
-            Some(web::load_or_create_tls(&Config::data_dir().join("tls"), ip)?)
-        } else {
-            None
-        };
-        let commands = Some(cmd_tx.clone());
-        match web::serve(
-            (ip, cfg.web.port).into(),
-            hub.clone(),
-            token.clone(),
-            tls.as_ref(),
-            commands,
-        )
-        .await
-        {
-            Ok(addr) => {
-                let scheme = if tls.is_some() { "https" } else { "http" };
-                let url = format!("{scheme}://{addr}/?t={token}");
-                eprintln!("LMA page for a phone or tablet on this network:\n  {url}");
-                if let Some(tls) = &tls {
-                    eprintln!(
-                        "  self-signed certificate; accept it once on the phone after checking\n  \
-                         SHA-256 {}",
-                        tls.fingerprint
-                    );
-                }
-                Some(url)
-            }
-            Err(e) => {
-                tracing::warn!("web page disabled: cannot bind {ip}:{}: {e}", cfg.web.port);
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let page = opts.page.subscribe();
+    let web_wish = opts.web.then(|| {
+        let (wish, wishes) = watch::channel(cfg.web.clone());
+        let tls = Config::data_dir().join("tls");
+        tokio::spawn(crate::page::run(wishes, opts.page, hub.clone(), cmd_tx.clone(), tls));
+        wish
+    });
 
     let portal = if cfg.hotkeys.portal || cfg.llm.screenshot {
         if cfg.hotkeys.portal
@@ -310,7 +281,8 @@ pub async fn core(
         router,
         transcript,
         portal,
-        url,
+        page,
+        web_wish,
         asking: None,
         ask_gen: Arc::new(AtomicU64::new(0)),
         shots: Arc::default(),
@@ -645,11 +617,8 @@ async fn focus_docs(
     if !llm.rag || llm.embed_model.trim().is_empty() || budget_docs == 0 {
         return;
     }
-    let Some(root) = llm
-        .providers
-        .iter()
-        .find(|p| crate::local::is_ollama(p))
-        .and_then(crate::local::api_root)
+    let Some(root) =
+        llm.providers.iter().find(|p| crate::local::is_ollama(p)).and_then(crate::local::api_root)
     else {
         return;
     };
@@ -657,13 +626,10 @@ async fn focus_docs(
         Some(q) => q.to_owned(),
         None => {
             let tr = transcript.lock().expect("transcript lock");
-            tr.last_question_windowed(
-                u64::from(llm.hint_window_secs),
-                llm.hint_window_min_segments,
-            )
-            .filter(|q| still_open(&tr, q, answered))
-            .map(str::to_owned)
-            .unwrap_or_else(|| tr.last_words(8))
+            tr.last_question_windowed(u64::from(llm.hint_window_secs), llm.hint_window_min_segments)
+                .filter(|q| still_open(&tr, q, answered))
+                .map(str::to_owned)
+                .unwrap_or_else(|| tr.last_words(8))
         }
     };
     if query.trim().is_empty() {
@@ -684,9 +650,7 @@ async fn focus_docs(
     else {
         return;
     };
-    if cv_big
-        && let Some(e) = rag.embedded(&root, &model, &cv, crate::rag::CHUNK_CHARS).await
-    {
+    if cv_big && let Some(e) = rag.embedded(&root, &model, &cv, crate::rag::CHUNK_CHARS).await {
         let r = crate::rag::rank(&e, &qvec, budget_docs);
         if !r.is_empty() {
             llm.docs.cv = r;
@@ -849,7 +813,9 @@ impl Core {
             }
             Command::ResetView => self.to_shell(ShellEvent::ResetView),
             Command::ReadMode => self.to_shell(ShellEvent::ReadMode),
-            Command::Url => self.url.clone().unwrap_or_else(|| "err web page is off".into()),
+            Command::Url => {
+                self.page.borrow().url().unwrap_or("err the phone page is off").to_owned()
+            }
             Command::Status => {
                 let s = self.hub.snapshot();
                 let n = self.transcript.lock().expect("transcript lock").len();
@@ -876,6 +842,16 @@ impl Core {
         }
     }
 
+    fn wish_page(&self, web: &crate::config::WebConfig) {
+        if let Some(wish) = &self.web_wish {
+            wish.send_if_modified(|w| {
+                let new = w != web;
+                w.clone_from(web);
+                new
+            });
+        }
+    }
+
     fn apply_settings(&mut self, s: &Settings) {
         let cfg = match s.merged(&self.base) {
             Ok(mut cfg) => {
@@ -884,6 +860,7 @@ impl Core {
             }
             Err(e) => {
                 tracing::warn!("settings not applied: {e:#}");
+                self.wish_page(&s.web(&self.base));
 
                 self.cfg.llm.docs = crate::context::load_for(&self.cfg.llm.profile);
                 return;
@@ -930,6 +907,7 @@ impl Core {
         {
             wish.send_modify(|w| w.shortcuts = all_shortcuts(&cfg.hotkeys));
         }
+        self.wish_page(&cfg.web);
         self.cfg = cfg;
         #[cfg(target_os = "macos")]
         if !self.cfg.llm.screenshot {
@@ -1354,16 +1332,16 @@ impl Stop {
 }
 
 mod ask;
-pub mod llm_bench;
 mod lanes;
+pub mod llm_bench;
 mod shots;
 mod stealth;
 #[cfg(test)]
 mod tests;
 
-use ask::*;
 #[cfg(any(not(target_os = "linux"), test))]
 pub(crate) use ask::frame_png;
+use ask::*;
 use lanes::*;
 
 pub use ask::{Budget, local_model};

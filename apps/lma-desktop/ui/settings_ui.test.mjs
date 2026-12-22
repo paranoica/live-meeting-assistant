@@ -28,6 +28,9 @@ function page(openPane) {
       w.Element.prototype.animate = function () {
         return { finished: Promise.resolve(), cancel() {}, onfinish: null };
       };
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.__scrolled = 0;
+      w.Element.prototype.scrollIntoView = function () { w.__scrolled += this.hasAttribute("data-phone") ? 1 : 0; };
       w.CSS = { escape: (s) => String(s).replace(/["\\]/g, "\\$&") };
       w.ResizeObserver = class { observe() {} disconnect() {} };
     },
@@ -404,6 +407,44 @@ function russianLeft(doc, root) {
   assert.equal(select(doc.body), "none", "quick clicks do not select the page");
   for (const el of doc.querySelectorAll("input:not([type=checkbox]), textarea, .preview:not(.empty), [data-info]"))
     assert.equal(select(el), "text", "typed text and system details can be selected");
+}
+
+{
+  const { w, doc, posted } = page();
+  const $ = (s) => doc.querySelector(s);
+  const A = w.__lmaSettings, sw = $("[data-set=phone_page]"), card = $("[data-phone]");
+  const shown = () => ["on", "wait", "offline", "failed"].filter((k) => !$(`[data-phone-${k}]`).hidden);
+  const url = "https://192.168.0.7:47615/?t=abc";
+  A.load({ language: "en", phone_page: false });
+  A.page({ state: "off" });
+  assert.equal(card.classList.contains("open"), false, "off shows no link");
+  assert.equal(card.inert, true);
+  sw.click();
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(JSON.parse(JSON.stringify(posted)).filter((m) => m.settings?.phone_page === true).length, 1, "the switch is saved once");
+  assert.deepEqual(shown(), ["wait"]);
+  A.page({ state: "on", url, fingerprint: "AB:CD", qr: { size: 25, path: "M0 0h1v1h-1z" } });
+  assert.deepEqual(shown(), ["on"]);
+  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(w.__scrolled, 1, "the code comes into view after switching on");
+  assert.equal($("[data-url]").textContent, url);
+  assert.equal($("[data-port]").textContent, "47615");
+  assert.equal($("[data-sha]").textContent, "AB:CD");
+  assert.equal($("[data-plain]").hidden, true);
+  assert.equal($("[data-qr]").getAttribute("viewBox"), "-4 -4 33 33", "a quiet border of four modules");
+  assert.equal($("[data-qr] path").getAttribute("d"), "M0 0h1v1h-1z");
+  assert.equal(cyr.test(card.textContent), false, card.textContent);
+  A.page({ state: "on", url: "http://192.168.0.7:47615/?t=abc", fingerprint: null, qr: null });
+  assert.deepEqual(["sha-row", "cert", "plain"].map((k) => $(`[data-${k}]`).hidden), [true, true, false], "plain HTTP warns instead of naming a certificate");
+  A.page({ state: "offline" });
+  assert.deepEqual(shown(), ["offline"]);
+  A.page({ state: "failed", error: "<b>busy</b>" });
+  assert.deepEqual(shown(), ["failed"]);
+  assert.equal($("[data-err]").textContent, "<b>busy</b>");
+  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(w.__scrolled, 1, "a later change does not move the page");
+  sw.click();
+  assert.equal(card.classList.contains("open"), false, "switching off hides the link at once");
 }
 
 console.log("settings ui: ok");

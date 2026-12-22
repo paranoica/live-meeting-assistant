@@ -85,4 +85,25 @@ function overlay(lang) {
   assert.equal(box.textContent, text, "the English overlay shows it as sent");
 }
 
+{
+  const phone = readFileSync(join(here, "../../../crates/lma-core/src/web_page.html"), "utf8");
+  const part = phone.match(/ {2}const NOTES = \{[\s\S]*?\n {2}\};\n {2}const note = [\s\S]*?\n {2}\};\n/);
+  assert.ok(part, "the phone page translates notices");
+  const make = (lang) => new Function("lang", `${part[0]} return { NOTES, note };`)(lang);
+  const { NOTES, note } = make("ru");
+  for (const [k, v] of Object.entries(NOTES)) assert.equal(v, ru[k], `the phone and the overlay say the same: ${k}`);
+  const { render, box } = overlay("ru");
+  for (const text of [
+    "audio capture failed: macOS blocks microphone access: System Settings > Privacy & Security > Microphone",
+    "speech recognition is off: speech model not found at /home/a: b/x.bin; Settings, Setup downloads it",
+    "cannot resume capture: 0x1",
+    "something new",
+    "",
+  ]) {
+    render(text);
+    assert.equal(note(text), box.hidden ? "" : box.textContent);
+    assert.equal(make("en").note(text), text);
+  }
+}
+
 console.log("notice render: ok");

@@ -499,7 +499,9 @@ mod tests {
         p.strip_image();
         assert!(p.images.is_empty());
         assert!(!p.text.contains("screenshot"), "the screenshot sentence stayed: {:?}", p.text);
-        assert!(p.text.contains("task") && p.text.contains("transcript") && p.text.contains("tail"));
+        assert!(
+            p.text.contains("task") && p.text.contains("transcript") && p.text.contains("tail")
+        );
     }
 
     #[test]

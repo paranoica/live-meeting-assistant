@@ -212,9 +212,7 @@ pub fn changed_keybinding_id(line: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-pub fn labels(
-    h: &crate::config::HotkeyConfig,
-) -> std::collections::BTreeMap<String, String> {
+pub fn labels(h: &crate::config::HotkeyConfig) -> std::collections::BTreeMap<String, String> {
     crate::app::shortcuts(h)
         .into_iter()
         .filter_map(|s| {
@@ -346,7 +344,10 @@ mod tests {
         for id in ["ask", "solve"] {
             let sub = format!("{SUB}:{}", path_for(id));
             let binding = out.iter().find(|(s, k, _)| *s == sub && k == "binding");
-            assert_eq!(binding.map(|b| b.2.clone()), Some(gvar_str(&format!("<Control><Alt>{id}"))));
+            assert_eq!(
+                binding.map(|b| b.2.clone()),
+                Some(gvar_str(&format!("<Control><Alt>{id}")))
+            );
         }
     }
 

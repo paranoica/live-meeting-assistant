@@ -264,8 +264,7 @@ mod tests {
 
     #[test]
     fn retrieve_takes_the_top_scoring_chunks_within_budget_in_reading_order() {
-        let chunks =
-            vec!["a".repeat(100), "b".repeat(100), "c".repeat(100), "d".repeat(100)];
+        let chunks = vec!["a".repeat(100), "b".repeat(100), "c".repeat(100), "d".repeat(100)];
         let scores = vec![0.1, 0.9, 0.5, 0.2];
         let got = retrieve(&chunks, &scores, 250);
         assert!(got.contains(&"b".repeat(100)) && got.contains(&"c".repeat(100)));
@@ -291,8 +290,8 @@ mod tests {
         assert_eq!(got, "one\n\ntwo\n\nthree");
     }
 
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn kw(s: &str, w: &str) -> f32 {
         if s.to_lowercase().contains(w) { 1.0 } else { 0.0 }
@@ -305,8 +304,7 @@ mod tests {
             post(move |body: axum::Json<serde_json::Value>| {
                 let seen = seen_inputs.clone();
                 async move {
-                    let inputs =
-                        body.0["input"].as_array().cloned().unwrap_or_default();
+                    let inputs = body.0["input"].as_array().cloned().unwrap_or_default();
                     seen.fetch_add(inputs.len(), Ordering::SeqCst);
                     let vecs: Vec<[f32; 3]> = inputs
                         .iter()

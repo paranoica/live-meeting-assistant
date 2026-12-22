@@ -454,7 +454,7 @@ impl Default for OverlayConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WebConfig {
     pub enabled: bool,
@@ -467,7 +467,24 @@ pub struct WebConfig {
 
 impl Default for WebConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "127.0.0.1".into(), port: 47615, tls: true }
+        Self { enabled: false, bind: "127.0.0.1".into(), port: 47615, tls: true }
+    }
+}
+
+impl WebConfig {
+    fn loopback(&self) -> bool {
+        self.bind.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
+    pub fn for_phone(&self) -> bool {
+        self.enabled && !self.loopback()
+    }
+
+    pub fn switch(&mut self, on: bool) {
+        self.enabled = on;
+        if on && self.loopback() {
+            self.bind = "auto".into();
+        }
     }
 }
 
@@ -1295,6 +1312,21 @@ mod tests {
         let text = "[[llm.providers]]\nname=\"a\"\nkind=\"openai\"\nmodel=\"m\"\n\
                     [[llm.providers]]\nname=\"a\"\nkind=\"gemini\"\nmodel=\"m\"\n";
         assert!(parse(text).unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn the_phone_page_is_off_until_switched_on() {
+        let mut web = Config::default().web;
+        assert!(!web.enabled && !web.for_phone());
+        web.switch(true);
+        assert_eq!((web.enabled, web.bind.as_str(), web.for_phone()), (true, "auto", true));
+        web.switch(false);
+        assert!(!web.enabled && !web.for_phone());
+        let mut own = parse("[web]\nenabled = true\nbind = \"192.168.7.7\"\n").unwrap().web;
+        own.switch(true);
+        assert_eq!(own.bind, "192.168.7.7", "an address of the user's choice stays");
+        let local = parse("[web]\nenabled = true\n").unwrap().web;
+        assert!(local.enabled && !local.for_phone(), "a phone cannot reach loopback");
     }
 
     #[test]

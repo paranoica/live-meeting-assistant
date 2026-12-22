@@ -1,4 +1,4 @@
-# LMA configuration. Copy to ~/.config/lma/config.toml (or run `lma init-config`).
+# LMA configuration. Copy to ~/.config/sidepanel/config.toml (or run `lma init-config`).
 # Every key is optional; missing keys take the defaults shown here.
 
 [audio]
@@ -20,7 +20,7 @@ source = "both"       # both | system (the mic is never opened) | mic
 engine = "hybrid"
 # model = "/path/to/model"         # Whisper's file (or Parakeet's directory when alone)
 # draft_model = "/path/to/parakeet"  # Parakeet's directory in hybrid
-# default for both: the usual name in ~/.local/share/lma/models
+# default for both: the usual name in ~/.local/share/sidepanel/models
 show_drafts = true    # hybrid: show the draft until Whisper's text replaces it
 vad = "silero"        # how speech is cut into phrases: silero (a voice detector, silero_vad.onnx)
                       # | loudness (no model; also takes music or noise for speech)
@@ -97,7 +97,7 @@ model = "gemma3:4b"   # ~2 s per answer beside Whisper on a GTX 1060; the settin
 
 [overlay]
 # Size and place at zoom 1. Zoom, opacity, dragging and resizing the card (in focus mode) are
-# remembered in ~/.local/state/lma/overlay.toml; `lma reset-view` goes back to these.
+# remembered in ~/.local/state/sidepanel/overlay.toml; `lma reset-view` goes back to these.
 enabled = true
 width = 640           # answer card width, pixels at zoom 1
 height = 420          # how tall the card grows before it scrolls
@@ -112,19 +112,20 @@ stealth = true        # false gives the overlay an ordinary app id, so it shows 
 fewer_effects = false # true turns off the overlay's animations, for slow machines and remote desktops
 
 [web]
-# Read-only page with subtitles and answers for a phone or tablet on the same network.
-# The URL with its token is printed at start and by `lma url`.
-# HTTPS with a self-signed certificate made once and kept in ~/.local/share/lma/tls; the
-# phone asks to accept it the first time (compare the SHA-256 printed at start). With
+# Page with subtitles and answers for a phone or tablet on the same network; questions can be
+# typed there too. The switch is in Settings, General; `lma url` prints the link. The link holds
+# a secret token and changes each time the page is switched on.
+# HTTPS with a self-signed certificate made once and kept in ~/.local/share/sidepanel/tls; the
+# phone asks to accept it the first time (compare the SHA-256 shown beside the link). With
 # tls = false the page is plain HTTP and anyone sniffing the network can read it.
-enabled = true
-bind = "127.0.0.1"   # loopback only by default; set "auto" to expose the page on the LAN
+enabled = false      # for `lma run`; the app itself only follows the switch in Settings
+bind = "127.0.0.1"   # loopback, for this computer only; the switch in Settings uses "auto"
                      # (LAN address; VPN, Docker and CGNAT skipped), or give a specific address
 port = 47615
 tls = true
 
 [session]
-# Each meeting in ~/.local/share/lma/sessions/<date_time>/: transcript.md as it is said,
+# Each meeting in ~/.local/share/sidepanel/sessions/<date_time>/: transcript.md as it is said,
 # hints.md, summary.md after `lma summary`. A new session starts with New conversation.
 save = true
 sound = false         # mic.wav and system.wav too, ~115 MB an hour each; mind the law on recording calls

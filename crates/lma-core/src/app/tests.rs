@@ -683,7 +683,12 @@ async fn a_stack_of_screenshots_all_reach_the_request() {
     let (router, got) = llm_server(0).await;
     let hub = Hub::new(8);
     let transcript = Arc::new(Mutex::new(Transcript::default()));
-    transcript.lock().unwrap().confirm(1, Duration::from_secs(1), Some(Speaker::Them), Some("task"));
+    transcript.lock().unwrap().confirm(
+        1,
+        Duration::from_secs(1),
+        Some(Speaker::Them),
+        Some("task"),
+    );
     let left = Left {
         finals: Arc::default(),
         drafts: Arc::default(),
@@ -759,19 +764,33 @@ fn the_reply_language_anchor_is_the_last_line_and_follows_the_question_and_the_s
     let ends_with = |p: &Prompt, s: &str| p.text.trim_end().ends_with(s);
 
     let auto = crate::config::LlmConfig::default();
-    let (ru, _) =
-        job(&auto, None).prompt(&transcript, Some("Почему вы ушли с прошлой работы?"), &[], Vec::new());
+    let (ru, _) = job(&auto, None).prompt(
+        &transcript,
+        Some("Почему вы ушли с прошлой работы?"),
+        &[],
+        Vec::new(),
+    );
     assert!(ends_with(&ru, "Reply in Russian."), "Russian question, Auto:\n{}", ru.text);
 
-    let (en, _) = job(&auto, Some("How does the GC work?".into())).prompt(&transcript, None, &[], Vec::new());
+    let (en, _) =
+        job(&auto, Some("How does the GC work?".into())).prompt(&transcript, None, &[], Vec::new());
     assert!(ends_with(&en, "Reply in English."), "English question, Auto:\n{}", en.text);
 
     let forced = crate::config::LlmConfig {
         answer_language: crate::config::AnswerLanguage::Ru,
         ..Default::default()
     };
-    let (f, _) = job(&forced, Some("How does the GC work?".into())).prompt(&transcript, None, &[], Vec::new());
-    assert!(ends_with(&f, "Reply in Russian."), "English question but answer_language=Ru:\n{}", f.text);
+    let (f, _) = job(&forced, Some("How does the GC work?".into())).prompt(
+        &transcript,
+        None,
+        &[],
+        Vec::new(),
+    );
+    assert!(
+        ends_with(&f, "Reply in Russian."),
+        "English question but answer_language=Ru:\n{}",
+        f.text
+    );
 
     let english = crate::config::LlmConfig { preset: "english".into(), ..Default::default() };
     let asked = Some("Почему вы ушли с прошлой работы?");
@@ -863,12 +882,28 @@ async fn asks_read_the_session_and_a_summary_the_whole_of_it() {
         cut,
     };
     let cut = Arc::new(AtomicBool::new(false));
-    answer(ask(false, cut.clone()), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
-        .await
-        .unwrap();
-    answer(ask(true, cut.clone()), &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
-        .await
-        .unwrap();
+    answer(
+        ask(false, cut.clone()),
+        &hub,
+        &router,
+        &transcript,
+        &left,
+        async { Vec::new() },
+        &|| true,
+    )
+    .await
+    .unwrap();
+    answer(
+        ask(true, cut.clone()),
+        &hub,
+        &router,
+        &transcript,
+        &left,
+        async { Vec::new() },
+        &|| true,
+    )
+    .await
+    .unwrap();
     let bodies = got.lock().unwrap().clone();
     assert!(
         !bodies[0].contains("начало нового") && bodies[0].contains("конец нового"),
@@ -983,7 +1018,9 @@ async fn a_long_meeting_and_cv_fit_a_local_model_with_the_question_last() {
             whole: false,
             cut: Arc::default(),
         };
-        answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await.unwrap();
+        answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true)
+            .await
+            .unwrap();
         let body: serde_json::Value = serde_json::from_str(&got.lock().unwrap()[0]).unwrap();
         let text = |i: usize| body["messages"][i]["content"].as_str().unwrap().to_owned();
         let (system, user) = (text(0), text(1));
@@ -1267,7 +1304,8 @@ async fn speculate_on(
         whole: false,
         cut: Arc::default(),
     };
-    let result = answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await;
+    let result =
+        answer(job, &hub, &router, &transcript, &left, async { Vec::new() }, &|| true).await;
     assert!(result.is_ok(), "{result:?}");
     let s = hub.snapshot();
     let prompts = got.lock().unwrap().clone();
@@ -1337,7 +1375,8 @@ fn core(cfg: Config) -> Core {
         shell: None,
         transcript: feed.transcript.clone(),
         portal: None,
-        url: None,
+        page: watch::channel(Page::Off).1,
+        web_wish: None,
         asking: None,
         ask_gen: Arc::default(),
         shots: Arc::default(),
@@ -1429,8 +1468,16 @@ async fn warm_keeps_the_model_for_a_bounded_time_not_forever() {
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     crate::local::warm(&format!("http://127.0.0.1:{port}"), "gemma3:4b").await.unwrap();
     let ka = seen.lock().unwrap()["keep_alive"].clone();
-    assert_ne!(ka, serde_json::json!(-1), "warm must not pin the model forever: a forced kill must let ollama drop it");
-    assert_eq!(ka, serde_json::json!(crate::local::WARM_KEEP_ALIVE), "warm uses the bounded keep-alive");
+    assert_ne!(
+        ka,
+        serde_json::json!(-1),
+        "warm must not pin the model forever: a forced kill must let ollama drop it"
+    );
+    assert_eq!(
+        ka,
+        serde_json::json!(crate::local::WARM_KEEP_ALIVE),
+        "warm uses the bounded keep-alive"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1537,6 +1584,23 @@ async fn settings_from_the_window_take_effect_without_a_restart() {
     let bad = Settings { speech_language: Some("de".into()), ..words };
     core.apply_settings(&bad);
     assert_eq!(core.cfg.stt.language, "auto", "an invalid setting changes nothing");
+}
+
+#[tokio::test]
+async fn the_phone_page_switch_works_even_when_other_settings_are_invalid() {
+    let mut base = Config::default();
+    base.stt.engine = "placeholder".into();
+    let mut core = core(base);
+    let (wish, wishes) = watch::channel(core.cfg.web.clone());
+    core.web_wish = Some(wish);
+    let bad =
+        |on| Settings { speech_language: Some("de".into()), phone_page: on, ..Settings::default() };
+    core.apply_settings(&bad(Some(true)));
+    assert!(wishes.borrow().for_phone());
+    core.apply_settings(&bad(None));
+    assert!(!wishes.borrow().enabled);
+    core.apply_settings(&Settings { phone_page: Some(true), ..Settings::default() });
+    assert!(wishes.borrow().for_phone());
 }
 
 fn prints() -> Arc<Mutex<crate::voices::Prints>> {
@@ -2068,7 +2132,6 @@ fn prompt_marks_empty_transcript_and_image() {
     assert!(!q.text.contains("screenshot"));
     assert_eq!(q.system, "sys");
 }
-
 
 #[test]
 fn only_a_solve_prompt_is_marked_as_a_solve() {

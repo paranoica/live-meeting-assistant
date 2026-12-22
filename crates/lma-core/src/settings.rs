@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, Config, WaitFor};
+use crate::config::{
+    AnswerFormat, AnswerLanguage, AnswerTone, AudioSource, Config, WaitFor, WebConfig,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,6 +68,7 @@ pub struct Settings {
     pub save_sessions: Option<bool>,
 
     pub record_sound: Option<bool>,
+    pub phone_page: Option<bool>,
     pub wait_for: Option<WaitFor>,
 }
 
@@ -176,6 +179,14 @@ impl Settings {
         Ok(())
     }
 
+    pub fn web(&self, base: &Config) -> WebConfig {
+        let mut web = base.web.clone();
+        if let Some(on) = self.phone_page {
+            web.switch(on);
+        }
+        web
+    }
+
     pub fn merged(&self, base: &Config) -> anyhow::Result<Config> {
         let mut cfg = base.clone();
         self.apply(&mut cfg);
@@ -268,6 +279,7 @@ impl Settings {
         set(&mut cfg.stt.show_drafts, self.show_drafts.as_ref());
         set(&mut cfg.session.save, self.save_sessions.as_ref());
         set(&mut cfg.session.sound, self.record_sound.as_ref());
+        cfg.web = self.web(cfg);
         set(&mut cfg.llm.wait_for, self.wait_for.as_ref());
     }
 }

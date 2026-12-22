@@ -104,6 +104,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<()> {
                 config_path,
                 overlay: !flags.has("--no-overlay"),
                 web: !flags.has("--no-web"),
+                page: tokio::sync::watch::channel(Default::default()).0,
             })
         }
         "init-config" => {
