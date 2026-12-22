@@ -1,120 +1,168 @@
-![LMA: live subtitles of a call and an answer to the last question in a dark panel](assets/brand/banner.webp)
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg"><img alt="LMA: Live Meeting Assistant" src="assets/readme/banner-light.svg"></picture>
 
-# LMA, Live Meeting Assistant
+<p align="center">Live subtitles of a call and answers on one key, in a panel the shared screen does not show.</p>
 
-LMA listens to your call, shows live subtitles of both sides and, when you press a key, answers
-the question just asked. The answer streams into a small panel at the top of the screen, next to
-the camera. The panel stays out of the shared screen on the systems [listed below](#where-the-panel-is-hidden).
-
-It runs on Linux, Windows and macOS. Speech is recognised on your computer. The text
-goes to a language model when you want an answer: Claude, OpenAI, Gemini, DeepSeek, Grok, any OpenAI-compatible server,
-or a local model through [Ollama](https://ollama.com), with no key at all.
-
-The interface is in English and Russian, and so is the speech recognition.
-
-> The installed app is called **sidepanel**: in the app list, window titles, permission prompts and
-> file names. That is a neutral name for the places other people may see. Same program.
-
-## What it does
-
-- **Hint** (`Ctrl+Alt+Space`) finds the last question in the conversation and answers it in your
-  voice, using your CV, your documents and what was said before.
-- **Solve** (`Ctrl+Alt+S`) takes a screenshot and solves the task on it: code, a test question, an
-  error.
-- **Subtitles** separate you from the others and number their voices.
-- **Reading modes**: the usual panel, a narrow column under the camera, and a prompter that follows
-  your speech.
-- **Profiles** keep a CV, documents and the kind of call apart, for example one per company.
-- **Phone page**: the same subtitles and answers on a phone or tablet in your network, opened with a
-  QR code. A phone cannot show up in a screen share.
-- **History** keeps the transcript and the answers of each call on your disk.
-
-<p>
-  <img src="assets/brand/solve.webp" width="49%" alt="A solved coding task in the panel">
-  <img src="assets/brand/models.webp" width="49%" alt="Settings: providers in order of priority and local models">
+<p align="center">
+  <a href="https://github.com/paranoica/live-meeting-assistant/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-0-en-dark.svg"><img alt="Download" src="assets/readme/button-0-en-light.svg"></picture></a>
+  <a href="docs/stealth.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-1-en-dark.svg"><img alt="What was tested" src="assets/readme/button-1-en-light.svg"></picture></a>
+  <a href="docs/privacy.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-2-en-dark.svg"><img alt="Privacy" src="assets/readme/button-2-en-light.svg"></picture></a>
 </p>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/lang-en-on-dark.svg"><img alt="English" src="assets/readme/lang-en-on-light.svg"></picture>
+  <a href="README.ru.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/lang-ru-off-dark.svg"><img alt="Русский" src="assets/readme/lang-ru-off-light.svg"></picture></a>
+</p>
+
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/panel.webp"><img src="assets/readme/live.webp" width="760" alt="A question appears in the subtitles, then the answer is written under it."></picture></p>
+
+The panel stays out of the shared screen on Windows, macOS and [some Linux desktops](#where-the-panel-is-hidden).
+
+## What you get
+
+<table>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/solve-dark.webp"><img src="assets/readme/solve-light.webp" alt="A task from the screen solved with SQL in the panel."></picture></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/models-dark.webp"><img src="assets/readme/models-light.webp" alt="The settings: providers in order of priority and a local model."></picture></td>
+</tr>
+<tr>
+<td valign="top">
+
+**Tasks from the screen.** Solve takes a screenshot and works out the code, the test question or the error on it.
+
+</td>
+<td valign="top">
+
+**Any model.** Claude, OpenAI, Gemini, DeepSeek, Grok, your own server, or a local one through [Ollama](https://ollama.com).
+
+</td>
+</tr>
+</table>
+
+- Answers use your CV, your documents and what was said before.
+- Each company can have its own profile.
+- The panel can be a narrow column under the camera or a prompter that follows your speech.
+- Every call stays in the history on your disk.
+
+## On a phone or a tablet
+
+The same subtitles and answers open on any device in your network. Turn the page on in the settings and
+scan the QR code.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dev-dark.webp"><img src="assets/readme/dev-light.webp" width="838" alt="A laptop with the meeting on its screen, and the subtitles with the answer on a tablet and a phone beside it."></picture></p>
+
+Another device cannot show up in a screen share. Use it on the desktops where the panel is visible.
 
 ## Where the panel is hidden
 
-| System | When you share the whole screen |
+| System | The panel when you share the whole screen |
 |---|---|
 | Windows 10 (2004) and 11 | hidden |
 | macOS 14.4 and newer | hidden |
 | KDE Plasma 6.6 and newer | hidden |
 | GNOME with the [patched Mutter](apps/mutter-patch) | hidden |
-| Hyprland with the [sidepanel-stealth plugin](apps/hyprland-plugin) | hidden |
-| GNOME without the patch, older Plasma, other desktops | **visible**; use the phone page |
+| Hyprland with the [plugin](apps/hyprland-plugin) | hidden |
+| GNOME without the patch, older Plasma, other desktops | **visible**, use the phone page |
 
-**This is not invisibility.** Programs that read the picture below the desktop, such as GPU Screen
-Recorder, OBS with KMS capture and some proctoring tools, still see the panel. The system's
-microphone indicator also stays on. Press **Check stealth** in the settings before a call that
-matters, and read [what was tested and what was not](docs/stealth.md).
+Press **Check stealth** in the settings before a call that matters.
 
 ## Install
 
-Take the file for your system from [Releases](https://github.com/paranoica/live-meeting-assistant/releases):
-
-| System | File |
+| System | Download |
 |---|---|
-| Windows | `sidepanel-<version>-setup.exe` |
-| macOS, Apple silicon | `sidepanel-<version>-arm64.dmg` |
-| macOS, Intel | `sidepanel-<version>-x86_64.dmg` |
-| Ubuntu 24.04 and 26.04, Debian 13 | `sidepanel_<version>_amd64.deb` |
-| Fedora 44 and newer | `sidepanel-<version>.x86_64.rpm` |
-| Arch, CachyOS | `sidepanel-git` from the AUR |
+| Windows 10 and 11 | [`.exe`](https://github.com/paranoica/live-meeting-assistant/releases) |
+| macOS 14.4 and newer, Apple silicon | [`arm64.dmg`](https://github.com/paranoica/live-meeting-assistant/releases) |
+| macOS 14.4 and newer, Intel | [`x86_64.dmg`](https://github.com/paranoica/live-meeting-assistant/releases) |
+| Ubuntu 24.04 and 26.04, Debian 13 | [`.deb`](https://github.com/paranoica/live-meeting-assistant/releases) |
+| Fedora 44 and newer | [`.rpm`](https://github.com/paranoica/live-meeting-assistant/releases) |
 
-The Windows and macOS builds are not signed with a paid certificate, so the system warns on the
-first start. [docs/install.md](docs/install.md) shows what to click, how to install the GNOME and
-Hyprland parts, and how to build from source.
+On Arch and CachyOS it comes from the AUR:
 
-## First start
+```sh
+yay -S sidepanel-git
+```
 
-1. The settings open at **Setup**. Download the speech models there, about 1.3 GB in all.
-2. In **Models**, paste a key for one provider and turn it on, or do the same with a local model.
-   Every provider is off until you turn it on.
-3. In **Answers & prompts**, choose the call type and add your résumé.
-4. Press `Ctrl+Alt+O` to start listening. Subtitles appear, and `Ctrl+Alt+Space` gives a hint.
+Windows and macOS warn on the first start, because the builds have no paid certificate. The
+[install guide](docs/install.md) shows what to click.
 
-An hour of interview on DeepSeek costs about $0.02 to $0.05. Speech recognition and local models
-cost nothing.
+The installed app is called **sidepanel** in the app list, window titles and permission prompts. That is a
+neutral name for the places other people may see.
+
+## First call
+
+1. The settings open at **Setup**. Download the speech models, about 1.3 GB.
+2. In **Models**, paste a key for one provider or choose a local model, and turn it on.
+3. In **Answers & prompts**, choose the kind of call and add your CV.
+4. Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> to start listening.
+5. Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> when you want an answer.
+
+An hour of interview on DeepSeek costs about $0.02 to $0.05. Speech recognition and local models are free.
 
 ## Hotkeys
 
 | Keys | Action |
 |---|---|
-| `Ctrl+Alt+Space` (macOS: `Ctrl+Option+/`) | Hint |
-| `Ctrl+Alt+S` | Solve the task on the screen |
-| `Ctrl+Alt+D` | Add a screenshot to the next Solve |
-| `Ctrl+Alt+I` | Type a question |
-| `Ctrl+Alt+V` | Show or hide the panel |
-| `Ctrl+Alt+G` | Focus: click, drag and resize the panel |
-| `Ctrl+Alt+J` | Next reading mode |
-| `Ctrl+Alt+O` | Start or pause listening |
-| `Ctrl+Alt+N` | New conversation |
-| `Ctrl+Alt+=` / `Ctrl+Alt+-` | Bigger, smaller |
-| `Ctrl+Alt+]` / `Ctrl+Alt+[` | More opaque, more transparent |
-| `Ctrl+Alt+,` | Settings |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> | Start or pause listening |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Answer the last question |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> | Solve the task on the screen |
+
+On macOS the answer is on <kbd>Ctrl</kbd>+<kbd>Option</kbd>+<kbd>/</kbd>.
+
+<details>
+<summary>All 12 keys</summary>
+<br>
+
+| Keys | Action |
+|---|---|
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Hint: answer the last question |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> | Solve the task on the screen |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd> | Add a screenshot to the next Solve |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> | Type a question |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd> | Show or hide the panel |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> | Focus: click, drag and resize the panel |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> | Next reading mode |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> | Start or pause listening |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | New conversation |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Bigger, smaller |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>]</kbd> / <kbd>[</kbd> | More opaque, more transparent |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> | Settings |
 
 Every key can be changed in the settings.
 
+</details>
+
 ## Privacy
 
-Sound is recognised on your computer and is not saved unless you turn that on. The transcript goes
-to a provider only when you ask for an answer, or at each question if you switch auto mode on. Keys live in the system keyring. There is no
-account, no server of ours and no telemetry. Details: [docs/privacy.md](docs/privacy.md).
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/flow-en-dark.svg"><img src="assets/readme/flow-en-light.svg" alt="The microphone and the call sound become text on your computer. The text goes to a language model only when you ask."></picture>
 
-Recording or transcribing a call may need the consent of the others where you live, and some
-interviews and exams forbid any help. Checking that is up to you.
+Speech becomes text on your computer, and sound is never sent anywhere. The transcript goes to a provider
+when you ask for an answer, or at each question if you switch auto mode on. Solve also sends a screenshot,
+unless you turn that off.
+
+There is no account, no server of ours and no telemetry. Keys live in the system keyring. The
+[privacy page](docs/privacy.md) lists everything that is stored and sent.
+
+## Limitations
+
+- This is not invisibility. GPU Screen Recorder, OBS with KMS capture and some proctoring tools read the
+  picture below the desktop and still see the panel.
+- The system shows that the microphone is in use.
+- Speech recognition knows English and Russian.
+- KDE Plasma and Hyprland were tested with screen capture, not in a call. macOS was tested on a virtual
+  machine.
+- Recording or transcribing a call may need the consent of the others, and some interviews and exams forbid
+  any help. Checking that is up to you.
 
 ## Documentation
 
-- [Install](docs/install.md): every system, permissions, building packages
-- [Stealth](docs/stealth.md): how the panel is hidden, the test results, the limits
-- [Configuration](docs/configuration.md): speech, models, documents, the config file, commands
-- [Privacy](docs/privacy.md): what is stored, what is sent and where
-- [Development](docs/development.md): layout of the code, tests, benchmarks
+<p align="center">
+  <a href="docs/install.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/doc-install-en-dark.svg"><img src="assets/readme/doc-install-en-light.svg" alt="Install: every system and permissions"></picture></a>
+  <a href="docs/stealth.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/doc-stealth-en-dark.svg"><img src="assets/readme/doc-stealth-en-light.svg" alt="Stealth: how it hides, tests and limits"></picture></a>
+  <a href="docs/configuration.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/doc-configuration-en-dark.svg"><img src="assets/readme/doc-configuration-en-light.svg" alt="Configuration: models, documents, files, commands"></picture></a>
+  <a href="docs/privacy.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/doc-privacy-en-dark.svg"><img src="assets/readme/doc-privacy-en-light.svg" alt="Privacy: what is stored and what is sent"></picture></a>
+  <a href="docs/development.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/doc-development-en-dark.svg"><img src="assets/readme/doc-development-en-light.svg" alt="Development: code layout, tests, benchmarks"></picture></a>
+</p>
 
 ## Licence
 
-AGPL-3.0-or-later, see [LICENSE](LICENSE). The Mutter patches are under GPL-2.0-or-later, as Mutter is. The Inter
-and IBM Plex Mono fonts are under the SIL Open Font License.
+AGPL-3.0-or-later, see [LICENSE](LICENSE). The Mutter patches are under GPL-2.0-or-later, as Mutter is.
+The Inter and IBM Plex Mono fonts are under the SIL Open Font License.
