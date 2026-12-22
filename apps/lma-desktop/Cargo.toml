@@ -39,7 +39,7 @@ copyright = "sidepanel authors"
 extended-description = "Live subtitles from the microphone and system audio, answers from a language model on demand, in an overlay hidden from screen capture where the desktop allows it and on a phone page."
 section = "utils"
 priority = "optional"
-depends = "$auto, xdg-desktop-portal"
+depends = "$auto, ca-certificates, xdg-desktop-portal"
 assets = [
     ["target/release/lma-desktop", "usr/bin/", "755"],
     ["target/release/lma", "usr/bin/", "755"],
@@ -72,4 +72,5 @@ assets = [
 gtk3 = "*"
 pipewire-libs = "*"
 vulkan-loader = "*"
+ca-certificates = "*"
 xdg-desktop-portal = "*"

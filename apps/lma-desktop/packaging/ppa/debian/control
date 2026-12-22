@@ -24,7 +24,7 @@ Rules-Requires-Root: no
 
 Package: sidepanel
 Architecture: amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}, xdg-desktop-portal
+Depends: ${shlibs:Depends}, ${misc:Depends}, ca-certificates, xdg-desktop-portal
 Recommends: pipewire
 Suggests: poppler-utils
 Description: live meeting subtitles and on-demand answers in a hidden overlay

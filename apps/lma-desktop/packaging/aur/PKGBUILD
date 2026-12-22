@@ -7,7 +7,7 @@ pkgdesc="Live meeting subtitles and on-demand answers in an overlay hidden from 
 arch=(x86_64)
 url="https://github.com/paranoica/live-meeting-assistant"
 license=(MIT Apache-2.0 OFL-1.1)
-depends=(glibc libgcc libstdc++ glib2 cairo gdk-pixbuf2 gtk3 webkit2gtk-4.1 libsoup3 wayland libxkbcommon-x11 libpipewire pipewire vulkan-icd-loader hicolor-icon-theme xdg-desktop-portal)
+depends=(ca-certificates glibc libgcc libstdc++ glib2 cairo gdk-pixbuf2 gtk3 webkit2gtk-4.1 libsoup3 wayland libxkbcommon-x11 libpipewire pipewire vulkan-icd-loader hicolor-icon-theme xdg-desktop-portal)
 makedepends=(git cargo clang cmake pkgconf shaderc vulkan-headers)
 optdepends=(
   'sidepanel-hyprland-stealth-git: hide the overlay from screen sharing on Hyprland'

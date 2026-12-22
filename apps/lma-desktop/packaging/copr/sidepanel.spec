@@ -33,6 +33,7 @@ BuildRequires:  vulkan-loader-devel
 BuildRequires:  glslc
 BuildRequires:  openssl-devel
 BuildRequires:  systemd-rpm-macros
+Requires:       ca-certificates
 Requires:       xdg-desktop-portal
 Recommends:     pipewire
 Suggests:       poppler-utils
