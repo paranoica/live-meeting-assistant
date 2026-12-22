@@ -8,6 +8,22 @@ pub fn passes_through(visible: &[[i32; 4]], click: &[[i32; 4]], x: i32, y: i32) 
     inside(visible, x, y) && !inside(click, x, y)
 }
 
+pub fn takes_mouse(click: &[[i32; 4]], x: i32, y: i32, held: bool, taking: bool) -> bool {
+    if held { taking } else { inside(click, x, y) }
+}
+
+pub fn to_points(rects: &[[i32; 4]], scale: f64) -> Vec<[i32; 4]> {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    rects
+        .iter()
+        .map(|&[x, y, w, h]| {
+            let at = |v: i32| (f64::from(v) / s).floor() as i32;
+            let end = |v: i32, len: i32| (f64::from(v.saturating_add(len)) / s).ceil() as i32;
+            [at(x), at(y), end(x, w) - at(x), end(y, h) - at(y)]
+        })
+        .collect()
+}
+
 #[cfg(windows)]
 pub fn set_window_shape(hwnd: isize, rects: &[[i32; 4]]) -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
@@ -55,6 +71,32 @@ pub fn set_window_shape(_hwnd: isize, _rects: &[[i32; 4]]) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_overlay_takes_the_mouse_only_over_its_controls() {
+        let click = [[10, 10, 100, 20]];
+        assert!(takes_mouse(&click, 10, 10, false, false), "the first pixel");
+        assert!(takes_mouse(&click, 109, 29, false, false), "the last pixel");
+        assert!(!takes_mouse(&click, 110, 29, false, true), "just right of it");
+        assert!(!takes_mouse(&click, 9, 10, false, true), "just left of it");
+        assert!(!takes_mouse(&[], 0, 0, false, true), "focus off: nothing to click");
+    }
+
+    #[test]
+    fn a_held_button_keeps_the_mouse_where_the_press_began() {
+        let click = [[10, 10, 100, 20]];
+        assert!(takes_mouse(&click, 500, 500, true, true), "a drag that left the toolbar");
+        assert!(!takes_mouse(&click, 50, 15, true, false), "a drag from another app passes over");
+    }
+
+    #[test]
+    fn physical_rects_become_points_without_losing_an_edge() {
+        assert_eq!(to_points(&[[20, 40, 200, 60]], 2.0), [[10, 20, 100, 30]]);
+        assert_eq!(to_points(&[[21, 41, 201, 61]], 2.0), [[10, 20, 101, 31]]);
+        assert_eq!(to_points(&[[7, 8, 9, 10]], 1.0), [[7, 8, 9, 10]]);
+        assert_eq!(to_points(&[[7, 8, 9, 10]], 0.0), [[7, 8, 9, 10]], "no scale means one");
+        assert!(to_points(&[], 2.0).is_empty());
+    }
 
     #[test]
     fn a_press_passes_through_only_on_the_drawn_parts_that_take_no_clicks() {

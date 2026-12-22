@@ -118,7 +118,7 @@ fn opener() -> std::io::Result<std::process::Command> {
         Ok(std::process::Command::new(root.join("explorer.exe")))
     }
     #[cfg(not(windows))]
-    Ok(std::process::Command::new("xdg-open"))
+    Ok(std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }))
 }
 
 fn open_path(p: &std::path::Path) -> std::io::Result<()> {
@@ -433,6 +433,18 @@ impl Shown {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn window_handle(window: &tao::window::Window) -> isize {
+    use tao::platform::macos::WindowExtMacOS;
+    window.ns_window() as isize
+}
+
+#[cfg(windows)]
+fn window_handle(window: &tao::window::Window) -> isize {
+    use tao::platform::windows::WindowExtWindows;
+    window.hwnd()
+}
+
 #[cfg(any(windows, test))]
 fn window_rects(rects: &[[i32; 4]], client: (i32, i32)) -> Vec<[i32; 4]> {
     rects
@@ -446,11 +458,10 @@ fn geom_script(x: i32, y: i32, w: u32) -> String {
 }
 
 fn keep_hidden(window: &tao::window::Window, stealth: bool, label: &str) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         use lma_platform::capture::{hidden_from_capture, hide_from_capture};
-        use tao::platform::windows::WindowExtWindows;
-        let hwnd = window.hwnd();
+        let hwnd = window_handle(window);
         if !stealth || hidden_from_capture(hwnd) {
             return;
         }
@@ -458,7 +469,7 @@ fn keep_hidden(window: &tao::window::Window, stealth: bool, label: &str) {
             eprintln!("lma-desktop: {label} stays visible to screen capture: {e}");
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     let _ = (window, stealth, label);
 }
 
@@ -643,7 +654,16 @@ fn main() -> anyhow::Result<()> {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        if let Err(e) = lma_platform::menu_mac::install_edit_menu() {
+            eprintln!("lma-desktop: copy and paste shortcuts are off: {e}");
+        }
+    }
     let proxy = event_loop.create_proxy();
 
     let (state, mut rx) = hub.subscribe();
@@ -759,6 +779,26 @@ fn main() -> anyhow::Result<()> {
     let _click_hook = lma_platform::clickthrough::install()
         .map_err(|e| eprintln!("lma-desktop: overlay clicks will not pass through: {e}"))
         .ok();
+    #[cfg(target_os = "macos")]
+    let click_area = {
+        let handle = window_handle(&window);
+        if let Err(e) = lma_platform::capture::float_over_everything(handle) {
+            eprintln!("lma-desktop: the overlay may go under full-screen apps: {e}");
+        }
+        lma_platform::clicks_mac::ClickArea::new(handle)
+            .map_err(|e| eprintln!("lma-desktop: overlay clicks will not pass through: {e}"))
+            .ok()
+    };
+    #[cfg(target_os = "macos")]
+    let mut click_px: Vec<[i32; 4]> = Vec::new();
+    #[cfg(target_os = "macos")]
+    let place_clicks = move |window: &tao::window::Window, click: &[[i32; 4]]| {
+        let Some(area) = &click_area else { return };
+        let scale = window.scale_factor();
+        let origin =
+            window.inner_position().map(|p| p.to_logical::<f64>(scale)).unwrap_or_default();
+        area.set(lma_platform::shape::to_points(click, scale), (origin.x, origin.y));
+    };
     let monitor_count = window.available_monitors().count().max(1) as u32;
     let mut cur_monitor = clamp_monitor(init_monitor, monitor_count);
 
@@ -807,7 +847,7 @@ fn main() -> anyhow::Result<()> {
             "window.__lmaLang={ui_lang:?};window.__lmaI18n={{\"ru\":{I18N_RU},\"en\":{I18N_EN}}};\
              window.__warmup={warm};window.__streamFast={stream_fast};window.__lmaFewerEffects={fewer_effects};window.__lmaShape={shape};\
              window.__lmaOs={os:?};{cls}",
-            shape = cfg!(windows),
+            shape = cfg!(any(windows, target_os = "macos")),
             os = std::env::consts::OS,
             cls = if warm { "document.documentElement.classList.add('lma-warmup');" } else { "" }
         ) + if cfg!(debug_assertions) && std::env::var_os("LMA_UI_BENCH").is_some() {
@@ -831,6 +871,7 @@ fn main() -> anyhow::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let webview = WebViewBuilder::new_with_web_context(&mut wry::WebContext::new(webview_data()))
         .with_transparent(true)
+        .with_accept_first_mouse(true)
         .with_initialization_script(init_js.clone())
         .with_ipc_handler(ipc)
         .with_html(OVERLAY_HTML)
@@ -938,7 +979,13 @@ fn main() -> anyhow::Result<()> {
                         eprintln!("lma-desktop: overlay shape: {e}");
                     }
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = r;
+                    click_px = click;
+                    place_clicks(&window, &click_px);
+                }
+                #[cfg(target_os = "linux")]
                 let _ = (r, click);
             }
             Event::UserEvent(UserEvent::OverlayGeom(x, y, w)) => {
@@ -1633,6 +1680,12 @@ fn main() -> anyhow::Result<()> {
                     let _ = webview.evaluate_script(&geom_script(dx, dy, dw));
                 }
             },
+            #[cfg(target_os = "macos")]
+            Event::WindowEvent {
+                event: WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. },
+                window_id,
+                ..
+            } if window_id == main_id => place_clicks(&window, &click_px),
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
                 if window_id == main_id {
                     let _ = proxy.send_event(UserEvent::QuitRequested);

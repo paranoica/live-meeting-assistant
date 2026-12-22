@@ -63,6 +63,50 @@ fn key_code(name: &str) -> Option<(u32, bool)> {
     Some((vk, false))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn code_name(vk: u32) -> Option<String> {
+    let name = match vk {
+        0x41..=0x5A => return Some(format!("Key{}", char::from(vk as u8))),
+        0x30..=0x39 => return Some(format!("Digit{}", char::from(vk as u8))),
+        0x70..=0x87 => return Some(format!("F{}", vk - 0x6F)),
+        0x20 => "Space",
+        0x0D => "Enter",
+        0x1B => "Escape",
+        0x09 => "Tab",
+        0x08 => "Backspace",
+        0x2E => "Delete",
+        0x2D => "Insert",
+        0x24 => "Home",
+        0x23 => "End",
+        0x21 => "PageUp",
+        0x22 => "PageDown",
+        0x25 => "ArrowLeft",
+        0x26 => "ArrowUp",
+        0x27 => "ArrowRight",
+        0x28 => "ArrowDown",
+        0xBB => "Equal",
+        0xBD => "Minus",
+        0xBC => "Comma",
+        0xBE => "Period",
+        0xBA => "Semicolon",
+        0xBF => "Slash",
+        0xC0 => "Backquote",
+        0xDB => "BracketLeft",
+        0xDC => "Backslash",
+        0xDD => "BracketRight",
+        0xDE => "Quote",
+        _ => return None,
+    };
+    Some(name.to_owned())
+}
+
+#[cfg(target_os = "macos")]
+#[path = "hotkeys_mac.rs"]
+mod mac;
+
+#[cfg(target_os = "macos")]
+pub use mac::{HotkeyThread, keyboard_layouts, types_a_character};
+
 #[cfg(windows)]
 pub use imp::{HotkeyThread, keyboard_layouts, types_a_character, types_with};
 
@@ -238,6 +282,30 @@ mod tests {
         assert_eq!(p("<Control>F24"), Some((CTRL, 0x87)));
         assert_eq!(p("F9"), Some((0, 0x78)), "a bare function key is fine");
         assert_eq!(p("<Control><Control>x"), Some((CTRL, 0x58)));
+    }
+
+    #[test]
+    fn every_key_we_accept_has_a_mac_key_name() {
+        let name = |accel: &str| super::code_name(p(accel).unwrap().1).unwrap();
+        for (accel, code) in [
+            ("<Control><Alt>a", "KeyA"),
+            ("<Control><Alt>z", "KeyZ"),
+            ("<Control>0", "Digit0"),
+            ("<Control>9", "Digit9"),
+            ("F1", "F1"),
+            ("F24", "F24"),
+            ("<Control><Alt>space", "Space"),
+            ("<Control>Return", "Enter"),
+            ("<Control>Page_Down", "PageDown"),
+            ("<Control>Left", "ArrowLeft"),
+            ("<Control><Alt>equal", "Equal"),
+            ("<Control><Alt>bracketright", "BracketRight"),
+            ("<Control>grave", "Backquote"),
+            ("<Control>apostrophe", "Quote"),
+        ] {
+            assert_eq!(name(accel), code, "{accel}");
+        }
+        assert_eq!(super::code_name(0x07), None);
     }
 
     #[test]

@@ -5,6 +5,11 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/lma");
     }
 
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,@executable_path/../Frameworks");
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,@executable_path");
+    }
+
     let ui = Path::new("ui");
     let skeleton = fs::read_to_string(ui.join("overlay.html")).expect("read ui/overlay.html");
     let css = fs::read_to_string(ui.join("overlay.css")).expect("read ui/overlay.css");

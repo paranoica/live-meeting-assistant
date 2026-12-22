@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(es.len(), crate::app::shortcuts(&cfg.hotkeys).len());
         let ask = es.iter().find(|e| e.path.contains("/lma-ask/")).expect("ask entry");
         assert!(ask.command.ends_with(" ask"), "command runs the `ask` action: {}", ask.command);
-        assert_eq!(ask.accel, "<Control><Alt>space", "the config trigger is already a GNOME accel");
+        assert_eq!(ask.accel, cfg.hotkeys.ask, "the config trigger is already a GNOME accel");
         assert!(ask.name.starts_with("LMA: "));
         for e in &es {
             let action = e.command.rsplit(' ').next().expect("an action word");

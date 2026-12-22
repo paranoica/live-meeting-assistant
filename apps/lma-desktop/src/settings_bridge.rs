@@ -148,7 +148,12 @@ pub fn setup_json() -> String {
         .into_iter()
         .map(|c| json!({ "ru": c.ru, "en": c.en, "ok": c.ok }))
         .collect();
-    json!({ "models": models, "checks": checks, "grant": cfg!(target_os = "linux") }).to_string()
+    #[cfg(target_os = "macos")]
+    let granted = lma_platform::screen::allowed();
+    #[cfg(not(target_os = "macos"))]
+    let granted = false;
+    json!({ "models": models, "checks": checks, "grant": !cfg!(windows), "granted": granted })
+        .to_string()
 }
 
 pub fn local_json(cfg: &Config, status: Option<&lma_core::local::Status>) -> String {
@@ -1043,6 +1048,7 @@ mod tests {
             .count();
         assert_eq!(required, want);
         assert!(v["checks"].as_array().is_some_and(|c| !c.is_empty()));
-        assert_eq!(v["grant"], cfg!(target_os = "linux"), "only Linux has a screenshot grant");
+        assert_eq!(v["grant"], !cfg!(windows), "Windows has no screenshot grant");
+        assert!(v["granted"].is_boolean());
     }
 }

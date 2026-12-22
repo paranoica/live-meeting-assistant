@@ -6,7 +6,14 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "screen_mac.rs"]
+mod mac;
+
+#[cfg(target_os = "macos")]
+pub use mac::{allowed, ask_permission, capture};
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn capture() -> anyhow::Result<Frame> {
     anyhow::bail!("screen capture is not supported on this OS yet")
 }

@@ -602,6 +602,10 @@ pub(super) async fn pipeline(
     };
     let mut mic_run = LiveRun::default();
     let mut sys_run = LiveRun::default();
+    #[cfg(target_os = "macos")]
+    let mut mute = lma_platform::audio_in::MuteWatch::default();
+    #[cfg(target_os = "macos")]
+    feed.hub.clear_access_note(crate::portal::NOTE_NO_SOUND);
     loop {
         tokio::select! {
             block = rx.recv() => {
@@ -617,6 +621,20 @@ pub(super) async fn pipeline(
                 };
                 if let Some(j) = feed.journal.lock().expect("journal lock").as_mut() {
                     j.sound(channel, &samples);
+                }
+                #[cfg(target_os = "macos")]
+                if channel == Channel::System {
+                    use lma_platform::audio_in::{Hearing, output_playing};
+                    match mute.push(&samples, output_playing) {
+                        Some(Hearing::Blocked) => {
+                            tracing::warn!("sound is playing but only zeros come in");
+                            feed.hub.access_note(crate::portal::NOTE_NO_SOUND);
+                        }
+                        Some(Hearing::Restored) => {
+                            feed.hub.clear_access_note(crate::portal::NOTE_NO_SOUND);
+                        }
+                        None => {}
+                    }
                 }
                 let (cut, who, run) = match channel {
                     Channel::Mic => (&mut mic, me, &mut mic_run),

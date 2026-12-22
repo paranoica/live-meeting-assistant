@@ -59,6 +59,8 @@ function overlay(lang) {
   assert.equal(noticeOf({ ...all, capture_note: null }), "keys", "a hotkeys note beats ordinary notices");
   assert.equal(noticeOf({ hotkeys_note: null, capture_note: null, notice: "audio" }), "audio");
   assert.equal(noticeOf({ hotkeys_note: null, capture_note: null, notice: null }), null);
+  assert.equal(noticeOf({ notice: "audio", access_note: "screen" }), "audio", "a failure outranks a missing permission");
+  assert.equal(noticeOf({ notice: null, access_note: "screen" }), "screen");
   assert.equal(noticeOf({ notice: "audio" }), "audio", "an older core without the field still shows its notice");
 }
 

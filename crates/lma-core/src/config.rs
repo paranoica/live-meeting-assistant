@@ -567,7 +567,11 @@ impl Default for HotkeyConfig {
         Self {
             portal: true,
             watch_gnome: false,
-            ask: "<Control><Alt>space".into(),
+            ask: if cfg!(target_os = "macos") {
+                "<Control><Alt>slash".into()
+            } else {
+                "<Control><Alt>space".into()
+            },
             solve: "<Control><Alt>s".into(),
             add_shot: "<Control><Alt>d".into(),
             clear_shots: String::new(),

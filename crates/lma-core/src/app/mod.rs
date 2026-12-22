@@ -181,6 +181,10 @@ pub async fn core(
     } else {
         None
     };
+    #[cfg(target_os = "macos")]
+    if cfg.llm.screenshot && portal::grant_screenshot().await.is_err() {
+        hub.access_note(portal::NOTE_NO_SCREEN);
+    }
     let mut keys_tx = None;
     let mut keys_wish = None;
     if cfg.hotkeys.portal
@@ -235,7 +239,7 @@ pub async fn core(
         });
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if cfg.hotkeys.portal {
         let first = portal::Wish { shortcuts: all_shortcuts(&cfg.hotkeys), suspended: false };
         let (wish_tx, wish_rx) = tokio::sync::watch::channel(first);
@@ -927,6 +931,10 @@ impl Core {
             wish.send_modify(|w| w.shortcuts = all_shortcuts(&cfg.hotkeys));
         }
         self.cfg = cfg;
+        #[cfg(target_os = "macos")]
+        if !self.cfg.llm.screenshot {
+            self.hub.clear_access_note(portal::NOTE_NO_SCREEN);
+        }
 
         if new_session {
             self.restart_journal();

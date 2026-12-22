@@ -546,8 +546,14 @@ fn local_addr(root: &str) -> Option<String> {
 }
 
 pub(crate) fn find_ollama() -> Option<std::path::PathBuf> {
-    let path: Vec<std::path::PathBuf> =
+    let mut path: Vec<std::path::PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        path.extend(
+            ["/opt/homebrew/bin", "/Applications/Ollama.app/Contents/Resources"]
+                .map(std::path::PathBuf::from),
+        );
+    }
     let places = ollama_places(
         path,
         lma_platform::paths::Paths::current().user_bin(),
@@ -763,6 +769,11 @@ pub(crate) mod tests {
     }
 
     #[cfg(unix)]
+    pub(crate) fn lives(pid: i32) -> bool {
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[cfg(unix)]
     pub(crate) fn fake_serve(dir: &Path) -> Option<(std::path::PathBuf, String)> {
         if std::process::Command::new("python3").arg("--version").output().is_err() {
             return None;
@@ -791,8 +802,9 @@ pub(crate) mod tests {
         let Some((exe, root)) = fake_serve(&dir) else { return };
         let server = Server::start_with(Some(exe));
         assert!(server.ensure(&root).await.unwrap());
-        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
-        let alive = || Path::new(&format!("/proc/{pid}")).exists();
+        let pid: i32 =
+            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        let alive = || lives(pid);
         let gone_within = |ms: u64| {
             let alive = &alive;
             async move {
@@ -822,8 +834,9 @@ pub(crate) mod tests {
         assert!(gone_within(3000).await, "stopped once the download is over");
 
         assert!(server.ensure(&root).await.unwrap());
-        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
-        let alive = || Path::new(&format!("/proc/{pid}")).exists();
+        let pid: i32 =
+            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        let alive = || lives(pid);
         let queued = Ollama::shared(&root).queued;
         queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         server.release();
@@ -860,14 +873,16 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(answers(&root).await, "still up after the asking thread ended");
         assert!(!server.ensure(&root).await.unwrap(), "up already: not started twice");
-        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
-        std::process::Command::new("kill").args(["-KILL", &pid]).status().unwrap();
+        let pid: i32 =
+            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        unsafe { libc::kill(pid, libc::SIGKILL) };
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(server.ensure(&root).await.unwrap(), "started again after it died");
-        let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().to_owned();
+        let pid: i32 =
+            std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
         let s = server.clone();
         tokio::task::spawn_blocking(move || s.stop()).await.unwrap();
-        assert!(!Path::new(&format!("/proc/{pid}")).exists(), "stopped with LMA");
+        assert!(!lives(pid), "stopped with LMA");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

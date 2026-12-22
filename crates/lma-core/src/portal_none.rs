@@ -6,6 +6,12 @@ use tokio::sync::{mpsc, watch};
 use crate::control::Command;
 pub use crate::shortcuts::{APP_ID, Shortcut, Wish};
 
+#[cfg(target_os = "macos")]
+pub const NOTE_NO_SOUND: &str = "Системный звук приходит пустым. Если собеседника не слышно, разрешите запись экрана и системного звука в «Системных настройках», раздел «Конфиденциальность и безопасность», и перезапустите приложение";
+#[cfg(target_os = "macos")]
+pub const NOTE_NO_SCREEN: &str = "Нет доступа к записи экрана: разрешите его в «Системных настройках», раздел «Конфиденциальность и безопасность», и перезапустите приложение";
+
+const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
 const UNSUPPORTED: &str = "desktop portals are not available on this OS";
 
 pub fn set_activation_token(_token: Option<String>) {}
@@ -25,12 +31,12 @@ pub struct Portal(());
 
 impl Portal {
     pub(crate) async fn usable(&self) -> bool {
-        cfg!(windows)
+        SUPPORTED
     }
 }
 
 pub async fn connect() -> anyhow::Result<Portal> {
-    anyhow::ensure!(cfg!(windows), UNSUPPORTED);
+    anyhow::ensure!(SUPPORTED, UNSUPPORTED);
     Ok(Portal(()))
 }
 
@@ -58,12 +64,17 @@ pub async fn screenshot(_portal: &Portal) -> anyhow::Result<Vec<u8>> {
 }
 
 pub async fn grant_screenshot() -> anyhow::Result<()> {
-    anyhow::ensure!(cfg!(windows), UNSUPPORTED);
+    anyhow::ensure!(SUPPORTED, UNSUPPORTED);
+    #[cfg(target_os = "macos")]
+    anyhow::ensure!(
+        lma_platform::screen::ask_permission(),
+        "allow screen recording in System Settings, then restart the app"
+    );
     Ok(())
 }
 
 pub async fn revoke_screenshot() -> anyhow::Result<()> {
-    anyhow::ensure!(cfg!(windows), UNSUPPORTED);
+    anyhow::ensure!(SUPPORTED, UNSUPPORTED);
     Ok(())
 }
 

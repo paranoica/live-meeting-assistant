@@ -64,6 +64,8 @@ pub struct ViewState {
 
     pub capture_note: Option<String>,
 
+    pub access_note: Option<String>,
+
     pub asked_ms: u64,
 
     pub ask_seq: u64,
@@ -388,6 +390,18 @@ impl Hub {
 
     pub fn capture_note(&self, text: Option<&str>) {
         self.apply_snapshot(|s| s.capture_note = text.map(str::to_owned));
+    }
+
+    pub fn access_note(&self, text: &str) {
+        self.apply_snapshot(|s| s.access_note = Some(text.to_owned()));
+    }
+
+    pub fn clear_access_note(&self, text: &str) {
+        if self.snapshot().access_note.as_deref() == Some(text) {
+            self.apply_snapshot(|s| {
+                s.access_note.take_if(|n| n == text);
+            });
+        }
     }
 
     pub fn status(&self, text: &str) {
@@ -850,6 +864,21 @@ mod tests {
         assert_eq!(hub.snapshot().notice, None);
         hub.capture_note(None);
         assert_eq!(hub.snapshot().capture_note, None);
+    }
+
+    #[test]
+    fn an_access_note_goes_only_when_its_own_reason_goes() {
+        let hub = Hub::new(1);
+        hub.access_note("no screen");
+        hub.notice(Some("audio stopped"));
+        hub.notice(None);
+        hub.clear_access_note("no sound");
+        assert_eq!(hub.snapshot().access_note.as_deref(), Some("no screen"));
+        hub.access_note("no sound");
+        hub.clear_access_note("no screen");
+        assert_eq!(hub.snapshot().access_note.as_deref(), Some("no sound"));
+        hub.clear_access_note("no sound");
+        assert_eq!(hub.snapshot().access_note, None);
     }
 
     #[test]

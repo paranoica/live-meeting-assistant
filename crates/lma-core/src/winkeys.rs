@@ -8,7 +8,7 @@ pub(crate) const HOTKEYS_PARTLY: &str =
 pub(crate) const HOTKEYS_LAYOUT: &str =
     "Часть хоткеев не привязана: на вашей раскладке они набирают символ через AltGr";
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const LAYOUT_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(crate) type Planned = Vec<(Shortcut, (u32, u32))>;
@@ -45,7 +45,7 @@ pub(crate) fn outcome(
     (labels, note)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) async fn run(
     mut wish: tokio::sync::watch::Receiver<Wish>,
     tx: tokio::sync::mpsc::Sender<crate::control::Command>,

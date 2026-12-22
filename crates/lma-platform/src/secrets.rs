@@ -204,7 +204,58 @@ mod vault {
     }
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+mod vault {
+    use security_framework::passwords::{
+        delete_generic_password, get_generic_password, set_generic_password,
+    };
+    use security_framework_sys::base::errSecItemNotFound;
+
+    fn service() -> String {
+        format!("io.github.{}", super::BRAND)
+    }
+
+    pub fn read(var: &str) -> anyhow::Result<Option<String>> {
+        match get_generic_password(&service(), var) {
+            Ok(blob) => Ok(String::from_utf8(blob).ok().filter(|k| !k.is_empty())),
+            Err(e) if e.code() == errSecItemNotFound => Ok(None),
+            Err(e) => Err(anyhow::anyhow!("Keychain read: {e}")),
+        }
+    }
+
+    pub fn write(var: &str, key: &str) -> anyhow::Result<()> {
+        set_generic_password(&service(), var, key.as_bytes())
+            .map_err(|e| anyhow::anyhow!("Keychain write: {e}"))
+    }
+
+    pub fn delete(var: &str) -> anyhow::Result<()> {
+        match delete_generic_password(&service(), var) {
+            Err(e) if e.code() != errSecItemNotFound => {
+                Err(anyhow::anyhow!("Keychain delete: {e}"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub async fn load(vars: &[String], wait: Duration) {
+    let vars = vars.to_vec();
+    let read = tokio::task::spawn_blocking(move || {
+        for var in vars {
+            match vault::read(&var) {
+                Ok(Some(key)) => remember(&var, Some(key)),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("keys not read: {e:#}"),
+            }
+        }
+    });
+    if tokio::time::timeout(wait, read).await.is_err() {
+        tracing::warn!("Keychain not read within {} s", wait.as_secs());
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn migrate_brand() {}
 
 #[cfg(windows)]
@@ -218,34 +269,36 @@ pub async fn load(vars: &[String], _wait: Duration) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn store(var: &str, key: &str) -> anyhow::Result<()> {
-    vault::write(var, key)?;
+    let (name, value) = (var.to_owned(), key.to_owned());
+    tokio::task::spawn_blocking(move || vault::write(&name, &value)).await??;
     remember(var, Some(key.to_owned()));
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub async fn remove(var: &str) -> anyhow::Result<()> {
-    vault::delete(var)?;
+    let name = var.to_owned();
+    tokio::task::spawn_blocking(move || vault::delete(&name)).await??;
     remember(var, None);
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub async fn migrate_brand() {}
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub async fn load(_vars: &[String], _wait: Duration) {}
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub async fn store(_var: &str, _key: &str) -> anyhow::Result<()> {
     anyhow::bail!(
         "saving keys is not supported on this OS yet; set the environment variable instead"
     )
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub async fn remove(var: &str) -> anyhow::Result<()> {
     remember(var, None);
     Ok(())

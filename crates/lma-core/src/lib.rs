@@ -34,7 +34,7 @@ pub mod transcript;
 pub mod voices;
 pub mod web;
 pub mod wer;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub mod winkeys;
 
 pub(crate) use lma_platform::secrets as keys;

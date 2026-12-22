@@ -4,10 +4,10 @@ pub mod vad;
 
 #[cfg(target_os = "linux")]
 mod pipewire;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[path = "capture_win.rs"]
 mod pipewire;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 #[path = "capture_none.rs"]
 mod pipewire;
 

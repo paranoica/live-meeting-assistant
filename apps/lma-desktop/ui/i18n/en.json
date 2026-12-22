@@ -38,6 +38,8 @@
   "Оверлей виден при демонстрации экрана: Hyprland работает без плагина sidepanel-stealth, поставьте его или пользуйтесь страницей на телефоне": "The overlay is visible in screen sharing: Hyprland runs without the sidepanel-stealth plugin; install it or use the phone page",
   "Оверлей может быть виден при демонстрации экрана: Hyprland не принял правила окон, подробности в журнале": "The overlay may be visible in screen sharing: Hyprland did not accept the window rules; see the log",
   "Часть хоткеев не привязана: их держит другая программа или их нельзя разобрать": "Some hotkeys are not bound: another program holds them or they cannot be read",
+  "Системный звук приходит пустым. Если собеседника не слышно, разрешите запись экрана и системного звука в «Системных настройках», раздел «Конфиденциальность и безопасность», и перезапустите приложение": "System audio comes in empty. If the other side is not heard, allow screen and system audio recording in System Settings, Privacy & Security, then restart the app",
+  "Нет доступа к записи экрана: разрешите его в «Системных настройках», раздел «Конфиденциальность и безопасность», и перезапустите приложение": "No screen recording access: allow it in System Settings, Privacy & Security, then restart the app",
   "Часть хоткеев не привязана: на вашей раскладке они набирают символ через AltGr": "Some hotkeys are not bound: your keyboard layout types a character with them through AltGr",
   "Обычный": "Normal",
   "Колонка": "Column",

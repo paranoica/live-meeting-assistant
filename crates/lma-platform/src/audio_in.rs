@@ -39,6 +39,64 @@ pub fn describe(code: i32, source: Source) -> String {
     }
 }
 
+pub const MIC_BLOCKED: &str =
+    "macOS blocks microphone access: System Settings > Privacy & Security > Microphone";
+
+pub fn describe_mac(status: i32, source: Source) -> String {
+    let code = status.to_be_bytes();
+    match (status, source) {
+        (0, Source::Mic) => "no microphone found".into(),
+        (0, Source::System) => "no speakers or headphones found".into(),
+        _ if code.iter().all(|b| b.is_ascii_graphic()) => {
+            format!("{source:?} audio error '{}'", String::from_utf8_lossy(&code))
+        }
+        _ => format!("{source:?} audio error {status}"),
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+const MUTE_SECS: u32 = 15;
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hearing {
+    Blocked,
+    Restored,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+pub struct MuteWatch {
+    heard: bool,
+    blocked: bool,
+    zeros: usize,
+    secs: u32,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl MuteWatch {
+    pub fn push(&mut self, samples: &[f32], playing: impl FnOnce() -> bool) -> Option<Hearing> {
+        if self.heard {
+            return None;
+        }
+        if samples.iter().any(|s| *s != 0.0) {
+            self.heard = true;
+            return self.blocked.then_some(Hearing::Restored);
+        }
+        if self.blocked {
+            return None;
+        }
+        self.zeros += samples.len();
+        if self.zeros < RATE as usize {
+            return None;
+        }
+        self.zeros = 0;
+        self.secs += u32::from(playing());
+        self.blocked = self.secs >= MUTE_SECS;
+        self.blocked.then_some(Hearing::Blocked)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Mic,
@@ -47,6 +105,13 @@ pub enum Source {
 
 #[cfg(windows)]
 pub use imp::Capture;
+
+#[cfg(target_os = "macos")]
+#[path = "audio_mac.rs"]
+mod mac;
+
+#[cfg(target_os = "macos")]
+pub use mac::{Capture, output_playing};
 
 #[cfg(windows)]
 mod imp {
@@ -262,6 +327,28 @@ mod tests {
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
+    fn seconds(w: &mut MuteWatch, n: usize, value: f32, playing: bool) -> Vec<Hearing> {
+        (0..n * 100).filter_map(|_| w.push(&[value; 160], || playing)).collect()
+    }
+
+    #[test]
+    fn zeros_while_something_plays_mean_the_sound_is_blocked() {
+        let mut w = MuteWatch::default();
+        assert_eq!(seconds(&mut w, 14, 0.0, true), []);
+        assert_eq!(seconds(&mut w, 1, 0.0, true), [Hearing::Blocked]);
+        assert_eq!(seconds(&mut w, 60, 0.0, true), [], "said once");
+        assert_eq!(seconds(&mut w, 1, 0.1, true), [Hearing::Restored]);
+        assert_eq!(seconds(&mut w, 60, 0.0, true), [], "a pause after sound is only a pause");
+    }
+
+    #[test]
+    fn silence_with_nothing_playing_or_after_sound_is_not_a_block() {
+        assert_eq!(seconds(&mut MuteWatch::default(), 600, 0.0, false), []);
+        let mut w = MuteWatch::default();
+        assert_eq!(seconds(&mut w, 1, 0.001, true), []);
+        assert_eq!(seconds(&mut w, 600, 0.0, true), []);
+    }
+
     #[test]
     fn a_quiet_loopback_is_padded_up_to_the_clock() {
         assert_eq!(silence_owed(MS(1000), MS(1000), 0), 16_000);
@@ -291,6 +378,15 @@ mod tests {
         assert_eq!(pace(MS(600_000), MS(600_000), 0), Pace::Rebase, "a laptop sleep");
         assert_eq!(pace(MS(596_000), MS(1_000), 9_520_000), Pace::Pad(16_000), "after a rebase");
         assert_eq!(pace(MS(1000), MS(10), 0), Pace::Pad(0), "data is flowing");
+    }
+
+    #[test]
+    fn mac_errors_name_the_device_or_the_four_letter_code() {
+        assert!(describe_mac(0, Source::Mic).contains("no microphone"));
+        assert!(describe_mac(0, Source::System).contains("no speakers"));
+        let named = describe_mac(i32::from_be_bytes(*b"nope"), Source::System);
+        assert!(named.contains("'nope'") && named.contains("System"), "{named}");
+        assert!(describe_mac(-66680, Source::Mic).contains("-66680"));
     }
 
     #[test]

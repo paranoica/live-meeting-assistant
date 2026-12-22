@@ -2215,15 +2215,14 @@ async fn turning_ollama_off_stops_the_server_the_app_started() {
     let pid_file = dir.join("pid");
     let mut pid = None;
     for _ in 0..500 {
-        pid = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        pid = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<i32>().ok());
         if pid.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let pid = pid.expect("the fallback server was started");
-    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
-    assert!(proc.exists());
+    assert!(crate::local::tests::lives(pid));
 
     let began = std::time::Instant::now();
     app.apply_settings(&Settings {
@@ -2233,7 +2232,7 @@ async fn turning_ollama_off_stops_the_server_the_app_started() {
     assert!(began.elapsed() < Duration::from_secs(1), "settings do not wait for the server");
     let mut gone = false;
     for _ in 0..400 {
-        if !proc.exists() {
+        if !crate::local::tests::lives(pid) {
             gone = true;
             break;
         }

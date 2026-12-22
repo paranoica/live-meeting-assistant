@@ -37,6 +37,9 @@ whisper-rs = { version = "0.16", features = ["vulkan"], optional = true }
 ashpd = { version = "0.13", features = ["tokio", "screenshot", "global_shortcuts", "file_chooser"] }
 pipewire = { version = "0.9.2", features = ["v0_3_44"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"], optional = true }
+
 [features]
 test-util = []
 default = ["whisper", "sherpa"]

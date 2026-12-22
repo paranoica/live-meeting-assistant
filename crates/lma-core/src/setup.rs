@@ -400,15 +400,15 @@ enum Tool {
     Portal,
 }
 
-fn needs(windows: bool) -> &'static [Tool] {
-    if windows {
+fn needs(self_contained: bool) -> &'static [Tool] {
+    if self_contained {
         return &[Tool::Ollama];
     }
     &[Tool::PipeWire, Tool::Gpu, Tool::PdfToText, Tool::Ollama, Tool::Portal]
 }
 
 pub fn checks() -> Vec<Check> {
-    needs(cfg!(windows)).iter().map(|n| check(*n)).collect()
+    needs(cfg!(any(windows, target_os = "macos"))).iter().map(|n| check(*n)).collect()
 }
 
 fn check(tool: Tool) -> Check {
@@ -456,7 +456,7 @@ fn check(tool: Tool) -> Check {
 mod tests {
 
     #[test]
-    fn windows_setup_checks_only_what_windows_needs_from_outside() {
+    fn windows_and_mac_setup_checks_only_what_is_needed_from_outside() {
         assert_eq!(super::needs(true), &[super::Tool::Ollama]);
     }
 

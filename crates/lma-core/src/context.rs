@@ -433,6 +433,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_pdf_gives_its_text() {
         let d = scratch("pdf");
@@ -466,6 +467,9 @@ mod tests {
             (&broken, "pdftotext"),
             (&d.join("gone.md"), missing.as_str()),
         ] {
+            if src == &broken && cfg!(not(target_os = "linux")) {
+                continue;
+            }
             let e = format!("{:#}", import(&d.join("s"), Doc::Cv, src).unwrap_err());
             assert!(e.contains(says), "{src:?}: {e}");
         }
