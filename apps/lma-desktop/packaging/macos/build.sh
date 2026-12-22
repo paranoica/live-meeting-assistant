@@ -20,12 +20,11 @@ plutil -lint -s "$app/Contents/Info.plist"
 cp "$bin/lma-desktop" "$app/Contents/MacOS/"
 cp "$root/LICENSE" "$root"/apps/lma-desktop/ui/fonts/OFL-*.txt "$app/Contents/Resources/"
 
-for size in 16 32 128 256; do
-  sips -z $size $size "$root/assets/brand/lma-icon-512.png" --out "$stage/sidepanel.iconset/icon_${size}x${size}.png" >/dev/null
+for size in 16 32 128 256 512; do
+  sips -z $size $size "$root/assets/brand/lma-icon-mac.png" --out "$stage/sidepanel.iconset/icon_${size}x${size}.png" >/dev/null
   double=$((size * 2))
-  sips -z $double $double "$root/assets/brand/lma-icon-512.png" --out "$stage/sidepanel.iconset/icon_${size}x${size}@2x.png" >/dev/null
+  sips -z $double $double "$root/assets/brand/lma-icon-mac.png" --out "$stage/sidepanel.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
-cp "$root/assets/brand/lma-icon-512.png" "$stage/sidepanel.iconset/icon_512x512.png"
 iconutil -c icns -o "$app/Contents/Resources/sidepanel.icns" "$stage/sidepanel.iconset"
 
 queue=("$app/Contents/MacOS/lma-desktop")
