@@ -127,6 +127,12 @@ pub fn float_over_everything(handle: isize) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub fn float_over_overlay(handle: isize) -> Result<(), String> {
+    ns_window(handle)?.setLevel(objc2_app_kit::NSScreenSaverWindowLevel + 1);
+    Ok(())
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn hide_from_capture(_hwnd: isize) -> Result<(), String> {
     Err(String::from("capture exclusion by window handle exists only on Windows and macOS"))

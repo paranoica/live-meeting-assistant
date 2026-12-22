@@ -234,8 +234,12 @@ fn open_settings(
         .with_focused(true)
         .with_decorations(false);
     #[cfg(windows)]
-    let builder = builder.with_window_icon(app_icon());
+    let builder = builder.with_window_icon(app_icon()).with_always_on_top(true);
     let window = builder.build(target)?;
+    #[cfg(target_os = "macos")]
+    if let Err(e) = lma_platform::capture::float_over_overlay(window_handle(&window)) {
+        eprintln!("lma-desktop: the overlay may cover the settings: {e}");
+    }
 
     if let Some(mon) = anchor.current_monitor().or_else(|| window.primary_monitor()) {
         let scale = mon.scale_factor();
@@ -251,7 +255,7 @@ fn open_settings(
         use gtk::prelude::{CssProviderExt, GtkWindowExt, StyleContextExt, WidgetExt};
         use tao::platform::unix::WindowExtUnix;
         let provider = gtk::CssProvider::new();
-        if provider.load_from_data(b"window { background-color: #0e1116; }").is_ok() {
+        if provider.load_from_data(b"window { background-color: #161718; }").is_ok() {
             window
                 .gtk_window()
                 .style_context()
