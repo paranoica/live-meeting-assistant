@@ -1132,6 +1132,10 @@ mod tests {
         let names: Vec<_> = def.llm.providers.iter().map(|p| p.name.clone()).collect();
         assert_eq!(cfg.llm.order, names);
         cfg.llm.order.clear();
+        if cfg!(target_os = "macos") {
+            assert_eq!(cfg.hotkeys.ask, "<Control><Alt>space");
+            cfg.hotkeys.ask = def.hotkeys.ask.clone();
+        }
         let lines = |c: &Config| format!("{c:#?}").lines().map(str::to_owned).collect::<Vec<_>>();
         for (example, default) in lines(&cfg).iter().zip(&lines(&def)) {
             assert_eq!(example, default);

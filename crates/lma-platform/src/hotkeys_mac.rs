@@ -92,7 +92,7 @@ impl<T: Clone + Send + 'static> HotkeyThread<T> {
         DispatchQueue::main().exec_async(move || {
             let _ = tx.send(swap(&wanted));
         });
-        rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| vec![false; n])
+        rx.recv_timeout(Duration::from_secs(120)).unwrap_or_else(|_| vec![false; n])
     }
 }
 
