@@ -58,6 +58,7 @@ Take the file for your system from [Releases](https://github.com/paranoica/live-
 |---|---|
 | Windows | `sidepanel-<version>-setup.exe` |
 | macOS, Apple silicon | `sidepanel-<version>-arm64.dmg` |
+| macOS, Intel | `sidepanel-<version>-x86_64.dmg` |
 | Ubuntu 24.04 and 26.04, Debian 13 | `sidepanel_<version>_amd64.deb` |
 | Fedora 44 and newer | `sidepanel-<version>.x86_64.rpm` |
 | Arch, CachyOS | `sidepanel-git` from the AUR |

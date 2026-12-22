@@ -14,7 +14,8 @@ Almost everything is in the settings window (`Ctrl+Alt+,`). It saves your choice
 | `parakeet` | processor | computers without a suitable graphics card; more mistakes in technical terms |
 
 Whisper is large-v3-turbo; Parakeet is NVIDIA's v3. The times are from a GTX 1060. Whisper uses
-Vulkan on Linux and Metal on macOS. On Windows it runs on the processor.
+Vulkan on Linux and Metal on Apple silicon. On Windows and Intel Macs it runs on the processor.
+On any x86_64 computer Whisper needs a processor with AVX2; without it Parakeet writes the text.
 
 - **Memory.** Whisper takes about 950 MB of video memory, 1.5 GB with the language detector. When
   there is no room and the processor is too slow for it, the Parakeet draft stays as the text.

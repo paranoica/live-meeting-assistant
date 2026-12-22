@@ -14,9 +14,10 @@ The installed app is called **sidepanel**; the README says why.
 Whisper runs on the processor on Windows and can be slow there. The **Recognition** tab of the
 settings offers Parakeet alone, which is much lighter.
 
-## macOS 14.4 and newer, Apple silicon
+## macOS 14.4 and newer
 
-1. Open `sidepanel-<version>-arm64.dmg` and drag the app to **Applications**.
+1. Open `sidepanel-<version>-arm64.dmg` (Apple silicon) or `sidepanel-<version>-x86_64.dmg` (Intel)
+   and drag the app to **Applications**.
 2. The app is not notarised, so macOS blocks the first start. Open **System Settings, Privacy &
    Security**, find the message about sidepanel and press **Open Anyway**.
 3. Grant what it asks for: the microphone (your side), system audio (the other side) and screen
@@ -25,6 +26,8 @@ settings offers Parakeet alone, which is much lighter.
 macOS asks for sound when you first start listening (`Ctrl+Option+O`), so do that once before a call.
 The permission windows belong to macOS, name the app and are visible to
 people who watch your screen.
+
+On Intel Macs Whisper runs on the processor. When that is too slow, Parakeet writes the text.
 
 ## Linux
 
