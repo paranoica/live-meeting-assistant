@@ -269,7 +269,7 @@ pub fn current_general_json(base: &Config, path: &Path) -> String {
         "fewer_effects": cfg.overlay.fewer_effects,
         "save_sessions": cfg.session.save,
         "record_sound": cfg.session.sound,
-        "phone_page": cfg.web.for_phone(),
+        "phone_page": settings.web(base).for_phone(),
         "engine": cfg.stt.engine,
         "show_drafts": cfg.stt.show_drafts,
         "speech_language": cfg.stt.language,
@@ -964,6 +964,25 @@ mod tests {
         keys.sort();
         keys.dedup();
         keys
+    }
+
+    #[test]
+    fn the_phone_switch_shows_the_truth_when_other_settings_do_not_fit_the_config() {
+        let mut base = Config::default();
+        base.llm.providers = vec![prov("claude", "opus")];
+        let path = tmp("phone-unmerged");
+        for on in [true, false] {
+            let s = Settings {
+                order: Some(vec!["gone".into()]),
+                phone_page: Some(on),
+                ..Settings::default()
+            };
+            assert!(s.merged(&base).is_err());
+            s.save(&path).unwrap();
+            let v: Value = serde_json::from_str(&current_general_json(&base, &path)).unwrap();
+            assert_eq!(v["phone_page"], on);
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

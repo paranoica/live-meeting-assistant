@@ -35,6 +35,10 @@ pub fn api_root(p: &crate::llm::ProviderConfig) -> Option<String> {
     Some(base.strip_suffix("/v1")?.to_owned())
 }
 
+pub fn embed_root(providers: &[crate::llm::ProviderConfig]) -> Option<String> {
+    providers.iter().find(|p| p.enabled && is_ollama(p)).and_then(api_root)
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
     pub up: Option<bool>,
@@ -623,6 +627,23 @@ pub fn unload_all_blocking() {
 pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn documents_are_embedded_only_by_an_ollama_that_is_on() {
+        let p = |name: &str, host: &str, enabled: bool| -> crate::llm::ProviderConfig {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "kind": "openai", "model": "m", "enabled": enabled,
+                "base_url": format!("http://{host}/v1"),
+            }))
+            .unwrap()
+        };
+        let far = p("far", "10.0.0.9:11434", false);
+        let near = p("near", "127.0.0.1:11434", true);
+        let cloud = p("cloud", "api.example.com", true);
+        assert_eq!(embed_root(&[far.clone(), cloud.clone()]), None);
+        let root = embed_root(&[cloud, far, near]);
+        assert_eq!(root.as_deref(), Some("http://127.0.0.1:11434"));
+    }
 
     #[test]
     fn on_windows_ollama_is_looked_for_as_an_exe_on_path_and_where_its_installer_puts_it() {

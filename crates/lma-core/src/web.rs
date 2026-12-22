@@ -58,7 +58,12 @@ impl AppState {
 
 pub fn resolve_bind(bind: &str) -> anyhow::Result<Option<IpAddr>> {
     if bind != "auto" {
-        return bind.parse().map(Some).map_err(|e| anyhow::anyhow!("web.bind {bind:?}: {e}"));
+        let ip: IpAddr = bind.parse().map_err(|e| anyhow::anyhow!("web.bind {bind:?}: {e}"))?;
+        anyhow::ensure!(
+            !ip.to_canonical().is_unspecified(),
+            "web.bind {bind:?}: a phone cannot open this address, use \"auto\" or the address of this computer"
+        );
+        return Ok(Some(ip));
     }
     Ok(pick_lan(&interfaces()).map(IpAddr::V4))
 }
@@ -68,13 +73,17 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
 }
 
 fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
-    const VIRTUAL: [&str; 12] = [
+    const VIRTUAL: [&str; 16] = [
         "lo",
         "docker",
         "br-",
         "veth",
         "virbr",
+        "vboxnet",
+        "vmnet",
+        "vnet",
         "tun",
+        "tap",
         "utun",
         "wg",
         "tailscale",
@@ -85,6 +94,7 @@ fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
     ifaces
         .iter()
         .filter(|(name, _)| !VIRTUAL.iter().any(|v| name.starts_with(v)))
+        .filter(|(name, _)| !(cfg!(target_os = "macos") && name.starts_with("bridge")))
         .filter_map(|(_, ip)| {
             let o = ip.octets();
             let rank = match o {
@@ -391,6 +401,32 @@ mod tests {
         assert_eq!(pick_lan(&[v("eth0", [172, 31, 255, 1])]), Some(Ipv4Addr::new(172, 31, 255, 1)));
         assert_eq!(pick_lan(&[v("eth0", [172, 32, 0, 1])]), None);
         assert_eq!(pick_lan(&[]), None);
+    }
+
+    #[test]
+    fn lan_pick_skips_tap_vpns_and_virtual_machine_networks() {
+        let v = |n: &str, ip: [u8; 4]| (n.to_owned(), Ipv4Addr::from(ip));
+        let hotspot = Ipv4Addr::new(172, 20, 10, 2);
+        for (name, ip) in [
+            ("tap0", [10, 8, 0, 2]),
+            ("vboxnet0", [192, 168, 56, 1]),
+            ("vmnet8", [192, 168, 99, 1]),
+            ("vnet0", [192, 168, 122, 1]),
+        ] {
+            assert_eq!(pick_lan(&[v("wlan0", [172, 20, 10, 2]), v(name, ip)]), Some(hotspot));
+            assert_eq!(pick_lan(&[v(name, ip)]), None, "{name}");
+        }
+        let bridge = pick_lan(&[v("bridge100", [192, 168, 64, 1])]);
+        assert_eq!(bridge.is_none(), cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn an_address_no_phone_can_open_is_refused() {
+        for bind in ["0.0.0.0", "::", "::ffff:0.0.0.0"] {
+            let e = resolve_bind(bind).unwrap_err().to_string();
+            assert!(e.contains("auto"), "{e}");
+        }
+        assert!(resolve_bind("192.168.0.5").unwrap().is_some());
     }
 
     #[test]

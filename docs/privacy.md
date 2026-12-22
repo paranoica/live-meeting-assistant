@@ -12,6 +12,7 @@ LMA has no account, no server of its own and no telemetry.
 | Auto mode is on (`lma-desktop auto`, off at each start) | the same as a hint, each time someone asks a question | the same |
 | The app starts, or you press **Test connection** | your key and nothing about the call, to warm up the connection | every provider that is on and has a key |
 | You run the speed test | seven built-in sample questions | the provider you test |
+| **Smart retrieval from documents** is on; it is off by default | the question, your CV and the document about the company, when they are too long to send whole | the first Ollama in your list that is on |
 | You download models | nothing about you | GitHub and Hugging Face for speech, the Ollama library for local models |
 
 A provider that fails before its first word hands over to the next one in the list, which then gets
@@ -49,7 +50,8 @@ It is off until you turn it on. Then the computer listens on your local network,
 - The link changes each time you turn the page on. Turning it off closes the pages already open.
 - The connection is encrypted with a certificate your computer made. Compare the fingerprint on the
   first visit. With `tls = false` in the config anyone on the network can read the page.
-- The page never listens on a VPN address by itself.
+- The page picks a home or office network address by itself and skips the VPN and virtual machine
+  networks it recognises. If you run an unusual VPN, check the address in the link.
 
 ## Other programs on your computer
 

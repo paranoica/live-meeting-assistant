@@ -609,6 +609,7 @@ fn auto_available(cfg: &Config) -> bool {
 async fn focus_docs(
     rag: &crate::rag::Store,
     llm: &mut crate::config::LlmConfig,
+    root: Option<String>,
     transcript: &Mutex<crate::transcript::Transcript>,
     budget_docs: usize,
     typed: Option<&str>,
@@ -617,9 +618,7 @@ async fn focus_docs(
     if !llm.rag || llm.embed_model.trim().is_empty() || budget_docs == 0 {
         return;
     }
-    let Some(root) =
-        llm.providers.iter().find(|p| crate::local::is_ollama(p)).and_then(crate::local::api_root)
-    else {
+    let Some(root) = root else {
         return;
     };
     let query = match typed {
@@ -852,6 +851,10 @@ impl Core {
         }
     }
 
+    fn embed_at(&self) -> Option<String> {
+        self.cfg.active_providers().ok().and_then(|p| crate::local::embed_root(&p))
+    }
+
     fn apply_settings(&mut self, s: &Settings) {
         let cfg = match s.merged(&self.base) {
             Ok(mut cfg) => {
@@ -866,6 +869,10 @@ impl Core {
                 return;
             }
         };
+        if self.cfg.llm.screenshot && !cfg.llm.screenshot {
+            self.shots.lock().expect("shots lock").clear();
+            self.hub.staged(0);
+        }
         let route = |c: &Config| {
             c.active_providers()
                 .map(|p| p.iter().map(|p| (p.name.clone(), p.model.clone())).collect::<Vec<_>>())
@@ -1188,6 +1195,7 @@ impl Core {
         let shots = self.shots.clone();
         let rag = self.rag.clone();
         let mut llm = self.cfg.llm.clone();
+        let embed_at = self.embed_at();
         let (budget, fallback) = budgets(&self.cfg, &self.windows.lock().expect("windows lock"));
         let started = self.feed.started;
         let journal = self.feed.journal.clone();
@@ -1214,9 +1222,18 @@ impl Core {
             }
             let upto = last_id.load(Ordering::SeqCst);
             let answered = hub.snapshot().answered_questions();
-            focus_docs(&rag, &mut llm, &transcript, budget.docs, typed.as_deref(), &answered).await;
+            focus_docs(
+                &rag,
+                &mut llm,
+                embed_at,
+                &transcript,
+                budget.docs,
+                typed.as_deref(),
+                &answered,
+            )
+            .await;
             let will_shoot = may_shoot && llm.screenshot && router.wants_image();
-            let staged = if use_staged(kind, router.wants_image()) {
+            let staged = if use_staged(kind, llm.screenshot, router.wants_image()) {
                 shots.lock().expect("shots lock").take()
             } else {
                 Vec::new()

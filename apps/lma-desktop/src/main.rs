@@ -1588,9 +1588,10 @@ fn main() -> anyhow::Result<()> {
                         lma_core::desktop::Desktop::Gnome if stealth => {
                             let hub = note_hub.clone();
                             rt.spawn_blocking(move || {
-                                if lma_core::mutter::patched() == Some(false) {
-                                    eprintln!("lma-desktop: GNOME runs a Mutter without the LMA patch");
-                                    hub.capture_note(Some(lma_core::mutter::NOTE_UNPATCHED));
+                                let patched = lma_core::mutter::patched();
+                                if let Some(note) = lma_core::mutter::note(patched) {
+                                    eprintln!("lma-desktop: LMA patch in Mutter: {patched:?}");
+                                    hub.capture_note(Some(note));
                                 }
                             });
                         }

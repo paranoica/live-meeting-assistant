@@ -5,6 +5,16 @@ pub const MARKER: &[u8] = b"io.github.sidepanel";
 
 pub const NOTE_UNPATCHED: &str = "Оверлей виден при демонстрации экрана: GNOME работает без пропатченного Mutter, поставьте его или пользуйтесь страницей на телефоне";
 
+pub const NOTE_UNKNOWN: &str = "Оверлей может быть виден при демонстрации экрана: не удалось проверить патч Mutter. Если GNOME только что обновился, выйдите из сеанса и войдите снова";
+
+pub fn note(patched: Option<bool>) -> Option<&'static str> {
+    match patched {
+        Some(true) => None,
+        Some(false) => Some(NOTE_UNPATCHED),
+        None => Some(NOTE_UNKNOWN),
+    }
+}
+
 pub fn patched() -> Option<bool> {
     let uid = std::fs::metadata("/proc/self").ok()?.uid();
     patched_in(Path::new("/proc"), uid)
@@ -110,6 +120,13 @@ mod tests {
 
     const PATCHED: &[u8] = b"\x7fELF ... io.github.sidepanel ... more";
     const STOCK: &[u8] = b"\x7fELF stock mutter code";
+
+    #[test]
+    fn only_a_patched_mutter_leaves_no_warning() {
+        assert_eq!(note(Some(true)), None);
+        assert_eq!(note(Some(false)), Some(NOTE_UNPATCHED));
+        assert_eq!(note(None), Some(NOTE_UNKNOWN));
+    }
 
     #[test]
     fn the_core_library_is_picked_not_clutter_cogl_or_mtk() {

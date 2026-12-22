@@ -673,9 +673,13 @@ async fn a_typed_question_is_asked_instead_of_the_one_heard() {
 
 #[test]
 fn only_solve_spends_the_staged_screenshots() {
-    assert!(use_staged(AskKind::Solve, true));
-    assert!(!use_staged(AskKind::Hint, true), "a hint leaves the stack for a later solve");
-    assert!(!use_staged(AskKind::Solve, false), "no image-capable provider, no point sending them");
+    assert!(use_staged(AskKind::Solve, true, true));
+    assert!(!use_staged(AskKind::Solve, false, true), "screenshots were turned off since");
+    assert!(!use_staged(AskKind::Hint, true, true), "a hint leaves the stack for a later solve");
+    assert!(
+        !use_staged(AskKind::Solve, true, false),
+        "no image-capable provider, no point sending them"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1584,6 +1588,40 @@ async fn settings_from_the_window_take_effect_without_a_restart() {
     let bad = Settings { speech_language: Some("de".into()), ..words };
     core.apply_settings(&bad);
     assert_eq!(core.cfg.stt.language, "auto", "an invalid setting changes nothing");
+}
+
+#[tokio::test]
+async fn turning_screenshots_off_drops_the_ones_already_staged() {
+    let mut base = Config::default();
+    base.stt.engine = "placeholder".into();
+    base.llm.screenshot = true;
+    let mut core = core(base);
+    core.shots.lock().unwrap().push(vec![1], 3);
+    core.hub.staged(1);
+    core.apply_settings(&Settings { remember: Some(false), ..Settings::default() });
+    assert_eq!(core.shots.lock().unwrap().len(), 1, "another setting leaves them alone");
+    core.apply_settings(&Settings { screenshot: Some(false), ..Settings::default() });
+    assert_eq!(core.shots.lock().unwrap().len(), 0);
+    assert_eq!(core.hub.snapshot().staged, 0);
+}
+
+#[tokio::test]
+async fn documents_are_embedded_by_the_first_ollama_in_the_users_order() {
+    let ollama = |name: &str, host: &str| -> crate::llm::ProviderConfig {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "kind": "openai", "model": "m", "enabled": true,
+            "base_url": format!("http://{host}:11434/v1"),
+        }))
+        .unwrap()
+    };
+    let mut base = Config::default();
+    base.stt.engine = "placeholder".into();
+    base.llm.providers = vec![ollama("far", "10.0.0.9"), ollama("near", "127.0.0.1")];
+    base.llm.order = vec!["near".into(), "far".into()];
+    let mut core = core(base);
+    assert_eq!(core.embed_at().as_deref(), Some("http://127.0.0.1:11434"));
+    core.cfg.llm.order = vec!["far".into()];
+    assert_eq!(core.embed_at().as_deref(), Some("http://10.0.0.9:11434"));
 }
 
 #[tokio::test]
