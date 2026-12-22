@@ -30,6 +30,9 @@ const state = (over) => ({
   assert.equal(side(4), "row-reverse", "my draft is already on the right");
   assert.notEqual(side(1), "row-reverse", "the other side stays on the left");
   assert.notEqual(side(3), "row-reverse", "a line with no speaker stays on the left");
+  const select = (el) => w.getComputedStyle(el).getPropertyValue("user-select");
+  assert.equal(select(w.document.body), "none", "quick clicks on the toolbar do not select its text");
+  assert.equal(select(w.document.querySelector(".bubble .txt")), "text", "what was said can be selected");
   w.__lma.apply({ type: "snapshot", state: state({ subtitles: [{ ...lines[0], who: "me" }, { ...lines[1], who: "them", voice: 1 }] }) });
   assert.equal(side(1), "row-reverse", "a line given to me moves to the right");
   assert.notEqual(side(2), "row-reverse", "a line taken from me moves back");

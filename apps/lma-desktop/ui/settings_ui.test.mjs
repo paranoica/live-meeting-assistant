@@ -398,4 +398,12 @@ function russianLeft(doc, root) {
   assert.equal(w.getComputedStyle(row).display, "flex", "two monitors show the choice");
 }
 
+{
+  const { w, doc } = page();
+  const select = (el) => w.getComputedStyle(el).getPropertyValue("user-select");
+  assert.equal(select(doc.body), "none", "quick clicks do not select the page");
+  for (const el of doc.querySelectorAll("input:not([type=checkbox]), textarea, .preview:not(.empty), [data-info]"))
+    assert.equal(select(el), "text", "typed text and system details can be selected");
+}
+
 console.log("settings ui: ok");
