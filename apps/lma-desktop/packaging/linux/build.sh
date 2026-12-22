@@ -15,6 +15,7 @@ cache="${SIDEPANEL_BUILD_CACHE:-$HOME/.cache/sidepanel-build}/$kind"
 image="sidepanel-build-$kind"
 
 mkdir -p "$cache/target" "$HOME/.cargo/registry" "$HOME/.cargo/git"
+"$here/../fresh-flags.sh" "$cache/target/release"
 docker build -t "$image" -f "$here/$kind.Dockerfile" "$here"
 docker run --rm --memory="${SIDEPANEL_BUILD_MEMORY:-6g}" --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \

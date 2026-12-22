@@ -90,6 +90,9 @@ pub fn run(o: &Options) -> anyhow::Result<()> {
     use crate::stt::Hear;
     use crate::stt::whisper::Whisper;
 
+    if !crate::stt::cpu_runs_whisper() {
+        return Err(crate::stt::NoGpuRoom::OLD_CPU.into());
+    }
     let load = Instant::now();
     let mut stt: Box<dyn Hear> = match o.engine.as_str() {
         "whisper" => Box::new(Whisper::new(

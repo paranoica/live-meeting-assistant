@@ -9,6 +9,7 @@ cache="${SIDEPANEL_BUILD_CACHE:-$HOME/.cache/sidepanel-build}/windows"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/apps/lma-desktop/Cargo.toml" | head -1)
 webview2="$cache/MicrosoftEdgeWebview2Setup.exe"
 
+"$here/../fresh-flags.sh" "$bin"
 (cd "$root" && cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p lma-desktop)
 if [ ! -s "$webview2" ]; then
   mkdir -p "$cache"

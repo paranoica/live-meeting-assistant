@@ -76,6 +76,10 @@ pub struct NoGpuRoom {
     pub free: Option<u64>,
 }
 
+impl NoGpuRoom {
+    pub const OLD_CPU: Self = Self { need: 0, free: None };
+}
+
 impl std::fmt::Display for NoGpuRoom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.free {
@@ -85,6 +89,9 @@ impl std::fmt::Display for NoGpuRoom {
                 self.need >> 20,
                 free >> 20
             ),
+            None if self.need == Self::OLD_CPU.need => {
+                write!(f, "this processor has no AVX2, which Whisper needs")
+            }
             None => write!(f, "no GPU for Whisper, and the CPU is too slow for it"),
         }
     }
@@ -119,6 +126,17 @@ fn cpu_fast_enough(secs: f32) -> bool {
     secs <= CPU_FAST
 }
 
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+pub fn cpu_runs_whisper() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("fma")
+        && is_x86_feature_detected!("f16c")
+        && is_x86_feature_detected!("bmi2");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
+
 impl std::error::Error for NoGpuRoom {}
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
@@ -146,6 +164,9 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
         #[cfg(feature = "whisper")]
         "whisper" => {
             let path = need(&model_path(cfg))?;
+            if !cpu_runs_whisper() {
+                return Err(NoGpuRoom::OLD_CPU.into());
+            }
             let prompt = vocabulary(&cfg.dictionaries, &cfg.words);
             let mut detector = if cfg.language == "auto" { detector_path() } else { None };
             let mut device = None;
@@ -321,6 +342,9 @@ pub mod whisper {
     pub fn gpus() -> Vec<super::Gpu> {
         use whisper_rs::whisper_rs_sys as sys;
         let mut out = Vec::new();
+        if !super::cpu_runs_whisper() {
+            return out;
+        }
 
         unsafe {
             for i in 0..sys::ggml_backend_dev_count() {
@@ -749,6 +773,9 @@ pub mod worker {
                 matches!(receive(&mut r).unwrap(), Reply::Heard { text, .. } if text == "привет\nмир")
             );
             assert!(matches!(receive(&mut r).unwrap(), Reply::NoRoom { need: 1, free: None }));
+            let told = |need| NoGpuRoom { need, free: None }.to_string();
+            assert!(told(NoGpuRoom::OLD_CPU.need).contains("AVX2"));
+            assert!(!told(1).contains("AVX2"));
             assert!(receive(&mut r).is_err(), "closed output");
         }
 
@@ -1011,6 +1038,23 @@ mod tests {
         assert_eq!(strip_unk("<unk>"), "");
         assert_eq!(strip_unk("  hello   world  "), "hello world");
         assert_eq!(strip_unk("<unk> <unk> ok"), "ok");
+    }
+
+    #[cfg(all(feature = "whisper", target_arch = "x86_64"))]
+    #[test]
+    fn whisper_is_built_for_any_avx2_processor_and_not_for_the_build_machine() {
+        if !cpu_runs_whisper() {
+            return;
+        }
+        let info = unsafe {
+            std::ffi::CStr::from_ptr(whisper_rs::whisper_rs_sys::whisper_print_system_info())
+        }
+        .to_string_lossy();
+        for on in ["AVX = 1", "AVX2 = 1", "FMA = 1", "F16C = 1", "BMI2 = 1"] {
+            assert!(info.contains(on), "{on} is missing: {info}");
+        }
+        assert!(!info.contains("AVX512 = 1"), "{info}");
+        assert_eq!(option_env!("GGML_NATIVE"), Some("OFF"));
     }
 
     #[test]
