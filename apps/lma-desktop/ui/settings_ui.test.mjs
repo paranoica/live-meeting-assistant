@@ -323,6 +323,44 @@ function russianLeft(doc, root) {
 }
 
 {
+  const s = page("setup");
+  const models = [{ name: "parakeet", ru: "Черновик", en: "Draft", installed: false, bytes: 1e9 }];
+  const fails = () => [...s.doc.querySelectorAll("[data-setup-fail]")].map((n) => n.textContent);
+  s.w.__lmaSettings.setup({ models, checks: [] });
+  assert.deepEqual(fails(), [], "nothing failed yet");
+  s.w.__lmaSettings.setupProgress({ running: false, now: null, failed: ["parakeet: more than 5 bytes came"] });
+  s.w.__lmaSettings.setup({ models, checks: [] });
+  assert.equal(fails().length, 1, "a failed download stays on the page after the rows are redrawn");
+  assert.ok(fails()[0].includes("parakeet: more than 5 bytes came"), "and says why");
+  s.w.__lmaSettings.setupProgress({ running: true, now: { name: "parakeet", done: 1, total: 5 }, failed: [] });
+  assert.deepEqual(fails(), [], "a new try clears the old failure");
+  s.w.__lmaSettings.setupProgress({ running: false, now: null, failed: [] });
+  s.w.__lmaSettings.setup({ models, checks: [] });
+  assert.deepEqual(fails(), [], "a download that worked leaves no message");
+}
+
+{
+  const row = (granted) => {
+    const s = page("setup");
+    s.w.__lmaSettings.setup({ models: [], checks: [{ ru: "Ollama", en: "Ollama", ok: true }], grant: true, granted });
+    return s.doc.querySelector("[data-perm]");
+  };
+  assert.ok(row(true).querySelector(".dot.ok"), "a permission already given is green");
+  assert.equal(row(true).querySelector("[data-grant]"), null, "and has nothing to press");
+  for (const g of [false, undefined]) {
+    assert.ok(row(g).querySelector(".dot.no"), "a missing or unknown permission is red");
+    assert.ok(row(g).querySelector("[data-grant]"), "and can be asked for");
+  }
+}
+
+{
+  const { w, doc } = page();
+  const menu = (el) => el.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  assert.equal(menu(doc.querySelector(".nav button")), false, "no browser menu with Reload over the page");
+  assert.equal(menu(doc.querySelector("textarea, input[type=text]")), true, "text fields keep the menu with Paste");
+}
+
+{
   const { w, doc, posted } = page();
   const sw = () => doc.querySelector("[data-set=fewer_effects]");
   assert.ok(sw(), "the general pane has a fewer effects switch");

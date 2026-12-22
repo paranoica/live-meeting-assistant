@@ -1246,10 +1246,9 @@ fn main() -> anyhow::Result<()> {
                 let redraw = move || {
                     let _ = p.send_event(UserEvent::SettingsSetupProgress);
                 };
-                let tx = settings_tx.clone();
-                let spath = settings_path.clone();
+                let cmd = settings_cmd.clone();
                 let got_some = move || {
-                    let _ = tx.try_send(Settings::load(&spath));
+                    let _ = cmd.try_send(Command::ReloadSpeech);
                 };
                 downloader.start(redraw, got_some);
                 let _ = proxy.send_event(UserEvent::SettingsSetupProgress);
