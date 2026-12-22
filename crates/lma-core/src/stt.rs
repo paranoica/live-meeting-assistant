@@ -69,30 +69,27 @@ pub fn room(free: Option<u64>, main: u64, detector: Option<u64>) -> Room {
     }
 }
 
-#[derive(Debug)]
-pub struct NoGpuRoom {
-    pub need: u64,
-
-    pub free: Option<u64>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoWhisper {
+    OldCpu,
+    SlowCpu,
+    SlowGpu,
+    FullGpu { need: u64, free: u64 },
 }
 
-impl NoGpuRoom {
-    pub const OLD_CPU: Self = Self { need: 0, free: None };
-}
-
-impl std::fmt::Display for NoGpuRoom {
+impl std::fmt::Display for NoWhisper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.free {
-            Some(free) => write!(
+        match self {
+            Self::OldCpu => write!(f, "this processor has no AVX2, which Whisper needs"),
+            Self::SlowCpu => write!(f, "no GPU for Whisper, and the CPU is too slow for it"),
+            Self::SlowGpu => write!(f, "the built-in graphics is too slow for Whisper"),
+            Self::FullGpu { need, free } => write!(
                 f,
                 "no room on the GPU for Whisper ({} MB needed, {} MB free)",
-                self.need >> 20,
+                need >> 20,
                 free >> 20
             ),
-            None if self.need == Self::OLD_CPU.need => {
-                write!(f, "this processor has no AVX2, which Whisper needs")
-            }
-            None => write!(f, "no GPU for Whisper, and the CPU is too slow for it"),
         }
     }
 }
@@ -119,11 +116,54 @@ pub fn pick_gpu(gpus: &[Gpu], main: u64, detector: Option<u64>) -> Option<(i32, 
     })
 }
 
-const CPU_FAST: f32 = 2.0;
+const FAST_ENOUGH: f32 = 2.0;
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-fn cpu_fast_enough(secs: f32) -> bool {
-    secs <= CPU_FAST
+fn fast_enough(secs: f32) -> bool {
+    secs <= FAST_ENOUGH
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pace {
+    Live,
+    Offline,
+}
+
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+fn worth_waiting(gpus: &[Gpu], choice: Option<(i32, Room)>) -> bool {
+    let Some((index, room)) = choice else { return !gpus.is_empty() };
+    let built_in = |g: &Gpu| g.integrated;
+    let chosen_built_in = gpus.iter().any(|g| g.index == index && built_in(g));
+    room != Room::All || (chosen_built_in && !gpus.iter().all(built_in))
+}
+
+#[cfg_attr(not(feature = "whisper"), allow(dead_code))]
+fn place(
+    gpus: &[Gpu],
+    choice: Option<(i32, Room)>,
+    main: u64,
+    pace: Pace,
+    gpu_secs: impl FnOnce(&Gpu) -> f32,
+    cpu_secs: impl FnOnce() -> f32,
+) -> Result<Option<(i32, Room)>, NoWhisper> {
+    let why = match choice {
+        Some((index, _)) => {
+            let measured = gpus
+                .iter()
+                .find(|g| g.index == index && g.integrated)
+                .filter(|_| pace == Pace::Live);
+            if measured.is_none_or(|g| fast_enough(gpu_secs(g))) {
+                return Ok(choice);
+            }
+            NoWhisper::SlowGpu
+        }
+        None => match gpus.iter().map(|g| g.free).max() {
+            Some(free) => NoWhisper::FullGpu { need: main + GPU_OVERHEAD, free },
+            None => NoWhisper::SlowCpu,
+        },
+    };
+    if fast_enough(cpu_secs()) { Ok(None) } else { Err(why) }
 }
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
@@ -137,7 +177,7 @@ pub fn cpu_runs_whisper() -> bool {
     true
 }
 
-impl std::error::Error for NoGpuRoom {}
+impl std::error::Error for NoWhisper {}
 
 #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
 pub fn detector_path() -> Option<PathBuf> {
@@ -146,6 +186,11 @@ pub fn detector_path() -> Option<PathBuf> {
 }
 
 pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
+    engine_at(cfg, Pace::Live)
+}
+
+#[cfg_attr(not(feature = "whisper"), allow(unused_variables))]
+pub fn engine_at(cfg: &SttConfig, pace: Pace) -> anyhow::Result<Box<dyn Hear>> {
     #[cfg_attr(not(any(feature = "whisper", feature = "sherpa")), allow(unused))]
     let need = |p: &Path| {
         anyhow::ensure!(
@@ -160,12 +205,12 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
             Box::new(Placeholder { silence_dbfs: cfg.silence_dbfs, ..Placeholder::default() })
         }
         #[cfg(feature = "whisper")]
-        "whisper" if worker::outside() => Box::new(worker::Remote::start(cfg)?),
+        "whisper" if worker::outside() => Box::new(worker::Remote::start(cfg, pace)?),
         #[cfg(feature = "whisper")]
         "whisper" => {
             let path = need(&model_path(cfg))?;
             if !cpu_runs_whisper() {
-                return Err(NoGpuRoom::OLD_CPU.into());
+                return Err(NoWhisper::OldCpu.into());
             }
             let prompt = vocabulary(&cfg.dictionaries, &cfg.words);
             let mut detector = if cfg.language == "auto" { detector_path() } else { None };
@@ -177,31 +222,33 @@ pub fn engine(cfg: &SttConfig) -> anyhow::Result<Box<dyn Hear>> {
                 let mut choice = pick_gpu(&gpus, main, det);
 
                 for _ in 0..4 {
-                    if gpus.is_empty() || choice.is_some_and(|(_, r)| r == Room::All) {
+                    if !worth_waiting(&gpus, choice) {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     gpus = whisper::gpus();
                     choice = pick_gpu(&gpus, main, det);
                 }
-                match choice {
-                    Some((i, Room::All)) => device = Some(i),
-                    Some((i, _)) => {
-                        tracing::warn!("no room on the GPU for the language detector");
-                        detector = None;
+                let heard_twice = cfg.language == "auto"
+                    && (det.is_none() || choice.is_some_and(|(_, r)| r != Room::All));
+                let encodes = if heard_twice { 2.0 } else { 1.0 };
+                let placed = place(
+                    &gpus,
+                    choice,
+                    main,
+                    pace,
+                    |g| whisper::gpu_secs(&path, g) * encodes,
+                    || whisper::cpu_secs(&path),
+                )?;
+                match placed {
+                    Some((i, room)) => {
                         device = Some(i);
-                    }
-                    None => {
-                        let free = gpus.iter().map(|g| g.free).max();
-                        let no_room = NoGpuRoom { need: main + GPU_OVERHEAD, free };
-                        let secs = whisper::cpu_secs(&path);
-                        if !cpu_fast_enough(secs) {
-                            return Err(no_room.into());
+                        if room != Room::All {
+                            tracing::warn!("no room on the GPU for the language detector");
+                            detector = None;
                         }
-                        tracing::warn!(
-                            "{no_room}; Whisper runs on the CPU (~{secs:.1} s a phrase)"
-                        );
                     }
+                    None => tracing::warn!("Whisper runs on the CPU"),
                 }
             }
             let load = |detector| {
@@ -370,10 +417,28 @@ pub mod whisper {
     }
 
     pub fn cpu_secs(model: &Path) -> f32 {
+        measured_once(&super::cpu_name(), model, || {
+            Whisper::new(model, None, None, "en", String::new())?.probe(150, 10.5)
+        })
+    }
+
+    pub fn gpu_secs(model: &Path, gpu: &super::Gpu) -> f32 {
+        measured_once(&gpu.name, model, || {
+            let mut w = Whisper::new(model, None, Some(gpu.index), "en", String::new())?;
+            let cold = w.probe(0, 1.4)?;
+            anyhow::ensure!(cold <= 10.0 * super::FAST_ENOUGH, "the first run took {cold:.0} s");
+            w.probe(0, 1.4)
+        })
+    }
+
+    fn measured_once(
+        name: &str,
+        model: &Path,
+        measure: impl FnOnce() -> anyhow::Result<f32>,
+    ) -> f32 {
         let file = crate::config::Config::data_dir().join("cpu-speed.toml");
         let key = format!(
-            "{} | {} | {}",
-            super::cpu_name(),
+            "{name} | {} | {}",
             model.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
             std::fs::metadata(model).map_or(0, |m| m.len())
         );
@@ -385,16 +450,14 @@ pub mod whisper {
             return *secs;
         }
         let began = std::time::Instant::now();
-        let measured =
-            Whisper::new(model, None, None, "en", String::new()).and_then(|mut w| w.probe());
-        let secs = match measured {
+        let secs = match measure() {
             Ok(secs) => secs,
             Err(e) => {
-                tracing::warn!("Whisper not measured on the CPU: {e:#}");
+                tracing::warn!("Whisper not measured on {name}: {e:#}");
                 return f32::INFINITY;
             }
         };
-        tracing::info!(secs, total = began.elapsed().as_secs_f32(), "Whisper measured on the CPU");
+        tracing::info!(on = name, secs, total = began.elapsed().as_secs_f32(), "Whisper measured");
         known.insert(key, secs);
         if let Ok(text) = toml::to_string(&known) {
             let _ = std::fs::create_dir_all(crate::config::Config::data_dir());
@@ -427,8 +490,7 @@ pub mod whisper {
             Ok(Self { state, detector, language: language.to_owned(), prompt, threads })
         }
 
-        fn probe(&mut self) -> anyhow::Result<f32> {
-            const SCALE: f32 = 10.5;
+        fn probe(&mut self, audio_ctx: i32, scale: f32) -> anyhow::Result<f32> {
             let began = std::time::Instant::now();
             let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
             p.set_language(Some("en"));
@@ -437,10 +499,10 @@ pub mod whisper {
             p.set_print_progress(false);
             p.set_single_segment(true);
             p.set_max_tokens(1);
-            p.set_audio_ctx(150);
+            p.set_audio_ctx(audio_ctx);
             let silence = vec![0.0; crate::audio::SAMPLE_RATE as usize];
-            self.state.full(p, &silence).context("Whisper on the CPU")?;
-            Ok(began.elapsed().as_secs_f32() * SCALE)
+            self.state.full(p, &silence).context("Whisper speed probe")?;
+            Ok(began.elapsed().as_secs_f32() * scale)
         }
 
         fn run(&mut self, audio: &[f32], language: &str) -> anyhow::Result<Heard> {
@@ -518,7 +580,7 @@ pub mod worker {
     use anyhow::Context;
     use serde::{Deserialize, Serialize};
 
-    use super::{Hear, Heard, NoGpuRoom};
+    use super::{Hear, Heard, NoWhisper, Pace};
     use crate::config::SttConfig;
 
     static INSIDE: AtomicBool = AtomicBool::new(false);
@@ -533,7 +595,7 @@ pub mod worker {
         Ready,
         Heard { text: String, lang: Option<String> },
         Failed { error: String },
-        NoRoom { need: u64, free: Option<u64> },
+        NoWhisper { why: NoWhisper },
     }
 
     #[derive(Debug)]
@@ -555,15 +617,16 @@ pub mod worker {
     fn serve_on(mut input: impl BufRead, mut out: impl Write) -> anyhow::Result<()> {
         let mut line = String::new();
         input.read_line(&mut line)?;
-        let cfg: SttConfig = serde_json::from_str(&line).context("worker config")?;
-        let mut engine = match super::engine(&cfg) {
+        let (cfg, pace): (SttConfig, Pace) =
+            serde_json::from_str(&line).context("worker config")?;
+        let mut engine = match super::engine_at(&cfg, pace) {
             Ok(e) => {
                 send(&mut out, &Reply::Ready)?;
                 e
             }
             Err(e) => {
-                let reply = match e.downcast_ref::<NoGpuRoom>() {
-                    Some(n) => Reply::NoRoom { need: n.need, free: n.free },
+                let reply = match e.downcast_ref::<NoWhisper>() {
+                    Some(why) => Reply::NoWhisper { why: *why },
                     None => Reply::Failed { error: format!("{e:#}") },
                 };
                 return send(&mut out, &reply);
@@ -629,7 +692,7 @@ pub mod worker {
     }
 
     impl Proc {
-        fn start(exe: &std::path::Path, cfg: &SttConfig) -> anyhow::Result<Self> {
+        fn start(exe: &std::path::Path, cfg: &SttConfig, pace: Pace) -> anyhow::Result<Self> {
             let mut cmd = Command::new(exe);
             cmd.arg("stt-worker")
                 .stdin(Stdio::piped())
@@ -654,11 +717,11 @@ pub mod worker {
                 }
             })?;
             let mut p = Self { child, stdin, replies };
-            writeln!(p.stdin, "{}", serde_json::to_string(cfg)?)?;
+            writeln!(p.stdin, "{}", serde_json::to_string(&(cfg, pace))?)?;
             p.stdin.flush()?;
             match p.wait_reply(LOAD_LIMIT) {
                 Ok(Reply::Ready) => Ok(p),
-                Ok(Reply::NoRoom { need, free }) => Err(NoGpuRoom { need, free }.into()),
+                Ok(Reply::NoWhisper { why }) => Err(why.into()),
                 Ok(Reply::Failed { error }) => Err(anyhow::anyhow!(error)),
                 Ok(other) => Err(anyhow::anyhow!("the worker said {other:?} before it was ready")),
                 Err(e) => Err(e.context(p.end())),
@@ -704,18 +767,23 @@ pub mod worker {
     pub struct Remote {
         exe: std::path::PathBuf,
         cfg: SttConfig,
+        pace: Pace,
         proc: Option<Proc>,
         restarted: bool,
     }
 
     impl Remote {
-        pub fn start(cfg: &SttConfig) -> anyhow::Result<Self> {
-            Self::start_with(own_exe()?, cfg)
+        pub fn start(cfg: &SttConfig, pace: Pace) -> anyhow::Result<Self> {
+            Self::start_with(own_exe()?, cfg, pace)
         }
 
-        fn start_with(exe: std::path::PathBuf, cfg: &SttConfig) -> anyhow::Result<Self> {
-            let proc = Some(Proc::start(&exe, cfg)?);
-            Ok(Self { exe, cfg: cfg.clone(), proc, restarted: false })
+        fn start_with(
+            exe: std::path::PathBuf,
+            cfg: &SttConfig,
+            pace: Pace,
+        ) -> anyhow::Result<Self> {
+            let proc = Some(Proc::start(&exe, cfg, pace)?);
+            Ok(Self { exe, cfg: cfg.clone(), pace, proc, restarted: false })
         }
     }
 
@@ -727,7 +795,7 @@ pub mod worker {
                 }
                 self.restarted = true;
                 tracing::warn!("starting the Whisper worker again");
-                let started = Proc::start(&self.exe, &self.cfg);
+                let started = Proc::start(&self.exe, &self.cfg, self.pace);
                 self.proc = Some(started.map_err(|e| Stopped(format!("{e:#}")))?);
             }
             let p = self.proc.as_mut().expect("started above");
@@ -762,7 +830,8 @@ pub mod worker {
             let mut buf = Vec::new();
             send(&mut buf, &Reply::Heard { text: "привет\nмир".into(), lang: Some("ru".into()) })
                 .unwrap();
-            send(&mut buf, &Reply::NoRoom { need: 1, free: None }).unwrap();
+            let full = NoWhisper::FullGpu { need: 900 << 20, free: 300 << 20 };
+            send(&mut buf, &Reply::NoWhisper { why: full }).unwrap();
             assert_eq!(
                 buf.iter().filter(|&&b| b == b'\n').count(),
                 2,
@@ -772,10 +841,7 @@ pub mod worker {
             assert!(
                 matches!(receive(&mut r).unwrap(), Reply::Heard { text, .. } if text == "привет\nмир")
             );
-            assert!(matches!(receive(&mut r).unwrap(), Reply::NoRoom { need: 1, free: None }));
-            let told = |need| NoGpuRoom { need, free: None }.to_string();
-            assert!(told(NoGpuRoom::OLD_CPU.need).contains("AVX2"));
-            assert!(!told(1).contains("AVX2"));
+            assert!(matches!(receive(&mut r).unwrap(), Reply::NoWhisper { why } if why == full));
             assert!(receive(&mut r).is_err(), "closed output");
         }
 
@@ -783,7 +849,7 @@ pub mod worker {
         fn a_worker_answers_each_utterance_and_ends_with_its_input() {
             let mut input = Vec::new();
             let cfg = SttConfig { engine: "placeholder".into(), ..SttConfig::default() };
-            input.extend(serde_json::to_string(&cfg).unwrap().bytes());
+            input.extend(serde_json::to_string(&(&cfg, Pace::Live)).unwrap().bytes());
             input.push(b'\n');
             for audio in [vec![0.0f32; 1600], vec![0.5; 16_000]] {
                 input.extend((audio.len() as u32).to_le_bytes());
@@ -810,7 +876,7 @@ pub mod worker {
                 model: Some("/nowhere/model.bin".into()),
                 ..SttConfig::default()
             };
-            let input = format!("{}\n", serde_json::to_string(&cfg).unwrap());
+            let input = format!("{}\n", serde_json::to_string(&(&cfg, Pace::Live)).unwrap());
             let mut out = Vec::new();
             serve_on(std::io::Cursor::new(input), &mut out).unwrap();
             let reply = receive(&mut std::io::Cursor::new(out)).unwrap();
@@ -825,7 +891,7 @@ pub mod worker {
         fn a_hung_worker_is_timed_out_and_ended() {
             let exe = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/lma");
             let cfg = SttConfig { engine: "whisper".into(), ..SttConfig::default() };
-            let mut w = Remote::start_with(exe, &cfg).unwrap();
+            let mut w = Remote::start_with(exe, &cfg, Pace::Live).unwrap();
             let pid = w.proc.as_ref().unwrap().child.id();
             Command::new("kill").args(["-STOP", &pid.to_string()]).status().unwrap();
             let began = std::time::Instant::now();
@@ -844,7 +910,7 @@ pub mod worker {
             let audio = crate::bench::read_wav(&wav).unwrap();
             let phrase = &audio[..crate::audio::SAMPLE_RATE as usize * 6];
             let cfg = SttConfig { engine: "whisper".into(), ..SttConfig::default() };
-            let mut w = Remote::start_with(exe, &cfg).unwrap();
+            let mut w = Remote::start_with(exe, &cfg, Pace::Live).unwrap();
             let abort = |w: &Remote| {
                 let pid = w.proc.as_ref().unwrap().child.id().to_string();
                 Command::new("kill").args(["-ABRT", &pid]).status().unwrap();
@@ -1115,7 +1181,53 @@ mod tests {
             "built-in when the card is full"
         );
         assert_eq!(pick_gpu(&[gpu(0, 900, false)], main, None), None, "947 MB needed");
-        assert!(cpu_fast_enough(CPU_FAST) && !cpu_fast_enough(CPU_FAST + 0.1));
+    }
+
+    fn gpu(index: i32, free: u64, integrated: bool) -> Gpu {
+        Gpu { index, name: format!("gpu{index}"), free: free << 20, integrated }
+    }
+
+    #[test]
+    fn built_in_graphics_is_measured_and_must_keep_up_with_speech() {
+        let own = [gpu(1, 8000, true)];
+        let chosen = Some((1, Room::All));
+        let at = |secs, cpu| place(&own, chosen, 0, Pace::Live, |_| secs, || cpu);
+        assert_eq!(at(2.0, 99.0), Ok(chosen));
+        assert_eq!(at(2.1, 99.0), Err(NoWhisper::SlowGpu));
+        assert_eq!(at(f32::INFINITY, 99.0), Err(NoWhisper::SlowGpu), "could not be measured");
+        assert_eq!(at(2.1, 1.9), Ok(None), "a fast processor takes over");
+        let offline = place(&own, chosen, 0, Pace::Offline, |_| panic!("measured"), || 99.0);
+        assert_eq!(offline, Ok(chosen), "a finished call can wait");
+    }
+
+    #[test]
+    fn a_card_of_its_own_is_never_measured() {
+        let both = [gpu(0, 8000, true), gpu(1, 4000, false)];
+        for room in [Room::All, Room::NoDetector] {
+            let placed =
+                place(&both, Some((1, room)), 0, Pace::Live, |_| panic!("gpu"), || panic!("cpu"));
+            assert_eq!(placed, Ok(Some((1, room))));
+        }
+    }
+
+    #[test]
+    fn without_a_usable_gpu_the_processor_decides() {
+        let at = |gpus: &[Gpu], cpu| place(gpus, None, 0, Pace::Live, |_| panic!("gpu"), || cpu);
+        assert_eq!(at(&[], 2.0), Ok(None));
+        assert_eq!(at(&[], 2.1), Err(NoWhisper::SlowCpu));
+        let full = NoWhisper::FullGpu { need: GPU_OVERHEAD, free: 300 << 20 };
+        assert_eq!(at(&[gpu(0, 300, false)], 2.1), Err(full));
+    }
+
+    #[test]
+    fn a_full_card_gets_time_before_built_in_graphics_takes_over() {
+        let both = [gpu(0, 8000, true), gpu(1, 100, false)];
+        assert!(worth_waiting(&both, Some((0, Room::All))));
+        assert!(!worth_waiting(&both, Some((1, Room::All))));
+        assert!(worth_waiting(&both, Some((1, Room::NoDetector))));
+        assert!(worth_waiting(&both, None));
+        assert!(!worth_waiting(&both[..1], Some((0, Room::All))), "nothing else to wait for");
+        assert!(!worth_waiting(&[], None));
     }
 
     #[cfg(feature = "whisper")]
@@ -1124,7 +1236,7 @@ mod tests {
     fn whisper_refuses_a_full_gpu_instead_of_aborting() {
         let cfg = SttConfig { engine: "whisper".into(), ..SttConfig::default() };
         let err = engine(&cfg).err().expect("not loaded");
-        assert!(err.downcast_ref::<NoGpuRoom>().is_some(), "{err:#}");
+        assert!(err.downcast_ref::<NoWhisper>().is_some(), "{err:#}");
     }
 
     #[test]

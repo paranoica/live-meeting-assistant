@@ -86,7 +86,7 @@ fn broken() -> Engine {
 #[test]
 fn whisper_without_gpu_room_gives_way_to_the_other_engine_and_says_so() {
     let full = || -> anyhow::Result<Box<dyn Hear>> {
-        Err(crate::stt::NoGpuRoom { need: 900 << 20, free: Some(300 << 20) }.into())
+        Err(crate::stt::NoWhisper::FullGpu { need: 900 << 20, free: 300 << 20 }.into())
     };
     let other = || -> anyhow::Result<Box<dyn Hear>> {
         Ok(Box::new(Fake { text: "other", delay: Duration::ZERO }))

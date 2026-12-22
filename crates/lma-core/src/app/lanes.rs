@@ -156,7 +156,7 @@ pub(super) fn or_instead(
     instead: impl FnOnce() -> anyhow::Result<Box<dyn Hear>>,
 ) -> anyhow::Result<Box<dyn Hear>> {
     match loaded {
-        Err(e) if e.downcast_ref::<crate::stt::NoGpuRoom>().is_some() => {
+        Err(e) if e.downcast_ref::<crate::stt::NoWhisper>().is_some() => {
             let why = format!("{e:#}; Parakeet recognises instead");
             let other = instead().map_err(|other| e.context(format!("{other:#}")))?;
             tracing::warn!("{why}");

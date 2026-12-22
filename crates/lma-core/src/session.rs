@@ -230,7 +230,7 @@ pub fn retranscribe(
     anyhow::ensure!(has_sound(dir), "no recorded sound in {}", dir.display());
 
     let cfg = crate::config::SttConfig { engine: "whisper".into(), ..stt.clone() };
-    let mut engine = crate::stt::engine(&cfg)?;
+    let mut engine = crate::stt::engine_at(&cfg, crate::stt::Pace::Offline)?;
     let vad = crate::stt::vad_path(stt);
     let cut_channel = |name: &str, who: Speaker| -> Vec<(Duration, Speaker, Vec<f32>)> {
         let Ok(bytes) = std::fs::read(dir.join(name)) else { return Vec::new() };

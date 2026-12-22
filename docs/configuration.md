@@ -19,6 +19,9 @@ On any x86_64 computer Whisper needs a processor with AVX2; without it Parakeet 
 
 - **Memory.** Whisper takes about 950 MB of video memory, 1.5 GB with the language detector. When
   there is no room and the processor is too slow for it, the Parakeet draft stays as the text.
+- **Built-in graphics.** Its speed is measured once, at the first start. When a phrase takes more than
+  2 seconds, the Parakeet draft stays as the text. To measure again, delete `cpu-speed.toml` in the
+  [data folder](privacy.md).
 - **Language.** `auto` picks Russian or English for each phrase. A fixed language is a little faster.
 - **Terms.** The `it` and `med` dictionaries help with words of the field. Add project names,
   surnames and abbreviations in **Custom words**.
