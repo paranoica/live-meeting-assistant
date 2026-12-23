@@ -1,4 +1,4 @@
-<!-- docs-source: README.md@1ad3e59df3d4 -->
+<!-- docs-source: README.md@8f9ef5d0814c -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg"><img alt="LMA: Live Meeting Assistant" src="assets/readme/banner-light.svg"></picture>
 
 <p align="center">Живые субтитры звонка и ответы по одной клавише, в панели, которой нет в демонстрации экрана.</p>
@@ -148,7 +148,8 @@ yay -S sidepanel-git
 
 - Это не невидимость. GPU Screen Recorder, OBS с захватом KMS и некоторые программы прокторинга читают
   картинку ниже уровня рабочего стола и видят панель.
-- Система показывает, что микрофон занят.
+- Система показывает, что микрофон занят. На GNOME 51 этот значок можно
+  [скрыть по желанию](docs/install.md#hide-the-microphone-icon-on-gnome).
 - Распознаются английская и русская речь.
 - KDE Plasma и Hyprland проверены захватом экрана, но не на звонке. macOS проверена на виртуальной машине.
 - На запись или расшифровку звонка может понадобиться согласие остальных, а некоторые собеседования и

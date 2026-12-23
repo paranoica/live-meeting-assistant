@@ -44,6 +44,7 @@ tested with screen capture, not in a call. macOS was tested on a virtual machine
 ## What others may notice anyway
 
 - The system shows that the microphone is in use: an icon in the GNOME bar, a dot on macOS.
+  On GNOME 51 an optional extension [hides the icon](install.md#hide-the-microphone-icon-on-gnome).
 - Permission windows of the system name the app. Grant everything before the call.
 - If Settings is open, Zoom on macOS lists it with an empty picture in its share window. Only the
   person who shares sees that list.

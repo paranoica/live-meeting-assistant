@@ -147,7 +147,8 @@ There is no account, no server of ours and no telemetry. Keys live in the system
 
 - This is not invisibility. GPU Screen Recorder, OBS with KMS capture and some proctoring tools read the
   picture below the desktop and still see the panel.
-- The system shows that the microphone is in use.
+- The system shows that the microphone is in use. On GNOME 51 you can [hide that icon](docs/install.md#hide-the-microphone-icon-on-gnome)
+  if you want to.
 - Speech recognition knows English and Russian.
 - KDE Plasma and Hyprland were tested with screen capture, not in a call. macOS was tested on a virtual
   machine.

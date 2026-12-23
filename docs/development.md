@@ -10,6 +10,7 @@
 | `apps/lma` | the command-line tool for Linux, with an older `egui` panel (`lma run`) |
 | `apps/mutter-patch` | patches that hide the panel on GNOME |
 | `apps/hyprland-plugin` | the plugin that hides it on Hyprland |
+| `apps/gnome-extension` | an optional extension that hides the microphone icon on GNOME |
 | `apps/lma-diar` | an offline tool that separates voices in a recording |
 
 ## How it works

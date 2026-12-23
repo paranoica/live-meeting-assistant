@@ -67,6 +67,25 @@ draws GNOME. Patches exist for these versions:
 Read the [risks and the way back](../apps/mutter-patch/README.md#risk-and-rollback) first: when
 Mutter crashes, the whole session ends. Log out and in again after installing.
 
+### Hide the microphone icon on GNOME
+
+While LMA listens, GNOME 51 shows a microphone in the top bar. An optional extension hides it, and
+also turns off the flash and the sound of a screenshot. From the repository folder:
+
+```sh
+mkdir -p ~/.local/share/gnome-shell/extensions
+cp -r apps/gnome-extension/lma-stealth@paranoica ~/.local/share/gnome-shell/extensions/
+```
+
+Log out and in again, then turn it on:
+
+```sh
+gnome-extensions enable lma-stealth@paranoica
+```
+
+It hides the icon for every program, so GNOME no longer shows when another one uses the
+microphone. The same command with `disable` brings the icon back.
+
 ### Hide the panel on Hyprland
 
 Install `sidepanel-hyprland-stealth-git` from the AUR and load it in `hyprland.lua`:
