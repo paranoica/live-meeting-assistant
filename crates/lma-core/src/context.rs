@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn a_reader_that_hangs_is_killed_at_the_limit() {
         let began = std::time::Instant::now();
-        let e = run_bounded(sh("sleep 20"), std::time::Duration::from_millis(300), 1024)
+        let e = run_bounded(sh("exec sleep 20"), std::time::Duration::from_millis(300), 1024)
             .unwrap_err()
             .to_string();
         assert!(e.contains("longer than"), "{e}");

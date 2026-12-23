@@ -45,8 +45,8 @@ cd apps/lma-desktop/ui && npm install
 for t in *.test.mjs; do node "$t"; done
 ```
 
-The tests need no screen, sound or network. For a test config on GNOME set this, or each start opens
-a dialog about shortcuts:
+The tests need no screen, sound or network; on Linux they need `pdftotext` from `poppler-utils`. For
+a test config on GNOME set this, or each start opens a dialog about shortcuts:
 
 ```toml
 [hotkeys]
