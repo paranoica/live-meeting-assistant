@@ -111,7 +111,7 @@
   function openQ() {
     var q = $("qwin");
     if (qCloseTimer) { clearTimeout(qCloseTimer); qCloseTimer = null; }
-    if (q.classList.contains("show")) { qinput.focus(); return; }
+    if (q.classList.contains("in")) { qinput.focus(); return; }
     qinput.value = ""; setQMode("hint");
     q.classList.add("show");
     void q.offsetWidth;
