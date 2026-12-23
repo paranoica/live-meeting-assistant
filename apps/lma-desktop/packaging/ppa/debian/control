@@ -19,7 +19,7 @@ Build-Depends: debhelper-compat (= 13),
                glslc,
                libssl-dev
 Standards-Version: 4.7.0
-Homepage: https://github.com/paranoica/live-meeting-assistant
+Homepage: https://livemeetingassistant.vercel.app
 Rules-Requires-Root: no
 
 Package: sidepanel

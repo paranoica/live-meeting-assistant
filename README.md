@@ -6,6 +6,7 @@
   <a href="https://github.com/paranoica/live-meeting-assistant/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-0-en-dark.svg"><img alt="Download" src="assets/readme/button-0-en-light.svg"></picture></a>
   <a href="docs/stealth.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-1-en-dark.svg"><img alt="What was tested" src="assets/readme/button-1-en-light.svg"></picture></a>
   <a href="docs/privacy.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-2-en-dark.svg"><img alt="Privacy" src="assets/readme/button-2-en-light.svg"></picture></a>
+  <a href="https://livemeetingassistant.vercel.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-3-en-dark.svg"><img alt="Website" src="assets/readme/button-3-en-light.svg"></picture></a>
 </p>
 
 <p align="center">
@@ -82,7 +83,8 @@ yay -S sidepanel-git
 ```
 
 Windows and macOS warn on the first start, because the builds have no paid certificate. The
-[install guide](docs/install.md) shows what to click.
+[install guide](docs/install.md) shows what to click, and the [guide on the website](https://livemeetingassistant.vercel.app/guide) shows every
+step in pictures.
 
 The installed app is called **sidepanel** in the app list, window titles and permission prompts. That is a
 neutral name for the places other people may see.

@@ -1,6 +1,7 @@
 # Install
 
 The files are on the [Releases page](https://github.com/paranoica/live-meeting-assistant/releases).
+The [guide on the website](https://livemeetingassistant.vercel.app/guide) shows the same steps in pictures.
 The installed app is called **sidepanel**; the README says why.
 
 ## Windows 10 and 11

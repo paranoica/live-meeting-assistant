@@ -1,4 +1,4 @@
-<!-- docs-source: README.md@03fbbfa9b834 -->
+<!-- docs-source: README.md@1ad3e59df3d4 -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg"><img alt="LMA: Live Meeting Assistant" src="assets/readme/banner-light.svg"></picture>
 
 <p align="center">Живые субтитры звонка и ответы по одной клавише, в панели, которой нет в демонстрации экрана.</p>
@@ -7,6 +7,7 @@
   <a href="https://github.com/paranoica/live-meeting-assistant/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-0-ru-dark.svg"><img alt="Скачать" src="assets/readme/button-0-ru-light.svg"></picture></a>
   <a href="docs/stealth.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-1-ru-dark.svg"><img alt="Что проверено" src="assets/readme/button-1-ru-light.svg"></picture></a>
   <a href="docs/privacy.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-2-ru-dark.svg"><img alt="Приватность" src="assets/readme/button-2-ru-light.svg"></picture></a>
+  <a href="https://livemeetingassistant.vercel.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/button-3-ru-dark.svg"><img alt="Сайт" src="assets/readme/button-3-ru-light.svg"></picture></a>
 </p>
 
 <p align="center">
@@ -83,7 +84,8 @@ yay -S sidepanel-git
 ```
 
 При первом запуске Windows и macOS покажут предупреждение, потому что у сборок нет платного сертификата.
-Что нажать, показано в [инструкции по установке](docs/install.md).
+Что нажать, описано в [инструкции по установке](docs/install.md), а [инструкция на сайте](https://livemeetingassistant.vercel.app/guide)
+показывает каждый шаг в картинках.
 
 В списке программ, заголовках окон и запросах разрешений программа называется **sidepanel**. Это
 нейтральное имя для мест, которые могут увидеть другие.
