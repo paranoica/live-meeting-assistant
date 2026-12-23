@@ -14,16 +14,15 @@ never replaces the working compositor.
   unpacks, `libmutter` keeps its soname and exported symbols (so gnome-shell still
   starts), has no unresolved deps, and still provides `mutter`. A failure blocks
   the install.
-- `check-patched-gnome-packages` → `/usr/local/bin/`. Replaces the warn-only
-  version. Still warns for every patched package; for `mutter-lma` it also starts
+- `check-patched-gnome-packages` → `/usr/local/bin/`. Warns about every
+  patched package that is behind the repos; for `mutter-lma` it also starts
   `mutter-lma-autobuild.service`.
+- `patched-gnome-packages.hook` → `/etc/pacman.d/hooks/`. Runs the check after
+  every pacman transaction.
 - `mutter-lma-autobuild.service` → `/etc/systemd/system/`. Runs the orchestrator
   as root (outside the pacman transaction), so `makepkg` and `pacman -U` do not
   block the triggering `pacman` run.
-- `install.sh` — copies the three files into place (run as root).
-
-The existing `/etc/pacman.d/hooks/patched-gnome-packages.hook` already runs the
-check script after every transaction, so there is nothing to enable.
+- `install.sh` — copies the files into place (run with sudo).
 
 ## Behaviour
 
@@ -34,14 +33,19 @@ check script after every transaction, so there is nothing to enable.
   installed ones and would otherwise win over `LD_LIBRARY_PATH`;
   `../test/candidate-env-test.sh` checks that before the run. The log is
   `/tmp/mutter-lma-autobuild-behaviour.log`.
-- `makepkg` runs as `paranoica`; only `pacman -U` runs as root.
+- `makepkg` runs as the user who ran `install.sh`; `pacman -U` runs as
+  root, and so do the install scripts of the package it installs.
 - A rebuild leaves the bumped `pkgver`/`pkgrel` uncommitted in the PKGBUILD;
   commit it when convenient.
 
 ## Caveats
 
-- Paths and user (`paranoica`, uid `1000`, the patch dir) are hard-coded in
-  `mutter-lma-autobuild` for this machine; edit them for another.
+- The package is built from this folder without asking for a password, and then
+  installed as root. Anything that can write to the folder can therefore become
+  root at the next update. If that is not acceptable, do not install the
+  autobuild and run `makepkg -si` yourself.
+- The user and the patch folder are written to `/etc/mutter-lma-autobuild.conf`
+  by `install.sh`. Run it again after you move the repository.
 - If upstream refactors the code a patch touches, `makepkg` fails to apply it;
   the orchestrator keeps the working compositor and notifies. That patch then
   needs a manual rebase.

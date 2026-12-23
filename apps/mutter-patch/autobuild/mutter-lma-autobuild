@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-user=paranoica
-uid=1000
-patchdir=/home/paranoica/projects/live-meeting-assistant/apps/mutter-patch
+conf=${MUTTER_LMA_AUTOBUILD_CONF:-/etc/mutter-lma-autobuild.conf}
+[ -r "$conf" ] || { echo "no $conf; run autobuild/install.sh first" >&2; exit 1; }
+. "$conf"
+: "${user:?missing in $conf}" "${patchdir:?missing in $conf}"
+uid=$(id -u "$user")
 repo=mutter
 patched=mutter-lma
 tag=mutter-lma-autobuild
