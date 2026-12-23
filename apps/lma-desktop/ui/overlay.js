@@ -75,10 +75,11 @@
   document.querySelectorAll("[data-cmd]").forEach(function (b) {
     b.addEventListener("click", function () { send(b.getAttribute("data-cmd")); });
   });
-  var tbEl = document.querySelector(".toolbar");
-  if (tbEl) tbEl.addEventListener("pointerdown", function (e) {
-    if (e.button !== 0 || e.target.closest("[data-cmd]")) return;
-    startGeomDrag(e, "move");
+  document.querySelectorAll(".toolbar, .chat-top").forEach(function (el) {
+    el.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || e.target.closest("[data-cmd]")) return;
+      startGeomDrag(e, "move");
+    });
   });
   var wgripEl = document.querySelector(".wgrip");
   if (wgripEl) wgripEl.addEventListener("pointerdown", function (e) { startGeomDrag(e, "width"); });

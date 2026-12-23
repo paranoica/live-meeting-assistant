@@ -210,3 +210,26 @@ fn overlay_question_box_reopens_while_it_is_closing() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+#[test]
+fn overlay_moves_by_the_row_with_the_label() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    if !ui.join("node_modules").join("jsdom").exists() {
+        eprintln!("SKIP overlay_moves_by_the_row_with_the_label: jsdom not installed");
+        return;
+    }
+    let out = match Command::new("node").arg("geom_drag.test.mjs").current_dir(&ui).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("SKIP overlay_moves_by_the_row_with_the_label: node not found on PATH");
+            return;
+        }
+        Err(e) => panic!("failed to launch node: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "panel drag test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}

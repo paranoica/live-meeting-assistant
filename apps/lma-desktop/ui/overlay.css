@@ -61,7 +61,7 @@ input,textarea,.bubble .txt,.ans .body{-webkit-user-select:text;user-select:text
 
 .overlay{width:100%;position:relative}
 #app.animating{transition:left .13s ease,top .13s ease,width .13s ease}
-.toolbar.focus{cursor:move}
+.toolbar.focus,#app.focus .chat-top{cursor:move}
 .wgrip{position:absolute;top:6px;bottom:6px;right:0;width:7px;cursor:ew-resize}
 #app:not(.focus) .wgrip{display:none}
 .who{flex:none;width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;line-height:1;font-size:11px;font-weight:500;font-family:var(--mono)}
