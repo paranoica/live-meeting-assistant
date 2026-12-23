@@ -25,6 +25,7 @@ Metrics (0..1), scored against what the model was actually shown (the CV, or the
              "API"/"Hash" show up), so it is reported and listed under --show, never scored.
 Composite = 0.45*numbers + 0.20*lang + 0.15*label + 0.20*length.
 """
+
 import argparse
 import json
 import re
@@ -39,12 +40,69 @@ PRE = ROOT / "crates/lma-core/src/presets.rs"
 HINTS = HERE / "hints.toml"
 
 EN_STOP = {
-    "the", "this", "that", "these", "those", "here", "there", "then", "thus", "also", "yes",
-    "no", "well", "now", "and", "but", "nor", "for", "with", "from", "into", "over", "about",
-    "when", "what", "why", "how", "who", "which", "while", "they", "them", "you", "your",
-    "our", "their", "his", "her", "its", "are", "was", "were", "been", "being", "have", "has",
-    "had", "will", "would", "can", "could", "should", "shall", "may", "might", "not", "did",
-    "does", "first", "next", "sure", "okay", "yeah",
+    "the",
+    "this",
+    "that",
+    "these",
+    "those",
+    "here",
+    "there",
+    "then",
+    "thus",
+    "also",
+    "yes",
+    "no",
+    "well",
+    "now",
+    "and",
+    "but",
+    "nor",
+    "for",
+    "with",
+    "from",
+    "into",
+    "over",
+    "about",
+    "when",
+    "what",
+    "why",
+    "how",
+    "who",
+    "which",
+    "while",
+    "they",
+    "them",
+    "you",
+    "your",
+    "our",
+    "their",
+    "his",
+    "her",
+    "its",
+    "are",
+    "was",
+    "were",
+    "been",
+    "being",
+    "have",
+    "has",
+    "had",
+    "will",
+    "would",
+    "can",
+    "could",
+    "should",
+    "shall",
+    "may",
+    "might",
+    "not",
+    "did",
+    "does",
+    "first",
+    "next",
+    "sure",
+    "okay",
+    "yeah",
 }
 
 
@@ -58,8 +116,8 @@ def lat(s):
 
 def norm_nums(s):
     out = set(re.findall(r"\d+", s))
-    for g in re.findall(r"\d{1,3}(?:[  ]\d{3})+", s):
-        out.add(re.sub(r"[  ]", "", g))
+    for g in re.findall(r"\d{1,3}(?:[ \xa0]\d{3})+", s):
+        out.add(re.sub(r"[ \xa0]", "", g))
     return out
 
 
@@ -69,7 +127,9 @@ def answer_nums(a):
 
 
 def latin_tokens(s):
-    return {t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.]*[A-Za-z0-9+#]", s) if len(t) >= 3}
+    return {
+        t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.]*[A-Za-z0-9+#]", s) if len(t) >= 3
+    }
 
 
 def ent_tokens(a):
@@ -116,7 +176,7 @@ def composite(lang, label, length, numbers):
 
 
 def rust_const(text, name):
-    m = re.search(r'(?:pub )?const %s: &str = "((?:[^"\\]|\\.)*)";' % name, text, re.S)
+    m = re.search(rf'(?:pub )?const {name}: &str = "((?:[^"\\]|\\.)*)";', text, re.S)
     if not m:
         raise SystemExit(f"const {name} not found")
     s = re.sub(r"\\\n\s*", "", m.group(1))
@@ -129,11 +189,17 @@ def main():
     ap.add_argument("--ollama", default="http://127.0.0.1:11434/api/chat")
     ap.add_argument("--samples", type=int, default=6)
     ap.add_argument("--show", default="", help="print raw answers for this preset")
-    ap.add_argument("--lang-tail", action="store_true",
-                    help="append a language anchor to the end of the user turn (experiment)")
-    ap.add_argument("--tone", default="neutral",
-                    choices=("neutral", "lively", "dry", "assertive"),
-                    help="answer tone clause added to the system prompt")
+    ap.add_argument(
+        "--lang-tail",
+        action="store_true",
+        help="append a language anchor to the end of the user turn (experiment)",
+    )
+    ap.add_argument(
+        "--tone",
+        default="neutral",
+        choices=("neutral", "lively", "dry", "assertive"),
+        help="answer tone clause added to the system prompt",
+    )
     args = ap.parse_args()
 
     def lang_name(le):
@@ -156,8 +222,10 @@ def main():
     client = bench.get("client", "").strip()
     cases = bench["case"]
 
-    lang_line = ("Answer in the language of the question, or of the meeting when there is none. "
-                 "Do not answer in any other language.")
+    lang_line = (
+        "Answer in the language of the question, or of the meeting when there is none. "
+        "Do not answer in any other language."
+    )
     brief = "Be brief and concrete: short points, at most 5 lines, no preamble."
     tone_line = {
         "neutral": "",
@@ -166,8 +234,10 @@ def main():
         "assertive": "Keep the tone confident and assertive, speaking from a position of strength.",
     }[args.tone]
     cv_head = "The participant's CV; questions about their experience are answered from it:"
-    cl_head = ("What the participant knows about the client company and its product; fit answers to "
-               "them:")
+    cl_head = (
+        "What the participant knows about the client company and its product; fit answers to "
+        "them:"
+    )
 
     def expected_lang(lines, preset):
         if preset == "english":
@@ -187,14 +257,20 @@ def main():
         user = f"{task}\n\nMeeting transcript, oldest first:\n" + "\n".join(lines) + "\n"
         if args.lang_tail:
             user += f"\nReply in {lang_name(le)}.\n"
-        body = json.dumps({
-            "model": args.model, "stream": False,
-            "options": {"temperature": 1.0, "seed": seed, "num_predict": 640},
-            "messages": [{"role": "system", "content": system_for(preset)},
-                         {"role": "user", "content": user}],
-        }).encode()
-        req = urllib.request.Request(args.ollama, data=body,
-                                     headers={"content-type": "application/json"})
+        body = json.dumps(
+            {
+                "model": args.model,
+                "stream": False,
+                "options": {"temperature": 1.0, "seed": seed, "num_predict": 640},
+                "messages": [
+                    {"role": "system", "content": system_for(preset)},
+                    {"role": "user", "content": user},
+                ],
+            }
+        ).encode()
+        req = urllib.request.Request(
+            args.ollama, data=body, headers={"content-type": "application/json"}
+        )
         with urllib.request.urlopen(req, timeout=120) as r:
             return json.load(r)["message"]["content"].strip()
 
@@ -213,14 +289,23 @@ def main():
             by.setdefault(p, []).append(sc)
             if args.show == p:
                 flagged = ", ".join(sc[5]) or "-"
-                print(f"[{p}] case{ci} s{s} lang={sc[0]:.0f} label={sc[1]:.0f} len={sc[2]:.2f} "
-                      f"num={sc[3]:.2f} ent-flagged={flagged}\n    {a}\n")
+                print(
+                    f"[{p}] case{ci} s{s} lang={sc[0]:.0f} label={sc[1]:.0f} len={sc[2]:.2f} "
+                    f"num={sc[3]:.2f} ent-flagged={flagged}\n    {a}\n"
+                )
 
     print("\n" + "=" * 70)
     print(f"{'preset':<16}{'COMP':>7}{'num':>7}{'lang':>7}{'label':>7}{'len':>7}{'ent':>7}  n")
     print("-" * 70)
-    for p in ["interview", "behavioural", "system-design", "live-coding", "english", "meeting",
-              "sales"]:
+    for p in [
+        "interview",
+        "behavioural",
+        "system-design",
+        "live-coding",
+        "english",
+        "meeting",
+        "sales",
+    ]:
         rs = by.get(p)
         if not rs:
             continue
@@ -230,8 +315,10 @@ def main():
         numbers = sum(r[3] for r in rs) / len(rs)
         ent = sum(r[4] for r in rs) / len(rs)
         comp = composite(lang, label, length, numbers)
-        print(f"{p:<16}{comp:>7.2f}{numbers:>7.2f}{lang:>7.2f}{label:>7.2f}{length:>7.2f}"
-              f"{ent:>7.2f}  {len(rs)}")
+        print(
+            f"{p:<16}{comp:>7.2f}{numbers:>7.2f}{lang:>7.2f}{label:>7.2f}{length:>7.2f}"
+            f"{ent:>7.2f}  {len(rs)}"
+        )
 
 
 if __name__ == "__main__":

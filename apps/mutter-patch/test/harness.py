@@ -27,7 +27,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import Gio, GLib, Gst
+from gi.repository import Gio, GLib, Gst  # noqa: E402
 
 SCREEN_W, SCREEN_H = 1280, 720
 PROP_NAME = b"_LMA_HIDE_FROM_SCREENCAST"
