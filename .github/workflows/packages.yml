@@ -1,0 +1,187 @@
+name: packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST: "1.96"
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: deb
+            systems: ubuntu:24.04 ubuntu:26.04 debian:13
+            install: apt-get update -qq && apt-get install -y -qq /packages/*.deb
+          - kind: rpm
+            systems: registry.fedoraproject.org/fedora:44
+            install: dnf -y -q install /packages/*.rpm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        env:
+          KIND: ${{ matrix.kind }}
+          SIDEPANEL_BUILD_MEMORY: 14g
+          CARGO_BUILD_JOBS: 4
+        run: apps/lma-desktop/packaging/linux/build.sh "$KIND" out
+      - name: Install and start on clean systems
+        env:
+          SYSTEMS: ${{ matrix.systems }}
+          INSTALL: ${{ matrix.install }}
+        run: |
+          for system in $SYSTEMS; do
+            echo "::group::$system"
+            docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD/out:/packages:ro" "$system" \
+              sh -euc "{ $INSTALL; } >/tmp/log 2>&1 || { tail -40 /tmp/log; exit 1; }; lma-desktop gpus; lma --help >/tmp/help; head -3 /tmp/help"
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.kind }}
+          path: out/*
+          if-no-files-found: error
+
+  arch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Build, install and start
+        run: |
+          git checkout -B packages
+          apps/lma-desktop/packaging/aur/prepare.sh "$PWD/out" --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arch
+          path: out/packages/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang clang-tools libclang-dev lld llvm cmake ninja-build
+          rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-msvc
+          rustup default "$RUST"
+          cargo install --locked cargo-xwin@0.25.0
+      - name: Build
+        env:
+          XWIN_ACCEPT_LICENSE: 1
+        run: |
+          PATH="$(llvm-config --bindir):$PATH"
+          apps/lma-desktop/packaging/windows/build.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  windows-start:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: out
+      - name: Install, start, quit, remove
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-Item out/*-setup.exe
+          $code = (Start-Process $setup -ArgumentList "/S" -Wait -PassThru).ExitCode
+          if ($code -ne 0) { throw "setup exited with $code" }
+          $dir = "$env:LOCALAPPDATA\Programs\sidepanel"
+          $exe = "$dir\lma-desktop.exe"
+          $gpus = Start-Process $exe -ArgumentList "gpus" -Wait -PassThru
+          if ($gpus.ExitCode -ne 0) { throw "the program does not start: $($gpus.ExitCode)" }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "the program closed by itself: $($app.ExitCode)" }
+          Start-Process $exe -ArgumentList "quit" -Wait
+          if (-not $app.WaitForExit(20000)) { throw "quit did not close the program" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
+          for ($i = 0; (Test-Path $exe) -and $i -lt 20; $i++) { Start-Sleep 1 }
+          if (Test-Path $exe) { throw "the uninstaller left the program" }
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        env:
+          SIDEPANEL_ARCHS: ${{ matrix.arch }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          rustup target add "${SIDEPANEL_ARCHS/arm64/aarch64}-apple-darwin"
+          apps/lma-desktop/packaging/macos/build.sh "$PWD/out"
+      - name: Install, start, quit
+        run: |
+          hdiutil attach -quiet -nobrowse out/*.dmg
+          cp -R /Volumes/sidepanel/sidepanel.app /Applications/
+          hdiutil detach -quiet /Volumes/sidepanel
+          exe=/Applications/sidepanel.app/Contents/MacOS/lma-desktop
+          "$exe" gpus
+          "$exe" >app.log 2>&1 &
+          app=$!
+          sleep 20
+          kill -0 "$app" || { cat app.log; exit 1; }
+          "$exe" quit
+          for _ in $(seq 20); do kill -0 "$app" 2>/dev/null || exit 0; sleep 1; done
+          cat app.log
+          echo "quit did not close the program"
+          exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.arch }}
+          path: out/*.dmg
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [linux, arch, windows, windows-start, macos]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/lma-desktop/Cargo.toml | head -1)
+          [ "$TAG" = "v$version" ] || { echo "the tag is $TAG, the program is $version"; exit 1; }
+          cd out
+          sha256sum -- * >SHA256SUMS
+          gh release create "$TAG" --draft --title "$TAG" --notes "" -- *

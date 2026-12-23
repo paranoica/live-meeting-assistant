@@ -13,6 +13,7 @@ stage() {
   cp "$dir/PKGBUILD" "$@" "$out/$name/"
 }
 
+rm -rf "${out:?}/packages"
 stage "$here" sidepanel-git
 stage "$root/apps/hyprland-plugin/aur" sidepanel-hyprland-stealth-git \
   "$root/apps/hyprland-plugin/aur/sidepanel-hyprland-stealth.install"
@@ -37,9 +38,11 @@ docker run --rm -v "$out:/aur" -v "$root:/repo:ro" -e CHECK="$check" \
           || { tail -30 /tmp/b/$p.log; exit 1; }
         pacman -U --noconfirm /tmp/b/$p/*.pkg.tar.zst > /dev/null
         pacman -Qi "$p" | grep -E "^(Name|Version)"
+        install -Dm644 /tmp/b/$p/$p-[!d]*.pkg.tar.zst -t /aur/packages/
       done
       if ldd /usr/bin/lma-desktop /usr/bin/lma | grep "not found"; then exit 1; fi
       lma --help > /tmp/help && head -3 /tmp/help
+      lma-desktop gpus
       test -f /usr/lib/sidepanel/sidepanel-stealth.so
       echo installed-ok
     fi'
