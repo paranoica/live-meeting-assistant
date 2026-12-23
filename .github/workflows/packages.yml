@@ -67,6 +67,27 @@ jobs:
           path: out/packages/*
           if-no-files-found: error
 
+  mutter:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-26.04, debian-13]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, install and remove
+        env:
+          SYSTEM: ${{ matrix.system }}
+          SIDEPANEL_BUILD_MEMORY: 14g
+          JOBS: 4
+        run: apps/mutter-patch/deb.sh "$SYSTEM" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutter-${{ matrix.system }}
+          path: out/*
+          if-no-files-found: error
+
   windows:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -165,7 +186,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [linux, arch, windows, windows-start, macos]
+    needs: [linux, arch, mutter, windows, windows-start, macos]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
