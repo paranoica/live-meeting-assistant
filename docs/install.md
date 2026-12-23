@@ -55,17 +55,34 @@ The first start asks for a few things:
 ### Hide the panel on GNOME
 
 Stock GNOME puts every window into a shared screen. LMA needs a patched Mutter, the program that
-draws GNOME. Patches exist for these versions:
+draws GNOME.
 
-| Mutter | System | Folder |
-|---|---|---|
-| 46 | Ubuntu 24.04 | [`apps/mutter-patch/46`](../apps/mutter-patch/46) |
-| 48 | Debian 13 | [`apps/mutter-patch/48`](../apps/mutter-patch/48) |
-| 50 | Ubuntu 26.04, Fedora 44 | [`apps/mutter-patch/50`](../apps/mutter-patch/50) |
-| 51 | Arch, Fedora 45 | [`apps/mutter-patch`](../apps/mutter-patch) |
+Ubuntu 24.04, Ubuntu 26.04 and Debian 13:
+
+```sh
+. /etc/os-release && cd "$(mktemp -d)" && wget -nv -O- "https://github.com/paranoica/live-meeting-assistant/releases/latest/download/mutter-lma-$ID-$VERSION_ID.tar" | tar -x && ./install.sh
+```
+
+`mutter-lma-remove` brings the ordinary Mutter back.
+
+Fedora 44 and 45:
+
+```sh
+sudo dnf copr enable paranoica/sidepanel
+sudo dnf upgrade --refresh mutter
+```
+
+Arch and CachyOS:
+
+```sh
+yay -S mutter-lma
+```
 
 Read the [risks and the way back](../apps/mutter-patch/README.md#risk-and-rollback) first: when
 Mutter crashes, the whole session ends. Log out and in again after installing.
+
+A system update can bring a newer Mutter without the patch. LMA warns about it when it starts, and
+**Check** on the **General** tab tests it at any time.
 
 ### Hide the microphone icon on GNOME
 

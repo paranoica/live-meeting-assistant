@@ -107,8 +107,8 @@ stays installed and keeps working. To build it, the PKGBUILD clones mutter and
 gvdb from their GitHub mirrors, because gitlab.gnome.org rejects some HTTP
 clients with 406. The checksums are the ones from Arch's PKGBUILD.
 
-Ubuntu and Debian packages are built as their folders describe; `ppa.sh` makes a source package for
-a PPA and `copr.sh` one for Fedora's COPR.
+`deb.sh` builds the packages for Ubuntu and Debian that every release carries, and tries them on a
+clean system. `ppa.sh` makes a source package for a PPA and `copr.sh` one for Fedora's COPR.
 
 ## Risk and rollback
 
@@ -120,8 +120,9 @@ every open window is lost. Before installing:
 2. Save your work, install with `sudo pacman -U mutter-lma-<version>.pkg.tar.zst`, log out and in
    again. GNOME Shell loads the new libmutter only when it starts.
 3. To go back, for example from a text console (Ctrl+Alt+F3) when the session does not come up:
-   `sudo pacman -U /var/cache/pacman/pkg/mutter-<version>.pkg.tar.zst`. On Ubuntu, Debian and Fedora
-   reinstall the distribution's own `mutter` packages.
+   `sudo pacman -U /var/cache/pacman/pkg/mutter-<version>.pkg.tar.zst`. On Ubuntu and Debian run
+   `mutter-lma-remove`. On Fedora run `sudo dnf copr disable paranoica/sidepanel`, then
+   `sudo dnf distro-sync mutter mutter-common`.
 
 When Arch releases a newer mutter, `pacman -Syu` will not replace
 `mutter-lma` on its own. Rebuild the package against the new version, go back to the stock one, or
