@@ -34,9 +34,31 @@ On Intel Macs Whisper runs on the processor. When that is too slow, Parakeet wri
 
 | System | Command |
 |---|---|
-| Ubuntu 24.04 and 26.04, Debian 13 | `sudo apt install ./sidepanel_<version>_amd64.deb` |
+| Ubuntu 24.04 and 26.04 | [the two commands below](#ubuntu) |
+| Debian 13 | `sudo apt install ./sidepanel_<version>_amd64.deb` |
 | Fedora 44 and 45 | `sudo dnf install ./sidepanel-<version>.x86_64.rpm` |
 | Arch, CachyOS | `yay -S sidepanel-git` |
+
+### Ubuntu
+
+```sh
+sudo add-apt-repository ppa:paranoica/sidepanel
+sudo apt install sidepanel mutter
+```
+
+This installs the app and the patched Mutter that hides the panel on GNOME. Both update with the
+system. Log out and in again after installing. On another desktop leave out `mutter`.
+
+To remove both and bring the ordinary Mutter back:
+
+```sh
+sudo apt install ppa-purge
+sudo ppa-purge ppa:paranoica/sidepanel
+```
+
+The `.deb` from the releases page works on Ubuntu too, without updates.
+
+### First start
 
 Start **sidepanel** from the app list. To start it with the desktop session:
 
@@ -57,7 +79,9 @@ The first start asks for a few things:
 Stock GNOME puts every window into a shared screen. LMA needs a patched Mutter, the program that
 draws GNOME.
 
-Ubuntu 24.04, Ubuntu 26.04 and Debian 13:
+On Ubuntu it comes with the [two commands above](#ubuntu).
+
+Debian 13, and Ubuntu without the PPA:
 
 ```sh
 . /etc/os-release && cd "$(mktemp -d)" && wget -nv -O- "https://github.com/paranoica/live-meeting-assistant/releases/latest/download/mutter-lma-$ID-$VERSION_ID.tar" | tar -x && ./install.sh

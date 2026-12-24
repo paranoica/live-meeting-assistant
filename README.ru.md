@@ -74,8 +74,15 @@
 | Windows 10 и 11 | [`.exe`](https://github.com/paranoica/live-meeting-assistant/releases) |
 | macOS 14.4 и новее, Apple silicon | [`arm64.dmg`](https://github.com/paranoica/live-meeting-assistant/releases) |
 | macOS 14.4 и новее, Intel | [`x86_64.dmg`](https://github.com/paranoica/live-meeting-assistant/releases) |
-| Ubuntu 24.04 и 26.04, Debian 13 | [`.deb`](https://github.com/paranoica/live-meeting-assistant/releases) |
+| Debian 13 | [`.deb`](https://github.com/paranoica/live-meeting-assistant/releases) |
 | Fedora 44 и новее | [`.rpm`](https://github.com/paranoica/live-meeting-assistant/releases) |
+
+На Ubuntu 24.04 и 26.04:
+
+```sh
+sudo add-apt-repository ppa:paranoica/sidepanel
+sudo apt install sidepanel mutter
+```
 
 На Arch и CachyOS программа ставится из AUR:
 

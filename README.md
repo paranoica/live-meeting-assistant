@@ -73,8 +73,15 @@ Press **Check stealth** in the settings before a call that matters.
 | Windows 10 and 11 | [`.exe`](https://github.com/paranoica/live-meeting-assistant/releases) |
 | macOS 14.4 and newer, Apple silicon | [`arm64.dmg`](https://github.com/paranoica/live-meeting-assistant/releases) |
 | macOS 14.4 and newer, Intel | [`x86_64.dmg`](https://github.com/paranoica/live-meeting-assistant/releases) |
-| Ubuntu 24.04 and 26.04, Debian 13 | [`.deb`](https://github.com/paranoica/live-meeting-assistant/releases) |
+| Debian 13 | [`.deb`](https://github.com/paranoica/live-meeting-assistant/releases) |
 | Fedora 44 and newer | [`.rpm`](https://github.com/paranoica/live-meeting-assistant/releases) |
+
+On Ubuntu 24.04 and 26.04:
+
+```sh
+sudo add-apt-repository ppa:paranoica/sidepanel
+sudo apt install sidepanel mutter
+```
 
 On Arch and CachyOS it comes from the AUR:
 
